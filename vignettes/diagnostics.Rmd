@@ -50,6 +50,12 @@ customers <- data.frame(
 validate_join(orders, customers, by = "id")
 ```
 
+By default, two missing keys match, as they do in dplyr. Set
+`na_matches = "never"` when a missing value in any key column should prevent
+a match. The join taps use the same setting for the join, match rates and
+matched statistics. Key checks and join diagnostics consider the whole table,
+even when the input is grouped.
+
 ### Different key names
 
 When the key columns have different names, use a named vector:
@@ -119,8 +125,24 @@ key overlap, and numeric discrepancies:
 before <- data.frame(id = 1:5, value = c(10.0, 20.0, 30.0, 40.0, 50.0))
 after  <- data.frame(id = 1:5, value = c(10.0, 22.5, 30.0, 40.0, 55.0))
 
-compare_tables(before, after)
+comparison <- compare_tables(before, after, key_cols = "id")
+print(comparison)
 ```
+
+To save the same report as plain UTF-8 text, pass a path to `print()`.
+The default replaces the file. Use `append = TRUE` to add another report.
+
+```{r save-comparison}
+report <- tempfile(fileext = ".txt")
+print(comparison, file = report, show_n = Inf)
+```
+
+`show_n` controls the number of rows printed in each section. `Inf` shows
+everything retained by `compare_tables()`. Its `top_n` argument limits the
+number of discrepancies stored per column and unmatched keys per side.
+Missing keys appear as `<NA>`. Use `as.data.frame(comparison)` for the
+stored discrepancies with typed key columns, even when there are zero rows.
+Keys that share a name with a result field receive a numeric suffix.
 
 ## Filter with visibility
 
@@ -150,6 +172,15 @@ Drops rows where the condition is `TRUE` (the inverse):
 
 ```{r filter-drop}
 result2 <- filter_drop(sales, status == "suspect", .stat = amount)
+```
+
+Use `.by` for a single grouped filter or `.preserve = TRUE` to retain empty
+groups on an already grouped input. The filter taps accept the same controls.
+With no conditions, all four functions keep every row. This differs from
+calling `dplyr::filter_out()` without conditions, which removes every row.
+
+```{r grouped-filter}
+filter_keep(sales, amount > mean(amount), .by = status)
 ```
 
 ### Warning thresholds
@@ -225,6 +256,13 @@ tab(mtcars, cyl, gear)
 # Show row percentages instead of counts
 tab(mtcars, cyl, gear, .display = "row_pct")
 ```
+
+With `.na = "include"`, a row still contributes to the table if either
+variable is missing. Use `.na = "only"` to inspect just those rows. A
+two-way cutoff ranks the nonmissing row categories using all retained
+observations and keeps the missing row separate. If a literal category such
+as `"Total"` collides with a generated label, the result's `label_map`
+identifies the original values and the generated labels.
 
 ### Weighted tabulation
 

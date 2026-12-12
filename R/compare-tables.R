@@ -113,26 +113,78 @@
   )
 }
 
+# Shared with audit_transform(). Promote before subtracting, so differences
+# between two valid integer values can exceed the signed integer range.
+.absolute_delta <- function(x, y) {
+  if (is.integer(x) && is.integer(y)) x <- as.double(x)
+  delta <- abs(x - y)
+  # Equal infinities have zero distance. Leave missing pairs missing.
+  delta[is.infinite(x) & x == y] <- 0
+  delta
+}
+
 # Per-column numeric diff structures (v1, v2, abs diff, NA mismatch flags).
 # get_v1/get_v2 return the column values for x/y given a column name.
 .compute_num_diffs <- function(num_cols, get_v1, get_v2) {
   setNames(lapply(num_cols, function(nm) {
     v1 <- get_v1(nm)
     v2 <- get_v2(nm)
-    list(v1 = v1, v2 = v2, d = abs(v1 - v2),
+    list(v1 = v1, v2 = v2, d = .absolute_delta(v1, v2),
          na_mismatch = is.na(v1) != is.na(v2))
   }), num_cols)
+}
+
+# Preserve missingness and distinguish repeated local times during DST changes.
+.format_instants <- function(x) {
+  labels <- format(x, "%Y-%m-%d %H:%M:%OS6 UTC", tz = "UTC")
+  missing <- is.na(x)
+  labels[missing] <- NA_character_
+  # Some instants are outside R's calendar conversion range.
+  fallback <- which(!missing & is.na(labels))
+  if (length(fallback)) {
+    labels[fallback] <- sprintf("%.17g s since epoch", as.double(x[fallback]))
+  }
+  labels
 }
 
 # Per-column categorical diff structures (v1, v2 coerced to character, mismatch flags).
 .compute_cat_diffs <- function(cat_cols, get_v1, get_v2) {
   setNames(lapply(cat_cols, function(nm) {
-    v1 <- as.character(get_v1(nm))
-    v2 <- as.character(get_v2(nm))
+    a <- get_v1(nm)
+    b <- get_v2(nm)
+    if (inherits(a, "POSIXct") && inherits(b, "POSIXct")) {
+      # Compare instants before formatting, independently of local time zones.
+      different <- as.double(a) != as.double(b)
+      v1 <- .format_instants(a)
+      v2 <- .format_instants(b)
+      # R's date formatter is limited to six fractional digits.
+      hidden <- which(different & v1 == v2)
+      if (length(hidden)) {
+        v1[hidden] <- sprintf("%.17g s since epoch", as.double(a[hidden]))
+        v2[hidden] <- sprintf("%.17g s since epoch", as.double(b[hidden]))
+      }
+    } else {
+      v1 <- as.character(a)
+      v2 <- as.character(b)
+      different <- v1 != v2
+    }
     na_mismatch <- is.na(v1) != is.na(v2)
     list(v1 = v1, v2 = v2, na_mismatch = na_mismatch,
-         mismatch = na_mismatch | (!is.na(v1) & !is.na(v2) & v1 != v2))
+         mismatch = na_mismatch | (!is.na(v1) & !is.na(v2) & different))
   }), cat_cols)
+}
+
+# Slice matrix-valued columns along the row axis. A single subscript would
+# silently ignore changes beyond the first column of a matrix.
+.aligned_values <- function(column, rows) {
+  if (is.matrix(column)) column[rows, , drop = FALSE] else column[rows]
+}
+
+# which() returns linear indices. Each successive matrix column addresses
+# the same set of matched rows.
+.matched_rows <- function(indices, n) {
+  if (!length(indices) || indices[length(indices)] <= n) return(indices)
+  (indices - 1L) %% n + 1L
 }
 
 # Logical vector of length n: TRUE where any column has a discrepancy.
@@ -140,10 +192,11 @@
   flags <- rep(FALSE, n)
   for (nm in num_cols) {
     cd <- col_diffs[[nm]]
-    flags <- flags | (!is.na(cd$d) & cd$d > tol) | cd$na_mismatch
+    changed <- which((!is.na(cd$d) & cd$d > tol) | cd$na_mismatch)
+    flags[.matched_rows(changed, n)] <- TRUE
   }
   for (nm in cat_cols) {
-    flags <- flags | col_diffs_cat[[nm]]$mismatch
+    flags[.matched_rows(which(col_diffs_cat[[nm]]$mismatch), n)] <- TRUE
   }
   flags
 }
@@ -154,11 +207,12 @@
 #' key overlap, numeric discrepancies, and categorical discrepancies. Useful for
 #' validating data processing pipelines.
 #'
-#' @param x First data.frame or tibble to compare.
-#' @param y Second data.frame or tibble to compare.
+#' @param x First data.frame or tibble to compare, with unique column names.
+#' @param y Second data.frame or tibble to compare, with unique column names.
 #' @param key_cols Character vector of column names to use as keys for matching
 #'   rows. If `NULL` (default), automatically detects character, factor, and
-#'   integer columns as keys.
+#'   integer columns as keys. Supply `character(0)` to compare by row index.
+#'   Existing grouping is ignored for the comparison.
 #' @param tol Numeric tolerance for comparing numeric columns. Differences
 #'   less than or equal to `tol` are considered equal. Defaults to
 #'   [`.Machine$double.eps`][.Machine] (machine double-precision).
@@ -198,6 +252,8 @@
 #'   \item{comparison_method}{How columns were compared (`"keys"`,
 #'     `"row_index"`, or `NA`)}
 #'   \item{rows_matched}{Number of rows matched on keys}
+#'   \item{key_template}{Zero-row data.frame with the key names and types
+#'     used in discrepancy tables.}
 #'   \item{tol}{The tolerance used}
 #'   \item{top_n}{The top_n used}
 #'   \item{discrepancies}{Data.frame of row-level numeric discrepancies
@@ -221,8 +277,14 @@
 #'     `pct_with_disc` (proportion, 0--1)}
 #' }
 #'
-#' Use [as.data.frame()] to extract all discrepancies (numeric and categorical)
-#' as a single tidy data.frame.
+#' Use [as.data.frame()] to extract the stored numeric and categorical
+#' discrepancies as a single tidy data.frame, including key columns even
+#' when there are no discrepancies. Keys that conflict with `column`, `type`,
+#' `value_x`, `value_y`, `abs_diff`, or `pct_diff` receive a unique numeric
+#' suffix in discrepancy tables. Original names remain in `key_summary$keys`.
+#' POSIXct columns are compared as instants. Timestamps are displayed in UTC,
+#' with seconds since the epoch for sub-microsecond changes. Printed tables
+#' use `<NA>` for missing keys and quote the literal string `"<NA>"`.
 #'
 #' @examples
 #' x <- data.frame(id = 1:3, value = c(10.0, 20.0, 30.0))
@@ -232,12 +294,16 @@
 #' # With tolerance — differences <= 0.15 are considered equal
 #' compare_tables(x, y, tol = 0.15)
 #'
+#' # Write a plain-text report of all stored discrepancies
+#' result <- compare_tables(x, y, key_cols = "id")
+#' print(result, file = tempfile(fileext = ".txt"), show_n = Inf)
+#'
 #' # Categorical columns are also compared
 #' a <- data.frame(id = 1:3, status = c("ok", "warn", "fail"),
 #'                  stringsAsFactors = FALSE)
 #' b <- data.frame(id = 1:3, status = c("ok", "warn", "error"),
 #'                  stringsAsFactors = FALSE)
-#' compare_tables(a, b)
+#' compare_tables(a, b, key_cols = "id")
 #'
 #' @family join validation
 #' @export
@@ -245,8 +311,8 @@ compare_tables <- function(x, y, key_cols = NULL, tol = .Machine$double.eps,
                            top_n = Inf, compare_cols = NULL,
                            exclude_cols = NULL,
                            on_non_unique = c("warn", "stop")) {
-  name_x <- deparse(substitute(x))
-  name_y <- deparse(substitute(y))
+  name_x <- deparse1(substitute(x))
+  name_y <- deparse1(substitute(y))
   on_non_unique <- match.arg(on_non_unique)
 
   if (!is.data.frame(x)) {
@@ -276,6 +342,9 @@ compare_tables <- function(x, y, key_cols = NULL, tol = .Machine$double.eps,
 
   names1 <- names(x)
   names2 <- names(y)
+  if (anyDuplicated(names1) || anyDuplicated(names2)) {
+    cli::cli_abort("Column names in {.arg x} and {.arg y} must be unique.")
+  }
 
   common_cols <- intersect(names1, names2)
   only_x <- setdiff(names1, names2)
@@ -313,6 +382,10 @@ compare_tables <- function(x, y, key_cols = NULL, tol = .Machine$double.eps,
     }, logical(1L))]
     auto_keys <- TRUE
   } else {
+    if (!is.character(key_cols) || anyNA(key_cols) || anyDuplicated(key_cols)) {
+      cli::cli_abort("{.arg key_cols} must be a character vector of unique column names.")
+    }
+    key_cols <- unname(key_cols)
     miss1 <- setdiff(key_cols, names1)
     miss2 <- setdiff(key_cols, names2)
     if (length(miss1) > 0L || length(miss2) > 0L) {
@@ -340,31 +413,31 @@ compare_tables <- function(x, y, key_cols = NULL, tol = .Machine$double.eps,
 
   # Key overlap
   key_summary <- NULL
+  key_template <- data.frame(row_index = integer())
   only_x_keys_df <- NULL
   only_y_keys_df <- NULL
   if (length(key_cols) > 0L) {
-    u1 <- dplyr::distinct(x[key_cols])
-    u2 <- dplyr::distinct(y[key_cols])
+    x <- dplyr::ungroup(x)
+    y <- dplyr::ungroup(y)
+    profile_x <- .key_profile(x, key_cols)
+    profile_y <- .key_profile(y, key_cols)
+    u1 <- profile_x$unique_keys
+    u2 <- profile_y$unique_keys
     match_keys <- dplyr::intersect(u1, u2)
     only_x_keys_full <- dplyr::setdiff(u1, u2)
     only_y_keys_full <- dplyr::setdiff(u2, u1)
 
-    # Primary-key status of the chosen keys in each table.
-    # A column set is a PK iff distinct combos == nrow AND no NA in any key col.
-    has_na_keys_x <- any(vapply(key_cols, function(nm) anyNA(x[[nm]]), logical(1L)))
-    has_na_keys_y <- any(vapply(key_cols, function(nm) anyNA(y[[nm]]), logical(1L)))
-    is_pk_x <- (nrow(x) == nrow(u1)) && !has_na_keys_x
-    is_pk_y <- (nrow(y) == nrow(u2)) && !has_na_keys_y
+    # Reserve result fields before binding keys to discrepancy columns.
+    fields <- c("column", "type", "value_x", "value_y", "abs_diff", "pct_diff")
+    key_template <- as.data.frame(match_keys[0, , drop = FALSE])
+    names(key_template) <- make.unique(c(fields, key_cols))[-seq_along(fields)]
 
-    # Number of duplicate combinations (combos appearing more than once).
-    n_dup_combos_x <- if (nrow(x) != nrow(u1)) {
-      counts_x <- dplyr::count(x, dplyr::across(dplyr::all_of(key_cols)))
-      sum(counts_x$n > 1L)
-    } else 0L
-    n_dup_combos_y <- if (nrow(y) != nrow(u2)) {
-      counts_y <- dplyr::count(y, dplyr::across(dplyr::all_of(key_cols)))
-      sum(counts_y$n > 1L)
-    } else 0L
+    has_na_keys_x <- any(profile_x$na_in_keys)
+    has_na_keys_y <- any(profile_y$na_in_keys)
+    is_pk_x <- profile_x$is_pk
+    is_pk_y <- profile_y$is_pk
+    n_dup_combos_x <- profile_x$n_dup_combos
+    n_dup_combos_y <- profile_y$n_dup_combos
 
     key_summary <- list(
       keys = key_cols,
@@ -461,10 +534,10 @@ compare_tables <- function(x, y, key_cols = NULL, tol = .Machine$double.eps,
       maxn <- min(n1, n2)
       idx <- seq_len(maxn)
 
-      get_v1 <- function(nm) x[[nm]][idx]
-      get_v2 <- function(nm) y[[nm]][idx]
+      get_v1 <- function(nm) .aligned_values(x[[nm]], idx)
+      get_v2 <- function(nm) .aligned_values(y[[nm]], idx)
       key_fn <- function(keep) {
-        data.frame(row_index = idx[keep], stringsAsFactors = FALSE)
+        data.frame(row_index = .matched_rows(keep, maxn), stringsAsFactors = FALSE)
       }
 
       n_rows <- maxn
@@ -486,18 +559,24 @@ compare_tables <- function(x, y, key_cols = NULL, tol = .Machine$double.eps,
       }
     } else {
       comparison_method <- "keys"
-      # Non-PK warning already surfaced above when key_summary was built.
-      all_value_cols <- union(num_cols, cat_cols)
-      merged <- dplyr::inner_join(
-        x[c(key_cols, all_value_cols)],
-        y[c(key_cols, all_value_cols)],
-        by = key_cols, suffix = c(".x", ".y")
-      )
+      # Align row positions only. Existing .x/.y suffixes on value columns
+      # cannot affect the mapping, even for cartesian matches.
+      lhs <- x[key_cols]
+      rhs <- y[key_cols]
+      idx_names <- make.unique(c(key_cols, ".row_x", ".row_y"))[-seq_along(key_cols)]
+      lhs[[idx_names[1L]]] <- seq_len(n1)
+      rhs[[idx_names[2L]]] <- seq_len(n2)
+      merged <- dplyr::inner_join(lhs, rhs, by = key_cols)
       rows_matched <- nrow(merged)
 
-      get_v1 <- function(nm) merged[[paste0(nm, ".x")]]
-      get_v2 <- function(nm) merged[[paste0(nm, ".y")]]
-      key_fn <- function(keep) merged[keep, key_cols, drop = FALSE]
+      get_v1 <- function(nm) .aligned_values(x[[nm]], merged[[idx_names[1L]]])
+      get_v2 <- function(nm) .aligned_values(y[[nm]], merged[[idx_names[2L]]])
+      key_fn <- function(keep) {
+        rows <- .matched_rows(keep, rows_matched)
+        keys <- as.data.frame(merged[rows, key_cols, drop = FALSE])
+        names(keys) <- names(key_template)
+        keys
+      }
 
       n_rows <- rows_matched
       n_only_x <- key_summary$only_x
@@ -547,6 +626,7 @@ compare_tables <- function(x, y, key_cols = NULL, tol = .Machine$double.eps,
     nrow_x = n1,
     nrow_y = n2,
     key_summary = key_summary,
+    key_template = key_template,
     numeric_summary = num_summary,
     comparison_method = comparison_method,
     rows_matched = rows_matched,
@@ -564,28 +644,52 @@ compare_tables <- function(x, y, key_cols = NULL, tol = .Machine$double.eps,
 }
 
 # Print "... and N more" with an optional note when top_n truncated storage
-.print_remaining <- function(total, n_displayed, top_n) {
+.print_remaining <- function(total, n_displayed, n_stored) {
   remaining <- total - n_displayed
   if (remaining <= 0L) return(invisible())
   msg <- format(remaining, big.mark = ",")
-  if (is.finite(top_n) && top_n < total) {
-    cli::cli_text("    {.emph ... and {msg} more ({format(top_n, big.mark = ',')} stored)}")
+  if (n_stored < total) {
+    cli::cli_text("    {.emph ... and {msg} more ({format(n_stored, big.mark = ',')} stored)}")
   } else {
     cli::cli_text("    {.emph ... and {msg} more}")
   }
 }
 
 #' @rdname compare_tables
-#' @param show_n Maximum number of rows to display for discrepancies and
-#'   unmatched keys in the printed output. Defaults to `5L`.
+#' @param show_n Maximum rows shown in each discrepancy or unmatched-key
+#'   section. Use `Inf` for all rows stored by `top_n`. Defaults to `5L`.
+#' @param file Optional file path. With `NULL` (the default), print to the
+#'   console. A path writes a plain UTF-8 text report and suppresses console
+#'   output. In both cases `print()` returns the comparison invisibly.
+#' @param append If `TRUE`, add the report to the end of `file`. By default
+#'   an existing file is overwritten.
 #' @param ... Additional arguments (currently unused).
 #' @export
-print.compare_tbl <- function(x, show_n = 5L, ...) {
-  if (!is.numeric(show_n) || length(show_n) != 1L || is.na(show_n) || show_n < 0) {
-    cli::cli_abort("{.arg show_n} must be a single non-negative integer.")
+print.compare_tbl <- function(x, show_n = 5L, ..., file = NULL, append = FALSE) {
+  if (!is.numeric(show_n) || length(show_n) != 1L || is.na(show_n) ||
+      show_n < 0 || show_n != trunc(show_n)) {
+    cli::cli_abort("{.arg show_n} must be a single non-negative integer or {.code Inf}.")
   }
-  show_n <- as.integer(show_n)
+  if (!is.logical(append) || length(append) != 1L || is.na(append)) {
+    cli::cli_abort("{.arg append} must be TRUE or FALSE.")
+  }
+  if (is.null(file)) {
+    .render_comparison(x, show_n)
+  } else {
+    if (!is.character(file) || length(file) != 1L || is.na(file) ||
+        !nzchar(file) || dir.exists(file)) {
+      cli::cli_abort("{.arg file} must be a single non-empty file path.")
+    }
+    # Finish rendering before opening the destination for replacement.
+    report <- cli::ansi_strip(cli::cli_fmt(.render_comparison(x, show_n)))
+    con <- base::file(file, open = if (append) "ab" else "wb")
+    on.exit(close(con), add = TRUE)
+    writeLines(enc2utf8(report), con, useBytes = TRUE)
+  }
+  invisible(x)
+}
 
+.render_comparison <- function(x, show_n) {
   cli::cli_h1("Table Comparison: {x$name_x} vs {x$name_y}")
   sec <- 0L
 
@@ -617,7 +721,7 @@ print.compare_tbl <- function(x, show_n = 5L, ...) {
   n_mismatches <- if (is.null(x$type_mismatches)) 0L else nrow(x$type_mismatches)
   cli::cli_text("  Type mismatches: {n_mismatches}")
   if (n_mismatches > 0L) {
-    print(x$type_mismatches)
+    .cli_table(x$type_mismatches, indent = 4L)
   }
 
   # Key summary
@@ -686,14 +790,14 @@ print.compare_tbl <- function(x, show_n = 5L, ...) {
       cli::cli_text("  Unmatched keys in {x$name_x}:")
       display_keys <- head(x$only_x_keys, show_n)
       .cli_table(display_keys, indent = 4L)
-      .print_remaining(ms$only_x, nrow(display_keys), x$top_n)
+      .print_remaining(ms$only_x, nrow(display_keys), nrow(x$only_x_keys))
     }
     if (!is.null(x$only_y_keys) && nrow(x$only_y_keys) > 0L) {
       cli::cli_text("")
       cli::cli_text("  Unmatched keys in {x$name_y}:")
       display_keys <- head(x$only_y_keys, show_n)
       .cli_table(display_keys, indent = 4L)
-      .print_remaining(ms$only_y, nrow(display_keys), x$top_n)
+      .print_remaining(ms$only_y, nrow(display_keys), nrow(x$only_y_keys))
     }
   }
 
@@ -747,10 +851,8 @@ print.compare_tbl <- function(x, show_n = 5L, ...) {
       # Determine which columns to right-align
       ralign <- intersect(c("row_index", "value_x", "value_y", "abs_diff", "pct_diff"), names(disc_display))
       .cli_table(disc_display, right_align = ralign, indent = 4L)
-      remaining <- nrow(x$discrepancies) - nrow(disc_show)
-      if (remaining > 0L) {
-        cli::cli_text("    {.emph ... and {format(remaining, big.mark = ',')} more}")
-      }
+      .print_remaining(sum(x$numeric_summary$n_over_tol), nrow(disc_show),
+                       nrow(x$discrepancies))
     }
   }
 
@@ -788,14 +890,10 @@ print.compare_tbl <- function(x, show_n = 5L, ...) {
       cli::cli_text("  Top discrepancies:")
       disc_show <- head(x$categorical_discrepancies, show_n)
       disc_display <- disc_show
-      disc_display$value_x <- ifelse(is.na(disc_display$value_x), "NA", disc_display$value_x)
-      disc_display$value_y <- ifelse(is.na(disc_display$value_y), "NA", disc_display$value_y)
       ralign <- intersect(c("row_index"), names(disc_display))
       .cli_table(disc_display, right_align = ralign, indent = 4L)
-      remaining <- nrow(x$categorical_discrepancies) - nrow(disc_show)
-      if (remaining > 0L) {
-        cli::cli_text("    {.emph ... and {format(remaining, big.mark = ',')} more}")
-      }
+      .print_remaining(sum(cs$n_mismatched), nrow(disc_show),
+                       nrow(x$categorical_discrepancies))
     }
   }
 
@@ -809,15 +907,8 @@ print.compare_tbl <- function(x, show_n = 5L, ...) {
 #' @param optional Passed to [as.data.frame()]. Default `FALSE`.
 #' @export
 as.data.frame.compare_tbl <- function(x, row.names = NULL, optional = FALSE, ...) {
-  # Determine key column names from either source
-  key_nms <- character(0L)
-  if (!is.null(x$discrepancies) && nrow(x$discrepancies) > 0L) {
-    key_nms <- setdiff(names(x$discrepancies),
-                       c("column", "value_x", "value_y", "abs_diff", "pct_diff"))
-  } else if (!is.null(x$categorical_discrepancies) && nrow(x$categorical_discrepancies) > 0L) {
-    key_nms <- setdiff(names(x$categorical_discrepancies),
-                       c("column", "value_x", "value_y"))
-  }
+  # Older saved comparisons have no template.
+  key_nms <- names(x$key_template) %||% x$key_summary$keys %||% "row_index"
 
   num_part <- NULL
   if (!is.null(x$discrepancies) && nrow(x$discrepancies) > 0L) {
@@ -846,13 +937,7 @@ as.data.frame.compare_tbl <- function(x, row.names = NULL, optional = FALSE, ...
       abs_diff = numeric(0L), pct_diff = numeric(0L),
       stringsAsFactors = FALSE
     )
-    if (length(key_nms)) {
-      key_df <- as.data.frame(
-        setNames(rep(list(character(0L)), length(key_nms)), key_nms),
-        stringsAsFactors = FALSE
-      )
-      out <- cbind(key_df, out)
-    }
+    if (!is.null(x$key_template)) out <- cbind(x$key_template, out)
   }
   row.names(out) <- row.names
   out

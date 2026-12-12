@@ -119,6 +119,53 @@ test_that("filter_out_tap without trail performs plain dplyr::filter_out", {
   expect_equal(result, expected)
 })
 
+test_that("filter taps keep empty conditions a no-op on every route", {
+  d <- data.frame(x = 1:3)
+  expect_identical(filter_out_tap(d), d)
+  for (tap in list(filter_tap, filter_out_tap)) {
+    for (tr in list(NULL, audit_trail())) {
+      for (quiet in c(FALSE, TRUE)) {
+        for (stat in list(NULL, quote(x))) {
+          out <- suppressMessages(tap(
+            d, !!!list(), .trail = tr, .quiet = quiet, .stat = !!stat
+          ))
+          expect_identical(out, d)
+        }
+      }
+      if (!is.null(tr)) {
+        expect_length(tr$snapshots, 4L)
+        expect_identical(tr$snapshots[[1L]]$diagnostics$n_na_in_filter, 0L)
+      }
+    }
+  }
+})
+
+test_that("filter taps forward grouping controls independently of diagnostics", {
+  d <- data.frame(g = c("a", "b", "a", "b"), x = 1:4)
+  groups <- "g"
+  grouped <- dplyr::group_by(d, g)
+  for (tap in list(filter_tap, filter_out_tap)) {
+    verb <- if (identical(tap, filter_tap)) dplyr::filter else dplyr::filter_out
+    expected <- verb(d, x > mean(x), .by = g)
+    expect_identical(tap(d, x > mean(x), .by = g), expected)
+    for (tr in list(NULL, audit_trail())) {
+      expect_identical(
+        tap(d, x > mean(x), .by = dplyr::all_of(groups), .trail = tr,
+            .quiet = TRUE, .stat = x),
+        expected
+      )
+      expect_identical(
+        tap(grouped, g == "a", .preserve = TRUE, .trail = tr, .quiet = TRUE),
+        verb(grouped, g == "a", .preserve = TRUE)
+      )
+      expect_error(
+        tap(d, x > 2, .by = g, .preserve = TRUE, .trail = tr, .quiet = TRUE),
+        "both"
+      )
+    }
+  }
+})
+
 # ---------------------------------------------------------------------------
 # NULL trail + diagnostic args → delegates to filter_keep/filter_drop
 # ---------------------------------------------------------------------------
@@ -348,6 +395,88 @@ test_that("filter_tap counts NAs in filter condition", {
 
   diag <- trail$snapshots[[1]]$diagnostics
   expect_equal(diag$n_na_in_filter, 2L)
+})
+
+test_that("filter taps evaluate predicates once and preserve the RNG stream", {
+  d <- data.frame(x = 1:8)
+  calls <- 0L
+  predicate <- function(x) {
+    calls <<- calls + 1L
+    stats::runif(length(x)) > 0.5
+  }
+  for (tap in list(filter_tap, filter_out_tap)) {
+    verb <- if (identical(tap, filter_tap)) dplyr::filter else dplyr::filter_out
+    set.seed(123)
+    expected <- verb(d, predicate(x))
+    next_draw <- stats::runif(1)
+
+    calls <- 0L
+    set.seed(123)
+    result <- tap(d, predicate(x), .trail = audit_trail(), .quiet = TRUE)
+    actual_draw <- stats::runif(1)
+    expect_identical(result, expected)
+    expect_identical(calls, 1L)
+    expect_identical(actual_draw, next_draw)
+  }
+})
+
+test_that("filter taps count combined missing predicates in the original group mask", {
+  d <- data.frame(g = c("a", "b", "a", "b", "a"), x = 1:5)
+  grouped <- dplyr::group_by(d, g)
+  for (tap in list(filter_tap, filter_out_tap)) {
+    tr <- audit_trail()
+    verb <- if (identical(tap, filter_tap)) dplyr::filter else dplyr::filter_out
+    result <- tap(grouped, dplyr::lag(x) > 0, .trail = tr, .quiet = TRUE)
+    expect_identical(result, verb(grouped, dplyr::lag(x) > 0))
+    expect_identical(tr$snapshots[[1]]$diagnostics$n_na_in_filter, 2L)
+
+    # Only the first missing lag survives the second condition.
+    result <- tap(d, dplyr::lag(x) > 0, x != 2, .by = g, .trail = tr, .quiet = TRUE)
+    expect_identical(result, verb(d, dplyr::lag(x) > 0, x != 2, .by = g))
+    expect_identical(tr$snapshots[[2]]$diagnostics$n_na_in_filter, 1L)
+    expect_identical(tr$snapshots[[2]]$diagnostics$expr_label,
+                     "dplyr::lag(x) > 0 & x != 2")
+
+    tap(d, NA, .by = g, .trail = tr, .quiet = TRUE)
+    tap(d[0, ], NA, .trail = tr, .quiet = TRUE)
+    tap(d, NA, x > 2, .trail = tr, .quiet = TRUE)
+    expect_identical(tr$snapshots[[3]]$diagnostics$n_na_in_filter, 5L)
+    expect_identical(tr$snapshots[[4]]$diagnostics$n_na_in_filter, 0L)
+    expect_identical(tr$snapshots[[5]]$diagnostics$n_na_in_filter, 3L)
+  }
+})
+
+test_that("filter observation preserves injected environments and column selection", {
+  d <- data.frame(x = c(1, 2, NA), observe = 1:3)
+  threshold <- 99
+  condition <- local({
+    threshold <- 1
+    rlang::quo(.data$x > .env$threshold)
+  })
+  tr <- audit_trail()
+  out <- filter_tap(d, !!condition, .trail = tr, .quiet = TRUE)
+  expect_identical(out, dplyr::filter(d, !!condition))
+  expect_identical(tr$snapshots[[1]]$diagnostics$n_na_in_filter, 1L)
+  expect_error(
+    filter_tap(d, x + 1, .trail = tr, .quiet = TRUE),
+    "x \\+ 1"
+  )
+
+  # No extra columns are exposed, and dplyr expands if_any() as usual.
+  out <- filter_tap(
+    d, dplyr::if_any(dplyr::everything(), is.na), .trail = tr, .quiet = TRUE
+  )
+  expect_identical(out, dplyr::filter(d, dplyr::if_any(dplyr::everything(), is.na)))
+  expect_identical(tr$snapshots[[2]]$diagnostics$n_na_in_filter, NA_integer_)
+})
+
+test_that("a local assignment in a predicate cannot mask the next observer", {
+  d <- data.frame(x = c(1, 2, NA))
+  trail <- audit_trail()
+  result <- filter_tap(d, { observe <- function(...) FALSE; TRUE }, x > 1,
+                       .trail = trail, .quiet = TRUE)
+  expect_identical(result, dplyr::filter(d, x > 1))
+  expect_identical(trail$snapshots[[1]]$diagnostics$n_na_in_filter, 1L)
 })
 
 # ---------------------------------------------------------------------------

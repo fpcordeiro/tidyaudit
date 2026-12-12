@@ -4,7 +4,7 @@
 #' performing the full join. Reports relationship type (one-to-one,
 #' one-to-many, etc.), match rates, duplicate keys, and unmatched rows.
 #' Optionally tracks a numeric statistic column through the join to quantify
-#' impact.
+#' impact. Diagnostics cover all rows in both tables regardless of grouping.
 #'
 #' @param x A data.frame or tibble (left table).
 #' @param y A data.frame or tibble (right table).
@@ -15,15 +15,21 @@
 #'   the column name is the same. Ignored if `stat_x` or `stat_y` is provided.
 #' @param stat_x Optional column name (string) for a numeric statistic in `x`.
 #' @param stat_y Optional column name (string) for a numeric statistic in `y`.
+#' @param na_matches How to match missing keys, as in [dplyr::left_join()].
+#'   The default `"na"` matches two `NA` values or two `NaN` values.
+#'   With `"never"`, rows missing any key component cannot match.
 #'
 #' @returns An S3 object of class `validate_join` containing:
 #' \describe{
 #'   \item{x_name, y_name}{Names of the input tables from the original call}
 #'   \item{by_x, by_y}{Key columns used for the join}
+#'   \item{na_matches}{The missing-key policy used for counts and statistics}
 #'   \item{counts}{List with row counts, match rates, and overlap statistics}
 #'   \item{stat}{When `stat`, `stat_x`, or `stat_y` is provided, a list with
 #'     stat diagnostics per table. `NULL` when no stat is provided.}
-#'   \item{duplicates}{List with duplicate key information for each table}
+#'   \item{duplicates}{List with duplicate key information for each table.
+#'     Count columns use `N`, `NN`, etc. to avoid overwriting keys, with
+#'     suffixes `.x` and `.y` in the unmatched key tables.}
 #'   \item{summary_table}{A data.frame summarizing the join diagnostics}
 #'   \item{relation}{Character string describing the relationship}
 #'   \item{keys_only_in_x}{Unmatched keys from x}
@@ -44,7 +50,7 @@
 #' @family join validation
 #' @export
 validate_join <- function(x, y, by = NULL, stat = NULL, stat_x = NULL,
-                          stat_y = NULL) {
+                          stat_y = NULL, na_matches = c("na", "never")) {
   if (!is.data.frame(x)) {
     cli::cli_abort("{.arg x} must be a data.frame or tibble.")
   }
@@ -52,8 +58,9 @@ validate_join <- function(x, y, by = NULL, stat = NULL, stat_x = NULL,
     cli::cli_abort("{.arg y} must be a data.frame or tibble.")
   }
 
-  x_name <- deparse(substitute(x))
-  y_name <- deparse(substitute(y))
+  x_name <- deparse1(substitute(x))
+  y_name <- deparse1(substitute(y))
+  na_matches <- rlang::arg_match(na_matches)
 
   # Resolve by into by_x / by_y
   if (is.null(by)) {
@@ -132,23 +139,19 @@ validate_join <- function(x, y, by = NULL, stat = NULL, stat_x = NULL,
   x_rows <- nrow(x)
   y_rows <- nrow(y)
 
-  # Aggregate to counts per key (no cartesian explosion)
-  xc <- dplyr::count(x, dplyr::across(dplyr::all_of(by_x)), name = "N")
-  yc <- dplyr::count(y, dplyr::across(dplyr::all_of(by_y)), name = "N")
+  # Merge counts per key to avoid materialising a many-to-many join.
+  count_name <- .key_count_name(c(by_x, by_y), "N", c("", ".x", ".y"))
+  px <- .key_profile(x, by_x, count_name)
+  py <- .key_profile(y, by_y, count_name)
+  x_unique <- nrow(px$unique_keys)
+  y_unique <- nrow(py$unique_keys)
+  x_has_dups <- px$n_dup_combos > 0L
+  y_has_dups <- py$n_dup_combos > 0L
 
-  x_unique <- nrow(xc)
-  y_unique <- nrow(yc)
-  x_has_dups <- any(xc[["N"]] > 1L)
-  y_has_dups <- any(yc[["N"]] > 1L)
-
-  # Build join_by for merging aggregate counts
-  merge_by <- setNames(by_y, by_x)
-  comb <- dplyr::full_join(xc, yc, by = merge_by, suffix = c(".x", ".y"))
-
-  Nx <- comb[["N.x"]]
-  Ny <- comb[["N.y"]]
-  if (is.null(Nx)) Nx <- integer(0)
-  if (is.null(Ny)) Ny <- integer(0)
+  comb <- dplyr::full_join(px$counts, py$counts, by = setNames(by_y, by_x),
+                           na_matches = na_matches)
+  Nx <- comb[[paste0(count_name, ".x")]]
+  Ny <- comb[[paste0(count_name, ".y")]]
   Nx0 <- ifelse(is.na(Nx), 0L, Nx)
   Ny0 <- ifelse(is.na(Ny), 0L, Ny)
 
@@ -173,7 +176,8 @@ validate_join <- function(x, y, by = NULL, stat = NULL, stat_x = NULL,
       stat_total_x <- sum(x[[stat_col_x]], na.rm = TRUE)
       stat_na_x <- sum(is.na(x[[stat_col_x]]))
       stat_matched_x <- if (nrow(matched_keys_df) > 0L) {
-        matched_x <- dplyr::semi_join(x, matched_keys_df, by = setNames(by_x, by_x))
+        matched_x <- dplyr::semi_join(x, matched_keys_df, by = by_x,
+                                      na_matches = na_matches)
         sum(matched_x[[stat_col_x]], na.rm = TRUE)
       } else {
         0
@@ -198,7 +202,8 @@ validate_join <- function(x, y, by = NULL, stat = NULL, stat_x = NULL,
         matched_keys_y <- matched_keys_df
       }
       stat_matched_y <- if (nrow(matched_keys_y) > 0L) {
-        matched_y <- dplyr::semi_join(y, matched_keys_y, by = setNames(by_y, by_y))
+        matched_y <- dplyr::semi_join(y, matched_keys_y, by = by_y,
+                                      na_matches = na_matches)
         sum(matched_y[[stat_col_y]], na.rm = TRUE)
       } else {
         0
@@ -265,10 +270,6 @@ validate_join <- function(x, y, by = NULL, stat = NULL, stat_x = NULL,
     stringsAsFactors = FALSE
   )
 
-  # Duplicate key tables
-  x_dupe_keys <- xc[xc$N > 1L, , drop = FALSE]
-  y_dupe_keys <- yc[yc$N > 1L, , drop = FALSE]
-
   # Unmatched keys
   keys_only_in_x <- comb[is.na(Ny), , drop = FALSE]
   keys_only_in_y <- comb[is.na(Nx), , drop = FALSE]
@@ -291,13 +292,14 @@ validate_join <- function(x, y, by = NULL, stat = NULL, stat_x = NULL,
     stat = stat_info,
     duplicates = list(
       x_has_dups = x_has_dups, y_has_dups = y_has_dups,
-      x_dupe_keys = x_dupe_keys,
-      y_dupe_keys = y_dupe_keys
+      x_dupe_keys = px$duplicate_keys,
+      y_dupe_keys = py$duplicate_keys
     ),
     summary_table = summary_table,
     relation = relation,
     keys_only_in_x = keys_only_in_x,
-    keys_only_in_y = keys_only_in_y
+    keys_only_in_y = keys_only_in_y,
+    na_matches = na_matches
   )
   structure(out, class = c("validate_join", "list"))
 }

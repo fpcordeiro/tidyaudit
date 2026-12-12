@@ -559,3 +559,57 @@ test_that("left_join_tap passes snapshot controls through", {
   # ncol reflects the actual join result (id, amount, name)
   expect_equal(snap$ncol, 3L)
 })
+
+test_that("join taps apply na_matches to diagnostics with and without a trail", {
+  x <- data.frame(id = c(1L, NA_integer_), amount = c(10, 30))
+  y <- data.frame(id = c(1L, NA_integer_), amount = c(20, 80))
+  trail <- audit_trail("missing")
+  result <- left_join_tap(x, y, by = dplyr::join_by(id), .stat = amount,
+                          .trail = trail, na_matches = "never")
+  expect_identical(result, dplyr::left_join(x, y, by = "id", na_matches = "never"))
+  diag <- trail$snapshots[[1L]]$diagnostics
+  expect_identical(diag$na_matches, "never")
+  expect_equal(diag$match_rate, list(x = 50, y = 50))
+  expect_equal(diag$n_only_x, 1L)
+  expect_equal(diag$n_only_y, 1L)
+  expect_equal(diag$stat$x$matched, 10)
+  expect_equal(diag$stat$y$matched, 20)
+
+  output <- capture.output(
+    result <- semi_join_tap(x, y, by = "id", na_matches = "never", .stat = amount),
+    type = "message"
+  )
+  expect_equal(nrow(result), 1L)
+  expect_equal(sum(grepl("Match rate.*50.00%", output)), 2L)
+  expect_true(any(grepl("Matched: 10", output, fixed = TRUE)))
+  expect_true(any(grepl("Matched: 20", output, fixed = TRUE)))
+})
+
+test_that("grouped join results keep their groups while diagnostics are global", {
+  x <- dplyr::group_by(data.frame(id = c(1L, 1L, NA), g = letters[1:3]), g)
+  y <- data.frame(id = c(1L, NA))
+  trail <- audit_trail("groups")
+  result <- anti_join_tap(x, y, by = "id", na_matches = "never", .trail = trail)
+  expect_identical(result, dplyr::anti_join(x, y, by = "id", na_matches = "never"))
+  expect_equal(trail$snapshots[[1L]]$diagnostics$relation, "many-to-one")
+  expect_equal(trail$snapshots[[1L]]$diagnostics$n_only_x, 1L)
+  semi_join_tap(x, y, by = "id", .trail = trail)
+  expect_identical(trail$snapshots[[2L]]$diagnostics$na_matches, "na")
+  expect_equal(trail$snapshots[[2L]]$diagnostics$match_rate$x, 100)
+})
+
+test_that("join diagnostics never retry failing input expressions", {
+  calls <- 0L
+  policy <- function() {
+    calls <<- calls + 1L
+    if (calls == 1L) stop("policy unavailable")
+    "never"
+  }
+  trail <- audit_trail("once")
+  expect_error(
+    left_join_tap(orders, customers, by = "id", na_matches = policy(), .trail = trail),
+    "policy unavailable"
+  )
+  expect_identical(calls, 1L)
+  expect_length(trail$snapshots, 0L)
+})

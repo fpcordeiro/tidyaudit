@@ -6,7 +6,15 @@
 \alias{summary.validate_join}
 \title{Validate Join Operations Between Two Tables}
 \usage{
-validate_join(x, y, by = NULL, stat = NULL, stat_x = NULL, stat_y = NULL)
+validate_join(
+  x,
+  y,
+  by = NULL,
+  stat = NULL,
+  stat_x = NULL,
+  stat_y = NULL,
+  na_matches = c("na", "never")
+)
 
 \method{print}{validate_join}(x, ...)
 
@@ -28,6 +36,10 @@ the column name is the same. Ignored if \code{stat_x} or \code{stat_y} is provid
 
 \item{stat_y}{Optional column name (string) for a numeric statistic in \code{y}.}
 
+\item{na_matches}{How to match missing keys, as in \code{\link[dplyr:left_join]{dplyr::left_join()}}.
+The default \code{"na"} matches two \code{NA} values or two \code{NaN} values.
+With \code{"never"}, rows missing any key component cannot match.}
+
 \item{...}{Additional arguments (currently unused).}
 
 \item{object}{A \code{validate_join} object to summarize.}
@@ -37,10 +49,13 @@ An S3 object of class \code{validate_join} containing:
 \describe{
 \item{x_name, y_name}{Names of the input tables from the original call}
 \item{by_x, by_y}{Key columns used for the join}
+\item{na_matches}{The missing-key policy used for counts and statistics}
 \item{counts}{List with row counts, match rates, and overlap statistics}
 \item{stat}{When \code{stat}, \code{stat_x}, or \code{stat_y} is provided, a list with
 stat diagnostics per table. \code{NULL} when no stat is provided.}
-\item{duplicates}{List with duplicate key information for each table}
+\item{duplicates}{List with duplicate key information for each table.
+Count columns use \code{N}, \code{NN}, etc. to avoid overwriting keys, with
+suffixes \code{.x} and \code{.y} in the unmatched key tables.}
 \item{summary_table}{A data.frame summarizing the join diagnostics}
 \item{relation}{Character string describing the relationship}
 \item{keys_only_in_x}{Unmatched keys from x}
@@ -52,7 +67,7 @@ Analyzes a potential join between two data.frames or tibbles without
 performing the full join. Reports relationship type (one-to-one,
 one-to-many, etc.), match rates, duplicate keys, and unmatched rows.
 Optionally tracks a numeric statistic column through the join to quantify
-impact.
+impact. Diagnostics cover all rows in both tables regardless of grouping.
 }
 \examples{
 x <- data.frame(id = c(1L, 2L, 3L, 3L), value = c("a", "b", "c", "d"))

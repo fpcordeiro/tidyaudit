@@ -190,3 +190,48 @@ test_that("print.validate_pk warns about NA key columns", {
   combined <- paste(output, collapse = "\n")
   expect_true(grepl("NA values", combined, ignore.case = TRUE))
 })
+
+test_that("key and relationship checks ignore grouping and unused levels", {
+  df <- data.frame(
+    g = c("a", "b", "a", "b"),
+    id = factor(c("z", "z", "q", "q"), levels = c("q", "z", "unused")),
+    code = c(1L, 2L, 3L, 3L)
+  )
+  inputs <- list(
+    df, dplyr::group_by(df, g), dplyr::group_by(df, id, .drop = FALSE),
+    dplyr::rowwise(df)
+  )
+  for (input in inputs) {
+    pk <- validate_primary_keys(input, c("id", "code"))
+    expect_false(pk$is_primary_key)
+    expect_equal(pk$n_unique_keys, 3L)
+    expect_equal(as.character(pk$duplicate_keys$id), "q")
+    expect_equal(pk$duplicate_keys$n, 2L)
+
+    result <- validate_var_relationship(input, "id", "code")
+    expect_equal(result$n_combinations, 3L)
+    expect_equal(result$relation, "one-to-many")
+  }
+})
+
+test_that("count columns retain keys named n and nn", {
+  df <- data.frame(n = c(7L, 7L), nn = c(8L, 8L))
+  pk <- validate_primary_keys(df, c("n", "nn"))
+  expect_identical(pk$duplicate_keys, data.frame(n = 7L, nn = 8L, nnn = 2L))
+  expect_identical(pk$n_duplicate_keys, 1L)
+})
+
+test_that("ordered factors and keys named n work in both mapping directions", {
+  df <- data.frame(n = c(7L, 7L, 8L), grade = ordered(c("A", "B", "C")))
+  expect_equal(validate_var_relationship(df, "n", "grade")$relation, "one-to-many")
+  expect_equal(validate_var_relationship(df, "grade", "n")$relation, "many-to-one")
+})
+
+test_that("grouping for counts preserves names with special meanings in dplyr", {
+  d <- data.frame(a = c(7L, 7L), b = c(9L, 9L))
+  names(d) <- c("...", "..1")
+  duplicates <- validate_primary_keys(d, names(d))$duplicate_keys
+  expect_identical(names(duplicates), c(names(d), "n"))
+  expect_identical(duplicates[1:2], d[1L, ])
+  expect_identical(duplicates$n, 2L)
+})

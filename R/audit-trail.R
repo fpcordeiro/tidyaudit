@@ -115,7 +115,7 @@ print.audit_trail <- function(x, show_custom = TRUE, ...) {
 
 #' Print a formatted table with header separator via cli_verbatim
 #'
-#' @param tbl A data.frame of character values (already formatted for display).
+#' @param tbl A data.frame. Columns may include typed keys and missing values.
 #' @param right_align Character vector of column names to right-align. All other
 #'   columns are left-aligned.
 #' @param indent Number of leading spaces (default 2).
@@ -124,49 +124,25 @@ print.audit_trail <- function(x, show_custom = TRUE, ...) {
 .cli_table <- function(tbl, right_align = character(), indent = 2L, row_annotations = NULL) {
   nms <- names(tbl)
 
-  # Compute column widths (max of header and data).
-  # Seed with 0L so an all-NA column (where nchar() returns NA for every entry)
-  # doesn't trip `max(numeric(0), na.rm = TRUE)` returning -Inf with a warning.
-  col_widths <- vapply(nms, function(nm) {
-    data_width <- if (nrow(tbl) > 0L) max(c(0L, nchar(tbl[[nm]])), na.rm = TRUE) else 0L
-    max(nchar(nm), data_width)
-  }, integer(1))
-
-  pad <- strrep(" ", indent)
-  gap <- "  "
-
-  # Format one row
-  format_row <- function(values) {
-    cells <- vapply(seq_along(nms), function(j) {
-      w <- col_widths[j]
-      if (nms[j] %in% right_align) {
-        formatC(values[j], width = w)
-      } else {
-        formatC(values[j], width = w, flag = "-")
-      }
-    }, character(1))
-    paste0(pad, paste(cells, collapse = gap))
+  # Format each column while it still has its class. Widths must include
+  # the actual displayed missing marker, even in an entirely missing column.
+  columns <- lapply(seq_along(tbl), function(j) {
+    column <- tbl[[j]]
+    values <- if (inherits(column, "POSIXct")) .format_instants(column) else as.character(column)
+    # Keep literal markers and control characters distinct from table layout.
+    quote <- which(values == "<NA>" | grepl("[\r\n\t]", values))
+    if (length(quote)) values[quote] <- encodeString(values[quote], quote = '"')
+    values[is.na(values)] <- "<NA>"
+    width <- max(cli::ansi_nchar(c(nms[j], values), type = "width"))
+    align <- if (nms[j] %in% right_align) "right" else "left"
+    cli::ansi_align(c(nms[j], strrep("\u2500", width), values), width, align)
+  })
+  lines <- paste0(strrep(" ", indent), do.call(paste, c(columns, list(sep = "  "))))
+  if (!is.null(row_annotations)) {
+    rows <- lapply(seq_len(nrow(tbl)), function(i) c(lines[i + 2L], row_annotations[[i]]))
+    lines <- c(lines[1:2], unlist(rows, use.names = FALSE))
   }
-
-  # Header
-  header_line <- format_row(nms)
-
-  # Separator: thin line matching each column width
-  sep_cells <- vapply(seq_along(nms), function(j) {
-    strrep("\u2500", col_widths[j])
-  }, character(1))
-  sep_line <- paste0(pad, paste(sep_cells, collapse = gap))
-
-  # Data rows — interleave annotation lines where present
-  data_lines <- character(0)
-  for (i in seq_len(nrow(tbl))) {
-    data_lines <- c(data_lines, format_row(as.character(tbl[i, ])))
-    if (!is.null(row_annotations) && !is.null(row_annotations[[i]])) {
-      data_lines <- c(data_lines, row_annotations[[i]])
-    }
-  }
-
-  cli::cli_verbatim(paste(c(header_line, sep_line, data_lines), collapse = "\n"))
+  cli::cli_verbatim(paste(lines, collapse = "\n"))
 }
 
 #' Format snapshot type for the timeline table

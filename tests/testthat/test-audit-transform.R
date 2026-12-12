@@ -331,6 +331,14 @@ test_that("audit_transform classifies integer as numeric", {
   expect_equal(result$diagnostics$mean_before, 3)
 })
 
+test_that("audit_transform calculates integer deltas without overflow", {
+  expect_no_warning(r <- audit_transform(-2000000000L, 2000000000L))
+  expect_identical(r$cleaned, 2000000000L)
+  expect_equal(r$diagnostics$mean_abs_delta, 4e9)
+  expect_equal(r$diagnostics$n_beyond_tol, 1L)
+  expect_equal(r$diagnostics$pct_beyond_tol, 100)
+})
+
 # ---------------------------------------------------------------------------
 # POSIXct
 # ---------------------------------------------------------------------------

@@ -156,6 +156,28 @@ test_that("filter_drop with no predicates returns all rows", {
   expect_equal(nrow(result), 5L)
 })
 
+test_that("filter diagnostics accept dplyr grouping controls", {
+  d <- data.frame(g = c("b", "a", "b", "a"), x = 1:4)
+  expect_identical(
+    filter_keep(d, x > mean(x), .by = g, .quiet = TRUE),
+    dplyr::filter(d, x > mean(x), .by = g)
+  )
+  expect_identical(
+    filter_drop(d, x > mean(x), .by = g, .quiet = TRUE),
+    dplyr::filter_out(d, x > mean(x), .by = g)
+  )
+
+  grouped <- dplyr::group_by(d, g)
+  expect_identical(
+    filter_keep(grouped, g == "a", .preserve = TRUE, .quiet = TRUE),
+    dplyr::filter(grouped, g == "a", .preserve = TRUE)
+  )
+  expect_identical(
+    filter_drop(grouped, g == "a", .preserve = TRUE, .quiet = TRUE),
+    dplyr::filter_out(grouped, g == "a", .preserve = TRUE)
+  )
+})
+
 test_that("filter_drop with multiple predicates and .stat", {
   df <- data.frame(a = 1:6, b = 6:1, sales = c(10, 20, 30, 40, 50, 60))
   output <- capture.output(

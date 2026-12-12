@@ -17,18 +17,19 @@ compare_tables(
   on_non_unique = c("warn", "stop")
 )
 
-\method{print}{compare_tbl}(x, show_n = 5L, ...)
+\method{print}{compare_tbl}(x, show_n = 5L, ..., file = NULL, append = FALSE)
 
 \method{as.data.frame}{compare_tbl}(x, row.names = NULL, optional = FALSE, ...)
 }
 \arguments{
-\item{x}{First data.frame or tibble to compare.}
+\item{x}{First data.frame or tibble to compare, with unique column names.}
 
-\item{y}{Second data.frame or tibble to compare.}
+\item{y}{Second data.frame or tibble to compare, with unique column names.}
 
 \item{key_cols}{Character vector of column names to use as keys for matching
 rows. If \code{NULL} (default), automatically detects character, factor, and
-integer columns as keys.}
+integer columns as keys. Supply \code{character(0)} to compare by row index.
+Existing grouping is ignored for the comparison.}
 
 \item{tol}{Numeric tolerance for comparing numeric columns. Differences
 less than or equal to \code{tol} are considered equal. Defaults to
@@ -52,10 +53,17 @@ primary key (rows are duplicated on the key, or a key column contains
 note that comparisons will be inflated by cartesian row expansion at the
 merge. \code{"stop"} aborts with the same message.}
 
-\item{show_n}{Maximum number of rows to display for discrepancies and
-unmatched keys in the printed output. Defaults to \code{5L}.}
+\item{show_n}{Maximum rows shown in each discrepancy or unmatched-key
+section. Use \code{Inf} for all rows stored by \code{top_n}. Defaults to \code{5L}.}
 
 \item{...}{Additional arguments (currently unused).}
+
+\item{file}{Optional file path. With \code{NULL} (the default), print to the
+console. A path writes a plain UTF-8 text report and suppresses console
+output. In both cases \code{print()} returns the comparison invisibly.}
+
+\item{append}{If \code{TRUE}, add the report to the end of \code{file}. By default
+an existing file is overwritten.}
 
 \item{row.names}{Passed to \code{\link[=as.data.frame]{as.data.frame()}}. Default \code{NULL}.}
 
@@ -83,6 +91,8 @@ any key column).}
 \item{comparison_method}{How columns were compared (\code{"keys"},
 \code{"row_index"}, or \code{NA})}
 \item{rows_matched}{Number of rows matched on keys}
+\item{key_template}{Zero-row data.frame with the key names and types
+used in discrepancy tables.}
 \item{tol}{The tolerance used}
 \item{top_n}{The top_n used}
 \item{discrepancies}{Data.frame of row-level numeric discrepancies
@@ -106,8 +116,14 @@ across all column types (not limited by \code{top_n})}
 \code{pct_with_disc} (proportion, 0--1)}
 }
 
-Use \code{\link[=as.data.frame]{as.data.frame()}} to extract all discrepancies (numeric and categorical)
-as a single tidy data.frame.
+Use \code{\link[=as.data.frame]{as.data.frame()}} to extract the stored numeric and categorical
+discrepancies as a single tidy data.frame, including key columns even
+when there are no discrepancies. Keys that conflict with \code{column}, \code{type},
+\code{value_x}, \code{value_y}, \code{abs_diff}, or \code{pct_diff} receive a unique numeric
+suffix in discrepancy tables. Original names remain in \code{key_summary$keys}.
+POSIXct columns are compared as instants. Timestamps are displayed in UTC,
+with seconds since the epoch for sub-microsecond changes. Printed tables
+use \verb{<NA>} for missing keys and quote the literal string \code{"<NA>"}.
 }
 \description{
 Compares two data.frames or tibbles by examining column names, row counts,
@@ -122,12 +138,16 @@ compare_tables(x, y)
 # With tolerance — differences <= 0.15 are considered equal
 compare_tables(x, y, tol = 0.15)
 
+# Write a plain-text report of all stored discrepancies
+result <- compare_tables(x, y, key_cols = "id")
+print(result, file = tempfile(fileext = ".txt"), show_n = Inf)
+
 # Categorical columns are also compared
 a <- data.frame(id = 1:3, status = c("ok", "warn", "fail"),
                  stringsAsFactors = FALSE)
 b <- data.frame(id = 1:3, status = c("ok", "warn", "error"),
                  stringsAsFactors = FALSE)
-compare_tables(a, b)
+compare_tables(a, b, key_cols = "id")
 
 }
 \seealso{

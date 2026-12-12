@@ -77,6 +77,14 @@ strail <- audit_source(script)
 strail
 ```
 
+A larger sourceable example is installed with the package:
+
+```{r, eval=FALSE}
+script <- system.file("examples", "audited-retail-wrangling.R",
+                      package = "tidyaudit")
+trail <- audit_source(script, name = "retail_wrangling")
+```
+
 > **Note on `audit_start()`.** It registers a top-level task callback, which
 > fires per statement at the console. R treats `source("file.R")` as a *single*
 > task, so a script run via `source()` under `audit_start()` records only one

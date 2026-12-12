@@ -114,6 +114,13 @@ trail <- audit_record({
 audit_export(trail)   # tabular report + per-object lineage graph
 ```
 
+For a larger sourceable script with imperfect retail records, cleaning,
+validation, joins, pivots, and grouped outputs, see:
+
+```r
+system.file("examples", "audited-retail-wrangling.R", package = "tidyaudit")
+```
+
 Capture is **top-level statement lineage**: each statement becomes a versioned
 snapshot tagged with the line of code that produced it and the parent data.frames
 it derived from (a join links two parents). It is metadata-only by default —

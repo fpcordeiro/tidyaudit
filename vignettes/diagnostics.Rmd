@@ -166,6 +166,16 @@ sales <- data.frame(
 result <- filter_keep(sales, amount > 100, .stat = amount)
 ```
 
+Each row contributes the value of `.stat` on the original input. For
+example, the cumulative costs below are 10, 30 and 85. Removing the first
+row drops 10 out of a total of 125. The remaining rows keep their original
+contributions.
+
+```{r filter-contributions}
+costs <- data.frame(cost = c(10, 20, 55))
+filter_keep(costs, cost > 10, .stat = cumsum(cost))
+```
+
 ### filter_drop
 
 Drops rows where the condition is `TRUE` (the inverse):
@@ -227,6 +237,12 @@ summarize_column(c("apple", "banana", "apple", "cherry", NA))
 get_summary_table(messy)
 ```
 
+For a matrix, array or nested data frame column, one missing component
+makes that row missing. A list column counts `NULL` and scalar `NA` or
+`NaN` elements as missing. Structured columns report their type, number
+of distinct nonmissing observations, missing count and share. Scalar-only
+metrics are left unavailable. An empty column has a missing share of zero.
+
 ## Frequency tables
 
 Base R's `table()` gives you raw counts. `tab()` gives you percentages,
@@ -282,6 +298,9 @@ firms <- c("Apple", "APPLE", "apple", "  Microsoft ", "Google", NA, "")
 diagnose_strings(firms)
 ```
 
+Case groups use the current stringi locale. Leading and trailing spaces
+remain significant when comparing nonblank strings.
+
 ## Audit your transformations
 
 You're about to apply `trimws()` to a column, or `round()` to a price vector.
@@ -295,6 +314,13 @@ detects the vector type and computes type-appropriate diagnostics:
 - **Factor**: level remapping (gained/lost levels)
 - **Logical**: TRUE/FALSE/NA balance shift
 - **Character**: string-level before/after comparison
+
+The output vector must have the same length and a compatible type.
+Integer and double vectors may be compared with each other, as may factors
+and character vectors. An explicit NA factor level is distinct from a
+missing code. Numeric tolerances must be finite and nonnegative. If all
+changes are transitions to or from missing values, the mean absolute
+change is unavailable.
 
 ### Character vectors
 

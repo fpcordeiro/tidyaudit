@@ -17,7 +17,9 @@ A named list with elements \code{name}, \code{created_at} (ISO 8601 string),
 Converts an \code{\link[=audit_trail]{audit_trail()}} object to a plain R list suitable for
 serialisation with \code{\link[jsonlite:toJSON]{jsonlite::toJSON()}}. All POSIXct timestamps are
 converted to ISO 8601 character strings and data.frames are converted
-to lists of named rows for JSON compatibility.
+to lists of named rows for JSON compatibility. Built-in tabulations
+include a type marker and, for crosstabs, row and column labels alongside
+the numeric counts.
 }
 \examples{
 trail <- audit_trail("example")

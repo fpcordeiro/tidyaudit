@@ -69,12 +69,7 @@ tab_tap <- function(.data, ..., .trail, .label = NULL, .wt = NULL,
   var_names <- vapply(dots, rlang::as_label, character(1))
   tab_name <- paste0("tab(", paste(var_names, collapse = ", "), ")")
 
-  # Delegate to audit_tap with the tab result as a custom function
-  audit_tap(.data, .trail = .trail, .label = .label,
-            .fns = stats::setNames(list(function(.d) tab_result), tab_name),
-            .numeric_summary = .numeric_summary,
-            .cols_include = .cols_include,
-            .cols_exclude = .cols_exclude)
-
-  invisible(.data)
+  .record_tap(.data, .trail, .label, data_expr, .numeric_summary,
+              .cols_include, .cols_exclude,
+              custom = setNames(list(tab_result), tab_name))
 }

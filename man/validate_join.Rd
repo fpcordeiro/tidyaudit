@@ -68,6 +68,9 @@ performing the full join. Reports relationship type (one-to-one,
 one-to-many, etc.), match rates, duplicate keys, and unmatched rows.
 Optionally tracks a numeric statistic column through the join to quantify
 impact. Diagnostics cover all rows in both tables regardless of grouping.
+Each input row contributes once to its table's matched or unmatched sum,
+even when the other table has duplicate keys. Missing statistic values are
+omitted. A zero total gives an unavailable match percentage.
 }
 \examples{
 x <- data.frame(id = c(1L, 2L, 3L, 3L), value = c("a", "b", "c", "d"))

@@ -13,8 +13,9 @@ read_trail(file, format = NULL)
 the format is inferred from the file extension.}
 }
 \value{
-A reconstructed \code{\link[=audit_trail]{audit_trail()}} object with all S3 classes
-restored.
+A reconstructed \code{\link[=audit_trail]{audit_trail()}} object. JSON restores built-in
+snapshots and tabulations, including older files with missing numbers
+encoded as strings. Use RDS for exact R classes in custom diagnostics.
 }
 \description{
 Restores an \code{\link[=audit_trail]{audit_trail()}} previously saved with \code{\link[=write_trail]{write_trail()}}. The

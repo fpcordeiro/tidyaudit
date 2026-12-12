@@ -761,3 +761,106 @@ test_that("filter_tap passes snapshot controls through", {
   # ncol is still full data column count
   expect_equal(snap$ncol, 3L)
 })
+
+test_that("filter taps sum input contributions at the selected positions", {
+  # Identical input rows have different running totals. The filter and the
+  # statistic must both see only the original columns.
+  d <- data.frame(cost = c(5, 5, 5), .stat = c(0, 0, 0))
+  for (tap in list(filter_tap, filter_out_tap)) {
+    tr <- audit_trail()
+    keep <- identical(tap, filter_tap)
+    verb <- if (keep) dplyr::filter else dplyr::filter_out
+    out <- tap(
+      d, dplyr::if_any(dplyr::everything(), ~ .x == 2), .trail = tr,
+      .stat = rowSums(dplyr::pick(dplyr::everything())), .quiet = TRUE
+    )
+    expect_identical(out, verb(d, FALSE))
+    diag <- tr$snapshots[[1L]]$diagnostics
+    expect_equal(diag$stat_total, 15)
+    expect_equal(diag$stat_dropped, if (keep) 15 else 0)
+
+    out <- tap(d, dplyr::row_number() == 2, .stat = cumsum(cost),
+               .trail = tr, .quiet = TRUE)
+    expect_identical(out, verb(d, dplyr::row_number() == 2))
+    diag <- tr$snapshots[[2L]]$diagnostics
+    expect_equal(diag$stat_total, 30)
+    expect_equal(diag$stat_dropped, if (keep) 20 else 10)
+  }
+})
+
+test_that("stats respect groups, temporary grouping, rowwise data and recycling", {
+  d <- data.frame(g = c("b", "a", "b", "a"), cost = c(1, 10, 2, 20))
+  tr <- audit_trail()
+  condition <- local({
+    threshold <- 2
+    rlang::quo(.data$cost > .env$threshold)
+  })
+  stat <- local({
+    multiplier <- 2
+    rlang::quo(cumsum(.data$cost) * .env$multiplier)
+  })
+  grouped <- dplyr::group_by(d, g)
+  out <- filter_tap(grouped, !!condition, .preserve = TRUE,
+                    .stat = !!stat, .trail = tr, .quiet = TRUE)
+  expect_identical(out, dplyr::filter(grouped, !!condition, .preserve = TRUE))
+  expect_equal(tr$snapshots[[1L]]$diagnostics$stat_total, 88)
+  expect_equal(tr$snapshots[[1L]]$diagnostics$stat_dropped, 8)
+
+  out <- filter_out_tap(d, dplyr::lag(cost) > 0, .by = g, .stat = mean(cost),
+                        .trail = tr, .quiet = TRUE)
+  expect_identical(out, dplyr::filter_out(d, dplyr::lag(cost) > 0, .by = g))
+  expect_equal(tr$snapshots[[2L]]$diagnostics$stat_total, 33)
+  expect_equal(tr$snapshots[[2L]]$diagnostics$stat_dropped, 16.5)
+  expect_equal(tr$snapshots[[2L]]$diagnostics$n_na_in_filter, 2L)
+
+  rows <- dplyr::rowwise(d)
+  out <- filter_out_tap(rows, cost > 2, .stat = dplyr::n(), .trail = tr, .quiet = TRUE)
+  expect_identical(out, dplyr::filter_out(rows, cost > 2))
+  expect_equal(tr$snapshots[[3L]]$diagnostics$stat_total, 4)
+  expect_equal(tr$snapshots[[3L]]$diagnostics$stat_dropped, 2)
+})
+
+test_that("random predicates run before one statistic evaluation per group", {
+  d <- data.frame(g = c("b", "a", "b", "a"), x = 1:4)
+  by_calls <- stat_calls <- 0L
+  groups <- function() {
+    by_calls <<- by_calls + 1L
+    "g"
+  }
+  random_stat <- function(x) {
+    stat_calls <<- stat_calls + 1L
+    x + stats::runif(1)
+  }
+  set.seed(988)
+  expected <- dplyr::filter(d, stats::runif(dplyr::n()) > 0.5, .by = g)
+  values <- dplyr::mutate(d, stat = x + stats::runif(1), .by = g)$stat
+  next_draw <- stats::runif(1)
+
+  set.seed(988)
+  tr <- audit_trail()
+  out <- filter_tap(d, stats::runif(dplyr::n()) > 0.5, .by = groups(),
+                    .stat = random_stat(x), .trail = tr, .quiet = TRUE)
+  expect_identical(stats::runif(1), next_draw)
+  expect_identical(out, expected)
+  expect_equal(by_calls, 1L)
+  expect_equal(stat_calls, 2L)
+  diag <- tr$snapshots[[1L]]$diagnostics
+  expect_equal(diag$stat_total, sum(values))
+  expect_equal(diag$stat_dropped, sum(values[!d$x %in% expected$x]))
+})
+
+test_that("tap stats preserve small amounts and large signed integer sums", {
+  tr <- audit_trail()
+  d <- data.frame(x = c(1e16, 1, NA_real_))
+  out <- filter_tap(d, x > 1, .stat = x, .trail = tr, .quiet = TRUE)
+  expect_equal(tr$snapshots[[1L]]$diagnostics$stat_dropped, 1)
+  d$x <- c(-2000000000L, 2000000000L, 2000000000L)
+  out <- filter_out_tap(d, x > 0, .stat = x, .trail = tr, .quiet = TRUE)
+  expect_equal(tr$snapshots[[2L]]$diagnostics$stat_dropped, 4e9)
+
+  out <- filter_tap(d[0, , drop = FALSE], TRUE, .stat = 1, .trail = tr, .quiet = TRUE)
+  expect_equal(tr$snapshots[[3L]]$diagnostics$stat_total, 0)
+  expect_equal(tr$snapshots[[3L]]$diagnostics$stat_dropped, 0)
+  expect_error(filter_tap(d, TRUE, .stat = x > 0, .trail = tr), "numeric vector")
+  expect_length(tr$snapshots, 3L)
+})

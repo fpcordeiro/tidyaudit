@@ -101,7 +101,7 @@ the$active <- NULL
     ncol      = ncol(df),
     colnames  = names(df),
     coltypes  = vapply(df, function(x) class(x)[[1L]], character(1)),
-    total_nas = sum(vapply(df, function(x) sum(is.na(x)), integer(1)))
+    total_nas = sum(vapply(df, .column_na_count, integer(1L)))
   )
   if (!identical(level, "metadata")) {
     fp$hash <- .audit_hash(df, level, salt)

@@ -167,3 +167,80 @@ test_that("diagnose_nas handles zero-row data.frame without NaN", {
   expect_true(all(result$table$pct_na == 0))
   expect_false(any(is.nan(result$table$pct_na)))
 })
+
+test_that("summary fields stay fixed across named inputs and empty selections", {
+  x <- c(a = "first", b = "second", c = "third")
+  expected <- c("type", "n_unique", "missing", "missing_share", "most_frequent",
+                "mean", "sd", "min", "q25", "q50", "q75", "max",
+                "example1", "example2", "example3")
+  out <- summarize_column(x)
+  expect_identical(names(out), expected)
+  expect_identical(unname(out[13:15]), unname(x))
+
+  for (col in list(numeric(), character(), factor(), logical(), as.Date(character()),
+                   list(), matrix(integer(), nrow = 0, ncol = 2))) {
+    out <- summarize_column(col)
+    expect_identical(names(out), expected)
+    expect_identical(unname(out[2:4]), rep("0", 3L))
+    expect_true(all(is.na(out[5:15])))
+  }
+
+  df <- data.frame(id = 1:2)
+  empty <- get_summary_table(df)[0, ]
+  expect_identical(names(empty), c("variable", expected))
+  expect_true(all(vapply(empty, is.character, logical(1L))))
+  expect_identical(get_summary_table(data.frame()), empty)
+  expect_identical(get_summary_table(df, character()), empty)
+  expect_identical(get_summary_table(dplyr::group_by(df, id), character()), empty)
+  expect_identical(diagnose_nas(data.frame())$table, diagnose_nas(df)$table[0, ])
+})
+
+test_that("input labels cannot bind to summary helper arguments", {
+  df <- data.frame(deparse.level = 1:3, variable = 4:6, mean = 7:9)
+  out <- get_summary_table(df)
+  expect_identical(out$variable, names(df))
+  expect_identical(out$mean, c("2", "5", "8"))
+  expect_identical(get_summary_table(df, "deparse.level")$mean, "2")
+})
+
+test_that("matrix and array summaries count complete distinct rows", {
+  m <- cbind(c(1, 1, 1, NA, 5, NA), c(2, 2, 3, NA, NA, 6))
+  df <- data.frame(id = 1:6, pair = I(m), absent = I(matrix(NA_real_, 6, 2)))
+  tbl <- diagnose_nas(df)$table
+  expect_identical(tbl$variable, c("absent", "pair", "id"))
+  expect_identical(tbl$n_na, c(6L, 3L, 0L))
+  expect_identical(tbl$n_valid, c(0L, 3L, 6L))
+  expect_equal(tbl$pct_na, c(100, 50, 0))
+  stats <- get_summary_table(df)
+  expect_identical(stats$type, c("numeric", "matrix", "matrix"))
+  expect_identical(stats$n_unique, c("6", "2", "0"))
+  expect_identical(stats$missing_share, c("0", "0.5", "1"))
+
+  for (col in list(m, I(m), array(m, dim = c(6, 1, 2)), as.data.frame(m))) {
+    out <- summarize_column(col)
+    expect_identical(unname(out[2:4]), c("2", "3", "0.5"))
+    expect_true(all(is.na(out[5:15])))
+  }
+})
+
+test_that("list summaries use whole elements and handle ragged values", {
+  items <- list(NULL, NA, NaN, NA_character_, 1:2, 1:2, 1:3, c(NA, 1),
+                integer(), integer())
+  df <- data.frame(id = seq_along(items), item = I(items))
+  expect_identical(summarize_column(items), summarize_column(df$item))
+  out <- get_summary_table(df, "item")
+  expect_identical(out$type, "list")
+  expect_identical(out$missing, "4")
+  expect_identical(out$missing_share, "0.4")
+  expect_identical(out$n_unique, "4")
+  expect_true(all(is.na(out[6:16])))
+  tbl <- diagnose_nas(df)$table
+  expect_identical(tbl$n_na, c(4L, 0L))
+  expect_identical(tbl$n_valid, c(6L, 10L))
+  expect_equal(tbl$pct_na, c(40, 0))
+
+  nested <- data.frame(id = rep(1L, nrow(df)))
+  nested$payload <- df["item"]
+  expect_identical(diagnose_nas(nested)$table$n_na, tbl$n_na)
+  expect_identical(get_summary_table(nested, "payload")$n_unique, "4")
+})

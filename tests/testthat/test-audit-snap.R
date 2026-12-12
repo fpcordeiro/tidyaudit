@@ -22,6 +22,25 @@ test_that(".build_snapshot captures schema", {
   expect_equal(snap$total_nas, 2L)
 })
 
+test_that("structured columns count missing observations consistently with diagnose_nas", {
+  df <- data.frame(id = 1:4, measures = I(matrix(NA_real_, 4, 2)),
+                   tags = I(list(1:2, NULL, NA, c(1, NA))))
+  df$nested <- data.frame(a = c(1, NA, 2, 3), b = c(4, NA, 5, 6))
+  snap <- tidyaudit:::.build_snapshot(df, label = "structured", index = 1L)
+  expect_identical(snap$schema$n_na, c(0L, 4L, 2L, 1L))
+  expect_identical(snap$total_nas, 7L)
+  expect_identical(snap$numeric_summary$column, "id")
+  nas <- diagnose_nas(df)$table
+  expect_identical(snap$schema$n_na, nas$n_na[match(names(df), nas$variable)])
+
+  filtered <- tidyaudit:::.build_snapshot(df, "filtered", 2L, .cols_include = "tags")
+  expect_identical(filtered$schema$n_na, 2L)
+  expect_identical(filtered$total_nas, snap$total_nas)
+  empty <- tidyaudit:::.build_snapshot(df[0, ], "empty", 3L)
+  expect_identical(empty$schema$n_na, integer(ncol(df)))
+  expect_identical(empty$total_nas, 0L)
+})
+
 test_that(".build_snapshot computes numeric summaries", {
   df <- data.frame(x = 1:10, y = letters[1:10], stringsAsFactors = FALSE)
   snap <- tidyaudit:::.build_snapshot(df, label = "test", index = 1L)

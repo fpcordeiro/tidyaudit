@@ -27,7 +27,11 @@ An S3 object of class \code{diagnose_na} containing:
 }
 \description{
 Reports NA counts and percentages for each column in a data.frame, sorted
-by missing percentage in descending order.
+by missing percentage in descending order. Each column contributes at most
+one missing value per row. A matrix, array or nested data frame row is
+missing if any component is missing. In list columns, \code{NULL} and scalar
+\code{NA} or \code{NaN} elements are missing. Empty columns have zero percent
+missing. See \code{\link[=summarize_column]{summarize_column()}} for details.
 }
 \examples{
 df <- data.frame(

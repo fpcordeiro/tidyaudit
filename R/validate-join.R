@@ -5,6 +5,9 @@
 #' one-to-many, etc.), match rates, duplicate keys, and unmatched rows.
 #' Optionally tracks a numeric statistic column through the join to quantify
 #' impact. Diagnostics cover all rows in both tables regardless of grouping.
+#' Each input row contributes once to its table's matched or unmatched sum,
+#' even when the other table has duplicate keys. Missing statistic values are
+#' omitted. A zero total gives an unavailable match percentage.
 #'
 #' @param x A data.frame or tibble (left table).
 #' @param y A data.frame or tibble (right table).
@@ -122,16 +125,16 @@ validate_join <- function(x, y, by = NULL, stat = NULL, stat_x = NULL,
     if (!stat_col_x %in% names(x)) {
       cli::cli_abort("Column {.field {stat_col_x}} not found in {.arg x}.")
     }
-    if (!is.numeric(x[[stat_col_x]])) {
-      cli::cli_abort("Column {.field {stat_col_x}} in {.arg x} is not numeric.")
+    if (!is.numeric(x[[stat_col_x]]) || !is.null(dim(x[[stat_col_x]]))) {
+      cli::cli_abort("Column {.field {stat_col_x}} in {.arg x} is not numeric or has dimensions.")
     }
   }
   if (have_stat_y) {
     if (!stat_col_y %in% names(y)) {
       cli::cli_abort("Column {.field {stat_col_y}} not found in {.arg y}.")
     }
-    if (!is.numeric(y[[stat_col_y]])) {
-      cli::cli_abort("Column {.field {stat_col_y}} in {.arg y} is not numeric.")
+    if (!is.numeric(y[[stat_col_y]]) || !is.null(dim(y[[stat_col_y]]))) {
+      cli::cli_abort("Column {.field {stat_col_y}} in {.arg y} is not numeric or has dimensions.")
     }
   }
 
@@ -168,52 +171,17 @@ validate_join <- function(x, y, by = NULL, stat = NULL, stat_x = NULL,
   if (have_stat_x || have_stat_y) {
     stat_info <- list()
 
-    # Identify matched keys in x
-    matched_mask <- Nx0 > 0L & Ny0 > 0L
-    matched_keys_df <- comb[matched_mask, by_x, drop = FALSE]
-
     if (have_stat_x) {
-      stat_total_x <- sum(x[[stat_col_x]], na.rm = TRUE)
-      stat_na_x <- sum(is.na(x[[stat_col_x]]))
-      stat_matched_x <- if (nrow(matched_keys_df) > 0L) {
-        matched_x <- dplyr::semi_join(x, matched_keys_df, by = by_x,
-                                      na_matches = na_matches)
-        sum(matched_x[[stat_col_x]], na.rm = TRUE)
-      } else {
-        0
-      }
-      stat_only_x <- stat_total_x - stat_matched_x
-      stat_rate_x <- if (stat_total_x != 0) 100 * stat_matched_x / stat_total_x else NA_real_
       stat_info$stat_col_x <- stat_col_x
-      stat_info$x <- list(
-        total = stat_total_x, matched = stat_matched_x,
-        only = stat_only_x, rate = stat_rate_x, n_na = stat_na_x
+      stat_info$x <- .join_stat(
+        x, stat_col_x, by_x, py$counts, by_y, count_name, na_matches
       )
     }
 
     if (have_stat_y) {
-      stat_total_y <- sum(y[[stat_col_y]], na.rm = TRUE)
-      stat_na_y <- sum(is.na(y[[stat_col_y]]))
-      # Build matched keys for y (may need column renaming)
-      if (!identical(by_x, by_y)) {
-        matched_keys_y <- matched_keys_df
-        names(matched_keys_y) <- by_y
-      } else {
-        matched_keys_y <- matched_keys_df
-      }
-      stat_matched_y <- if (nrow(matched_keys_y) > 0L) {
-        matched_y <- dplyr::semi_join(y, matched_keys_y, by = by_y,
-                                      na_matches = na_matches)
-        sum(matched_y[[stat_col_y]], na.rm = TRUE)
-      } else {
-        0
-      }
-      stat_only_y <- stat_total_y - stat_matched_y
-      stat_rate_y <- if (stat_total_y != 0) 100 * stat_matched_y / stat_total_y else NA_real_
       stat_info$stat_col_y <- stat_col_y
-      stat_info$y <- list(
-        total = stat_total_y, matched = stat_matched_y,
-        only = stat_only_y, rate = stat_rate_y, n_na = stat_na_y
+      stat_info$y <- .join_stat(
+        y, stat_col_y, by_y, px$counts, by_x, count_name, na_matches
       )
     }
   }
@@ -302,6 +270,24 @@ validate_join <- function(x, y, by = NULL, stat = NULL, stat_x = NULL,
     na_matches = na_matches
   )
   structure(out, class = c("validate_join", "list"))
+}
+
+# The other side has one positive count per key. Looking it up on the input
+# keys marks matches in row order, without expanding duplicate matches.
+.join_stat <- function(data, stat, keys, other_counts, other_keys, count_name,
+                       na_matches) {
+  lookup <- dplyr::left_join(
+    dplyr::ungroup(data)[keys], other_counts, by = setNames(other_keys, keys),
+    na_matches = na_matches, relationship = "many-to-one"
+  )
+  matches <- !is.na(lookup[[count_name]])
+  values <- as.double(data[[stat]])
+  total <- sum(values, na.rm = TRUE)
+  matched <- sum(values[matches], na.rm = TRUE)
+  only <- sum(values[!matches], na.rm = TRUE)
+  rate <- if (isTRUE(total != 0)) 100 * (matched / total) else NA_real_
+  list(total = total, matched = matched, only = only, rate = rate,
+       n_na = sum(is.na(values)))
 }
 
 #' @rdname validate_join

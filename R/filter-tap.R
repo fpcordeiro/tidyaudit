@@ -15,8 +15,6 @@
 #'   [filter_drop()].
 #' @param .label Optional character label for this snapshot. If `NULL`,
 #'   auto-generated as `"filter_1"` etc.
-#' @param .stat An unquoted column or expression to total, e.g., `amount`,
-#'   `price * qty`. Reports the stat amount dropped and its share of the total.
 #' @param .quiet Logical. If `TRUE`, suppress printing diagnostics (default
 #'   `FALSE`).
 #' @param .warn_threshold Numeric between 0 and 1. If set and the proportion of
@@ -113,7 +111,7 @@ filter_tap <- function(.data, ..., .by = NULL, .preserve = FALSE,
   dots <- rlang::enquos(..., .ignore_empty = "all")
   .filter_tap_impl(.data, dots, .by = {{ .by }}, .preserve = .preserve,
                     .trail = .trail, .label = .label,
-                    .stat_quo = stat_quo, .have_stat = have_stat,
+                    .stat_quo = stat_quo,
                     .quiet = .quiet, .warn_threshold = .warn_threshold,
                     .filter_fn = dplyr::filter, .filter_type = "keep",
                     .label_prefix = "filter_", .tap_name = "filter_tap",
@@ -162,7 +160,7 @@ filter_out_tap <- function(.data, ..., .by = NULL, .preserve = FALSE,
   dots <- rlang::enquos(..., .ignore_empty = "all")
   .filter_tap_impl(.data, dots, .by = {{ .by }}, .preserve = .preserve,
                     .trail = .trail, .label = .label,
-                    .stat_quo = stat_quo, .have_stat = have_stat,
+                    .stat_quo = stat_quo,
                     .quiet = .quiet, .warn_threshold = .warn_threshold,
                     .filter_fn = dplyr::filter_out, .filter_type = "drop",
                     .label_prefix = "filter_out_", .tap_name = "filter_out_tap",
@@ -177,7 +175,7 @@ filter_out_tap <- function(.data, ..., .by = NULL, .preserve = FALSE,
 # ---------------------------------------------------------------------------
 
 # Observe predicate results in dplyr's own mask, one group at a time.
-.filter_with_na_count <- function(.data, dots, filter_fn, .by, .preserve) {
+.filter_with_na_count <- function(.data, dots, filter_fn, .by, .preserve, stat_quo) {
   n_na <- 0L
   combined <- TRUE
   observe <- function(value, last) {
@@ -213,8 +211,9 @@ filter_out_tap <- function(.data, ..., .by = NULL, .preserve = FALSE,
     }
   }
 
-  result <- .apply_filter(.data, dots, filter_fn, {{ .by }}, .preserve)
-  list(result = result, n_na = n_na)
+  filtered <- .filter_diagnostics(.data, dots, filter_fn, {{ .by }}, .preserve, stat_quo)
+  filtered$n_na <- n_na
+  filtered
 }
 
 #' Shared Implementation for Filter Taps
@@ -227,7 +226,6 @@ filter_out_tap <- function(.data, ..., .by = NULL, .preserve = FALSE,
 #' @param .trail An audit_trail (validated by the caller).
 #' @param .label Label or NULL.
 #' @param .stat_quo Quosure for the stat column.
-#' @param .have_stat Logical indicating whether stat was provided.
 #' @param .quiet Logical for suppressing output.
 #' @param .warn_threshold Numeric threshold or NULL.
 #' @param .filter_fn The dplyr filter function (`dplyr::filter` or
@@ -243,7 +241,7 @@ filter_out_tap <- function(.data, ..., .by = NULL, .preserve = FALSE,
 #'
 #' @noRd
 .filter_tap_impl <- function(.data, dots, .by, .preserve, .trail, .label,
-                              .stat_quo, .have_stat,
+                              .stat_quo,
                               .quiet, .warn_threshold, .filter_fn, .filter_type,
                               .label_prefix, .tap_name, .action, .data_expr,
                               .numeric_summary = TRUE,
@@ -265,7 +263,8 @@ filter_out_tap <- function(.data, ..., .by = NULL, .preserve = FALSE,
   # Format expression label
   expr_lab <- paste(vapply(dots, rlang::as_label, character(1)), collapse = " & ")
 
-  filtered <- .filter_with_na_count(.data, dots, .filter_fn, {{ .by }}, .preserve)
+  filtered <- .filter_with_na_count(.data, dots, .filter_fn, {{ .by }}, .preserve,
+                                    .stat_quo)
   result <- filtered$result
 
   # Compute diagnostics
@@ -273,21 +272,6 @@ filter_out_tap <- function(.data, ..., .by = NULL, .preserve = FALSE,
   n_result <- nrow(result)
   n_dropped <- n_total - n_result
   pct_dropped <- if (n_total > 0L) 100 * n_dropped / n_total else 0
-
-  # Stat diagnostics
-  stat_dropped <- NULL
-  stat_total <- NULL
-  stat_col <- NULL
-  if (.have_stat) {
-    stat_total <- rlang::eval_tidy(
-      rlang::quo(sum(!!.stat_quo, na.rm = TRUE)), data = .data
-    )
-    stat_result <- rlang::eval_tidy(
-      rlang::quo(sum(!!.stat_quo, na.rm = TRUE)), data = result
-    )
-    stat_dropped <- stat_total - stat_result
-    stat_col <- rlang::as_label(.stat_quo)
-  }
 
   # Build snapshot
   index <- length(.trail$snapshots) + 1L
@@ -316,9 +300,9 @@ filter_out_tap <- function(.data, ..., .by = NULL, .preserve = FALSE,
     n_dropped      = n_dropped,
     n_total        = n_total,
     pct_dropped    = pct_dropped,
-    stat_dropped   = stat_dropped,
-    stat_total     = stat_total,
-    stat_col       = stat_col,
+    stat_dropped   = filtered$stat_dropped,
+    stat_total     = filtered$stat_total,
+    stat_col       = filtered$stat_col,
     n_na_in_filter = filtered$n_na
   )
 
@@ -338,8 +322,10 @@ filter_out_tap <- function(.data, ..., .by = NULL, .preserve = FALSE,
     cli::cli_text(
       "  {action_local} {format(n_dropped, big.mark = ',')} of {format(n_total, big.mark = ',')} rows ({sprintf('%.1f%%', pct_dropped)})"
     )
-    if (.have_stat) {
-      stat_col_local <- stat_col
+    if (!is.null(filtered$stat_col)) {
+      stat_col_local <- filtered$stat_col
+      stat_dropped <- filtered$stat_dropped
+      stat_total <- filtered$stat_total
       cli::cli_text(
         "  Stat {stat_col_local}: {tolower(action_local)} {format(stat_dropped, big.mark = ',', scientific = FALSE)} of {format(stat_total, big.mark = ',', scientific = FALSE)}"
       )

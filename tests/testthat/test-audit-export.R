@@ -573,10 +573,9 @@ test_that("audit_export escapes </script> in trail content", {
   mtcars |> audit_tap(trail, "<b>bad</b>")
   audit_export(trail, file = tmp)
   content <- paste(readLines(tmp), collapse = "\n")
-  # A raw </script> inside the JSON blob would break the HTML <script> tag.
-  # The R function escapes it to <\/script>.
-  # Count </script> occurrences — there should be exactly 1 (the real closing tag).
-  expect_equal(length(gregexpr("</script>", content, fixed = TRUE)[[1L]]), 1L)
+  # Only the JSON data block and the executable script should close.
+  expect_equal(length(gregexpr("</script>", content, ignore.case = TRUE)[[1L]]), 2L)
+  expect_false(grepl("<script>alert(1)", content, fixed = TRUE))
 })
 
 # ---------------------------------------------------------------------------

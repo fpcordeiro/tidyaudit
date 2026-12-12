@@ -25,7 +25,10 @@ perfectly with \code{\link[=read_trail]{read_trail()}}. The JSON format produces
 representation suitable for archiving or interoperability with other tools.
 }
 \note{
-Custom diagnostic results (the \code{custom} field, populated via \code{.fns}
+JSON and HTML use 17 significant digits for numeric diagnostics.
+Missing numbers are \code{null}, and non-finite numbers use the strings
+\code{"Inf"}, \code{"-Inf"} and \code{"NaN"}. \code{\link[=tab_tap]{tab_tap()}} tables retain their labels
+and numeric counts. Other custom results (the \code{custom} field, populated via \code{.fns}
 in \code{\link[=audit_tap]{audit_tap()}}) are serialised on a best-effort basis for JSON output.
 Complex R objects such as environments or functions cannot be represented
 in JSON and will cause an error.

@@ -65,3 +65,26 @@ test_that("tab_tap with two variables names the diagnostic correctly", {
   tab_result <- snap$custom[["tab(cyl, gear)"]]
   expect_equal(tab_result$type, "twoway")
 })
+
+test_that("tab_tap retains the upstream call and prints native tables", {
+  trail <- audit_trail()
+  calls <- 0L
+  input <- function() {
+    calls <<- calls + 1L
+    mtcars
+  }
+  final <- input() |>
+    audit_tap(trail) |>
+    dplyr::filter(cyl < 8) |>
+    tab_tap(cyl, gear, .trail = trail) |>
+    tab_tap(cyl, .trail = trail)
+  expect_identical(calls, 1L)
+  expect_identical(final, dplyr::filter(mtcars, cyl < 8))
+  expect_identical(trail$labels, paste0("step_", 1:3))
+  expect_true(any(grepl("dplyr::filter", trail$snapshots[[2]]$pipeline)))
+  expect_true(any(grepl("tab_tap", trail$snapshots[[3]]$pipeline)))
+  out <- capture.output(audit_report(trail), type = "message")
+  expect_true(any(grepl("Tabulation: cyl", out)))
+  expect_true(any(grepl("Crosstabulation", out, ignore.case = TRUE)))
+  expect_true(any(grepl("Total +18", out)))
+})

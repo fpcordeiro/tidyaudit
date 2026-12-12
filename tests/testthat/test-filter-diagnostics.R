@@ -263,3 +263,64 @@ test_that("filter_drop shows N/A instead of NA% for empty input", {
   expect_false(grepl("NA%", combined))
   expect_true(grepl("N/A", combined))
 })
+
+test_that("filters total the dropped input contributions once", {
+  d <- data.frame(cost = c(10, 20, 55))
+  calls <- 0L
+  running <- function(x) {
+    calls <<- calls + 1L
+    cumsum(x)
+  }
+  for (fun in list(filter_keep, filter_drop)) {
+    condition <- if (identical(fun, filter_keep)) d$cost > 10 else d$cost == 10
+    output <- capture.output(
+      out <- fun(d, condition, .stat = running(cost)), type = "message"
+    )
+    expect_identical(out, dplyr::filter(d, cost > 10))
+    expect_true(any(grepl("Dropped 10 of 125 for running(cost)", output, fixed = TRUE)))
+  }
+  expect_equal(calls, 2L)
+  expect_warning(
+    filter_keep(d, cost > 10, .quiet = TRUE, .stat = running(cost),
+                .warn_threshold = 0.2),
+    "exceeds threshold"
+  )
+  expect_equal(calls, 3L)
+})
+
+test_that("filter stat percentages distinguish zero from tiny nonzero totals", {
+  d <- data.frame(id = 1:2, amount = c(1e-18, 1e-18))
+  output <- capture.output(out <- filter_keep(d, id == 1, .stat = amount),
+                           type = "message")
+  expect_true(any(grepl("for amount (50.00%)", output, fixed = TRUE)))
+  for (values in list(c(1, -1), c(NA_real_, NA_real_))) {
+    d$amount <- values
+    output <- capture.output(out <- filter_drop(d, id == 1, .stat = amount),
+                             type = "message")
+    expect_true(any(grepl("for amount (N/A)", output, fixed = TRUE)))
+  }
+})
+
+test_that("filter stats require a numeric vector of the right size", {
+  d <- data.frame(g = c(1, 1, 2), cost = c("a", "b", "c"))
+  for (fun in list(filter_keep, filter_drop)) {
+    expect_error(fun(d, TRUE, .stat = cost, .quiet = TRUE), "numeric vector")
+    expect_error(fun(d, TRUE, .stat = matrix(g), .quiet = TRUE), "numeric vector")
+    expect_error(fun(d, TRUE, .stat = 1:2, .quiet = TRUE), "size 3 or 1")
+    expect_error(fun(d, TRUE, .by = g, .stat = 1:2, .quiet = TRUE), "size 1")
+  }
+})
+
+test_that("filter stats reject methods that bypass the row selection", {
+  rlang::local_bindings(
+    filter.tidyaudit_test_custom = function(.data, ...) {
+      class(.data) <- "data.frame"
+      dplyr::filter(.data, ...)
+    },
+    .env = globalenv()
+  )
+  d <- structure(data.frame(x = 1:3), class = c("tidyaudit_test_custom", "data.frame"))
+  expect_equal(filter_keep(d, x > 1, .quiet = TRUE)$x, 2:3)
+  expect_error(filter_keep(d, x > 1, .stat = x, .quiet = TRUE), "does not support")
+  expect_identical(filter_drop(d, .stat = x, .quiet = TRUE), d)
+})

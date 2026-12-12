@@ -46,6 +46,20 @@
 * Filter taps evaluate conditions once and account for grouping and scalar
   recycling in missing counts. All filter helpers keep the input unchanged
   when called without conditions.
+* Filter statistics now use contributions from the original input rows.
+  Filter and join diagnostics sum dropped and unmatched values directly,
+  preserving small amounts alongside large totals.
+* `tab_tap()` retains the upstream pipeline. `audit_report()` and the HTML
+  viewer display the stored tables. JSON restores their counts and labels.
+* JSON and HTML preserve small numeric shifts, missing rates and non-finite
+  diagnostics. `read_trail()` also handles earlier JSON encodings.
+* `audit_transform()` validates vector types, dimensions and tolerance.
+  Factor diagnostics distinguish missing codes from explicit NA levels.
+* Summaries and snapshots count missing observations by row for structured
+  columns. Empty summaries keep their schema. `compare_tables()` rejects
+  unsupported dimensions before matching values.
+* Column and string labels such as `deparse.level` no longer interfere with
+  summaries or case-variant grouping.
 
 # tidyaudit 0.2.1
 

@@ -2,6 +2,7 @@
 
 S3method(as.data.frame,compare_tbl)
 S3method(as.data.frame,tidyaudit_tab)
+S3method(dplyr::dplyr_row_slice,tidyaudit_filter_input)
 S3method(filter_drop,data.frame)
 S3method(filter_keep,data.frame)
 S3method(print,audit_diff)

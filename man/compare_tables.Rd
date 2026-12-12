@@ -14,10 +14,19 @@ compare_tables(
   top_n = Inf,
   compare_cols = NULL,
   exclude_cols = NULL,
-  on_non_unique = c("warn", "stop")
+  on_non_unique = c("warn", "stop"),
+  file = NULL,
+  append = FALSE,
+  show_n = 5L
 )
 
-\method{print}{compare_tbl}(x, show_n = 5L, ..., file = NULL, append = FALSE)
+\method{print}{compare_tbl}(
+  x,
+  show_n = attr(x, "show_n", exact = TRUE) \%||\% 5L,
+  ...,
+  file = NULL,
+  append = FALSE
+)
 
 \method{as.data.frame}{compare_tbl}(x, row.names = NULL, optional = FALSE, ...)
 }
@@ -56,17 +65,21 @@ primary key (rows are duplicated on the key, or a key column contains
 note that comparisons will be inflated by cartesian row expansion at the
 merge. \code{"stop"} aborts with the same message.}
 
-\item{show_n}{Maximum rows shown in each discrepancy or unmatched-key
-section. Use \code{Inf} for all rows stored by \code{top_n}. Defaults to \code{5L}.}
-
-\item{...}{Additional arguments (currently unused).}
-
-\item{file}{Optional file path. With \code{NULL} (the default), print to the
-console. A path writes a plain UTF-8 text report and suppresses console
-output. In both cases \code{print()} returns the comparison invisibly.}
+\item{file}{Optional path for a plain UTF-8 text report. With \code{NULL}
+(the default), no file is written. A top-level call to \code{compare_tables()}
+prints the report and writes it to \code{file}. Assigning the result saves
+the report without printing it. Calling \code{print(result, file = path)}
+writes only to the file and returns the comparison invisibly.}
 
 \item{append}{If \code{TRUE}, add the report to the end of \code{file}. By default
 an existing file is overwritten.}
+
+\item{show_n}{Maximum rows shown in each discrepancy or unmatched-key
+section. Use \code{Inf} for all rows stored by \code{top_n}. Defaults to \code{5L}.
+The comparison remembers this display limit for subsequent printing.
+Supply \code{show_n} to \code{print()} to override it for one report.}
+
+\item{...}{Additional arguments (currently unused).}
 
 \item{row.names}{Passed to \code{\link[=as.data.frame]{as.data.frame()}}. Default \code{NULL}.}
 
@@ -141,9 +154,11 @@ compare_tables(x, y)
 # With tolerance — differences <= 0.15 are considered equal
 compare_tables(x, y, tol = 0.15)
 
-# Write a plain-text report of all stored discrepancies
-result <- compare_tables(x, y, key_cols = "id")
-print(result, file = tempfile(fileext = ".txt"), show_n = Inf)
+# Print and save, or assign the result to save quietly
+path <- tempfile(fileext = ".txt")
+compare_tables(x, y, key_cols = "id", file = path, show_n = Inf)
+result <- compare_tables(x, y, key_cols = "id", file = path, append = TRUE)
+print(result, show_n = 1L)
 
 # Categorical columns are also compared
 a <- data.frame(id = 1:3, status = c("ok", "warn", "fail"),

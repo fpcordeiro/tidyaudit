@@ -188,6 +188,15 @@ in the console before, during, and after building a pipeline.
 - `tab()` — frequency tables and crosstabulations with sorting, cutoffs, and
   weighting
 
+To display a comparison and save the same report as plain text, supply
+`file`. Assign the result to save quietly and inspect it later.
+
+```r
+compare_tables(before, after, key_cols = "id", file = "comparison.txt")
+result <- compare_tables(before, after, key_cols = "id",
+                         file = "comparison-full.txt", show_n = Inf)
+```
+
 ## Installation
 
 ```r

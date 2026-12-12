@@ -22,9 +22,10 @@
 * `audit_export()` renders audited trails as a tabular report (run summary, step
   timeline, objects & versions, warnings & errors) plus a per-object lineage
   graph. Classic tap trails still render the linear flow.
-* Save a comparison as plain UTF-8 text with
-  `print(comparison, file = "comparison.txt")`. Use `append = TRUE` to
-  add to a file and `show_n = Inf` to show all stored rows.
+* `compare_tables(x, y, file = "comparison.txt")` prints and saves a
+  plain UTF-8 report. Assign the result to save quietly. Use
+  `print(comparison, file = "comparison.txt")` to export an existing result.
+  Both calls accept `append = TRUE` and `show_n = Inf`.
 * `validate_join()` accepts `na_matches`. Join taps honor that setting
   when computing match rates and statistics.
 * Filter diagnostics and taps support `.by` and `.preserve`.

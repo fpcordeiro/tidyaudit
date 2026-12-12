@@ -118,23 +118,33 @@ validate_var_relationship(df2, "dept", "manager")
 You have yesterday's extract and today's extract. Or the data before your
 transformation and after. What's different?
 
-`compare_tables()` compares two data frames by examining columns, row counts,
-key overlap, and numeric discrepancies:
+`compare_tables()` checks columns, row counts, key overlap and changes in
+values. Pass a path to `file` to save a plain UTF-8 copy of the report
+displayed in the console.
 
 ```{r compare-tables}
 before <- data.frame(id = 1:5, value = c(10.0, 20.0, 30.0, 40.0, 50.0))
 after  <- data.frame(id = 1:5, value = c(10.0, 22.5, 30.0, 40.0, 55.0))
 
-comparison <- compare_tables(before, after, key_cols = "id")
-print(comparison)
+report <- tempfile(fileext = ".txt")
+compare_tables(before, after, key_cols = "id", file = report)
 ```
 
-To save the same report as plain UTF-8 text, pass a path to `print()`.
-The default replaces the file. Use `append = TRUE` to add another report.
+Assigning the result writes the file quietly. The default replaces the
+file. Use `append = TRUE` to add a report to the end of an existing file.
 
 ```{r save-comparison}
-report <- tempfile(fileext = ".txt")
-print(comparison, file = report, show_n = Inf)
+comparison <- compare_tables(before, after, key_cols = "id",
+                             file = report, append = TRUE, show_n = Inf)
+```
+
+The result remembers the display limit. Printing it again leaves the
+original file untouched. You can override the limit or export the same
+comparison to another path without rerunning the comparison.
+
+```{r reprint-comparison}
+print(comparison, show_n = 1L)
+print(comparison, file = tempfile(fileext = ".txt"))
 ```
 
 `show_n` controls the number of rows printed in each section. `Inf` shows

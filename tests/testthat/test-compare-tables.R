@@ -1200,3 +1200,79 @@ test_that("printed storage limits account for each changed column", {
   out <- capture.output(print(r, show_n = Inf), type = "message")
   expect_equal(sum(grepl("and 4 more (4 stored)", out, fixed = TRUE)), 2L)
 })
+
+test_that("a bare comparison prints once and writes the same report once", {
+  x <- data.frame(id = 1:8, site = factor(c(NA, rep("east", 7))),
+                  amount = 1:8, status = "old")
+  y <- data.frame(id = 2:9, site = factor(c(rep("east", 7), NA)),
+                  amount = 21:28, status = "caf\u00e9")
+  path <- tempfile(fileext = ".txt")
+  on.exit(unlink(path), add = TRUE)
+  old <- options(cli.num_colors = 256L)
+  on.exit(options(old), add = TRUE)
+  # capture.output auto-prints visible values, like a top-level console call.
+  expect_warning(console <- capture.output(
+    compare_tables(x, y, c("id", "site"), file = path, append = TRUE, show_n = 2L),
+    type = "message"
+  ), "NA in key")
+  report <- readLines(path, encoding = "UTF-8")
+  expect_identical(report, cli::ansi_strip(console))
+  expect_false(any(grepl("\033", report, fixed = TRUE)))
+  expect_equal(sum(grepl("<NA>", report, fixed = TRUE)), 2L)
+  expect_equal(sum(grepl("Table Comparison", report)), 1L)
+  expect_equal(sum(grepl("caf\u00e9", report)), 2L)
+  expect_equal(sum(grepl("and 5 more", report)), 2L)
+})
+
+test_that("assigning a comparison writes silently and reprinting leaves the file alone", {
+  x <- data.frame(id = 1:8, status = "old")
+  y <- data.frame(id = 1:8, status = "new")
+  path <- tempfile(fileext = ".txt")
+  on.exit(unlink(path), add = TRUE)
+  writeLines("previous report", path)
+  expect_silent(result <- compare_tables(x, y, "id", file = path, show_n = 2L))
+  expect_s3_class(result, "compare_tbl")
+  expect_equal(nrow(as.data.frame(result)), 8L)
+  report <- readLines(path, encoding = "UTF-8")
+  expect_false("previous report" %in% report)
+  expect_equal(sum(grepl("new", report)), 2L)
+  expect_silent(again <- compare_tables(x, y, "id", file = path,
+                                        append = TRUE, show_n = 2L))
+  expect_identical(result, again)
+  expect_identical(cli::ansi_strip(capture.output(print(result), type = "message")),
+                   report)
+  all_rows <- capture.output(print(result, show_n = Inf), type = "message")
+  expect_equal(sum(grepl("new", all_rows)), 8L)
+  expect_identical(readLines(path, encoding = "UTF-8"), c(report, report))
+})
+
+test_that("show_n controls automatic printing independently of storage", {
+  x <- data.frame(id = 1:9, status = "old")
+  y <- data.frame(id = 1:9, status = "new")
+  for (n in c(0, 1, Inf)) {
+    out <- capture.output(
+      compare_tables(x, y, "id", top_n = 4L, show_n = n), type = "message"
+    )
+    expect_equal(sum(grepl("new", out)), min(n, 4L))
+  }
+  result <- compare_tables(x, y, "id")
+  expect_equal(sum(grepl("new", capture.output(print(result), type = "message"))), 5L)
+})
+
+test_that("invalid report options and failed comparisons leave an existing file intact", {
+  x <- data.frame(id = 1:2)
+  path <- tempfile(fileext = ".txt")
+  on.exit(unlink(path), add = TRUE)
+  writeLines("original", path)
+  expect_error(compare_tables(x, x, file = ""), "file")
+  expect_error(compare_tables(x, x, file = tempdir()), "file")
+  missing_dir <- tempfile(pattern = "missing-dir")
+  expect_error(compare_tables(x, x, file = file.path(missing_dir, "report.txt")),
+               "missing-dir")
+  expect_false(dir.exists(missing_dir))
+  expect_error(compare_tables(x, x, file = path, append = NA), "append")
+  expect_error(compare_tables(x, x, file = path, show_n = -1L), "show_n")
+  expect_error(compare_tables(x, x, show_n = 0.5), "show_n")
+  expect_error(compare_tables(x, x, "absent", file = path), "key_cols")
+  expect_identical(readLines(path), "original")
+})

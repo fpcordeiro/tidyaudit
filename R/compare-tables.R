@@ -233,6 +233,17 @@
 #'   `NA`) in `x` or `y`. `"warn"` (default) issues a warning and proceeds —
 #'   note that comparisons will be inflated by cartesian row expansion at the
 #'   merge. `"stop"` aborts with the same message.
+#' @param file Optional path for a plain UTF-8 text report. With `NULL`
+#'   (the default), no file is written. A top-level call to `compare_tables()`
+#'   prints the report and writes it to `file`. Assigning the result saves
+#'   the report without printing it. Calling `print(result, file = path)`
+#'   writes only to the file and returns the comparison invisibly.
+#' @param append If `TRUE`, add the report to the end of `file`. By default
+#'   an existing file is overwritten.
+#' @param show_n Maximum rows shown in each discrepancy or unmatched-key
+#'   section. Use `Inf` for all rows stored by `top_n`. Defaults to `5L`.
+#'   The comparison remembers this display limit for subsequent printing.
+#'   Supply `show_n` to `print()` to override it for one report.
 #'
 #' @returns An S3 object of class `compare_tbl` containing:
 #' \describe{
@@ -297,9 +308,11 @@
 #' # With tolerance — differences <= 0.15 are considered equal
 #' compare_tables(x, y, tol = 0.15)
 #'
-#' # Write a plain-text report of all stored discrepancies
-#' result <- compare_tables(x, y, key_cols = "id")
-#' print(result, file = tempfile(fileext = ".txt"), show_n = Inf)
+#' # Print and save, or assign the result to save quietly
+#' path <- tempfile(fileext = ".txt")
+#' compare_tables(x, y, key_cols = "id", file = path, show_n = Inf)
+#' result <- compare_tables(x, y, key_cols = "id", file = path, append = TRUE)
+#' print(result, show_n = 1L)
 #'
 #' # Categorical columns are also compared
 #' a <- data.frame(id = 1:3, status = c("ok", "warn", "fail"),
@@ -313,10 +326,12 @@
 compare_tables <- function(x, y, key_cols = NULL, tol = .Machine$double.eps,
                            top_n = Inf, compare_cols = NULL,
                            exclude_cols = NULL,
-                           on_non_unique = c("warn", "stop")) {
+                           on_non_unique = c("warn", "stop"),
+                           file = NULL, append = FALSE, show_n = 5L) {
   name_x <- deparse1(substitute(x))
   name_y <- deparse1(substitute(y))
   on_non_unique <- match.arg(on_non_unique)
+  .validate_comparison_output(file, append, show_n)
 
   if (!is.data.frame(x)) {
     cli::cli_abort("{.arg x} must be a data.frame or tibble.")
@@ -664,7 +679,11 @@ compare_tables <- function(x, y, key_cols = NULL, tol = .Machine$double.eps,
     only_y_keys = only_y_keys_df,
     match_summary = match_summary
   )
-  structure(result, class = c("compare_tbl", "list"))
+  class(result) <- c("compare_tbl", "list")
+  # Only the display limit persists. Auto-printing must never write again.
+  if (show_n != 5L) attr(result, "show_n") <- show_n
+  if (!is.null(file)) .write_comparison(result, file, append, show_n)
+  result
 }
 
 # Print "... and N more" with an optional note when top_n truncated storage
@@ -679,17 +698,7 @@ compare_tables <- function(x, y, key_cols = NULL, tol = .Machine$double.eps,
   }
 }
 
-#' @rdname compare_tables
-#' @param show_n Maximum rows shown in each discrepancy or unmatched-key
-#'   section. Use `Inf` for all rows stored by `top_n`. Defaults to `5L`.
-#' @param file Optional file path. With `NULL` (the default), print to the
-#'   console. A path writes a plain UTF-8 text report and suppresses console
-#'   output. In both cases `print()` returns the comparison invisibly.
-#' @param append If `TRUE`, add the report to the end of `file`. By default
-#'   an existing file is overwritten.
-#' @param ... Additional arguments (currently unused).
-#' @export
-print.compare_tbl <- function(x, show_n = 5L, ..., file = NULL, append = FALSE) {
+.validate_comparison_output <- function(file, append, show_n) {
   if (!is.numeric(show_n) || length(show_n) != 1L || is.na(show_n) ||
       show_n < 0 || show_n != trunc(show_n)) {
     cli::cli_abort("{.arg show_n} must be a single non-negative integer or {.code Inf}.")
@@ -697,18 +706,36 @@ print.compare_tbl <- function(x, show_n = 5L, ..., file = NULL, append = FALSE) 
   if (!is.logical(append) || length(append) != 1L || is.na(append)) {
     cli::cli_abort("{.arg append} must be TRUE or FALSE.")
   }
-  if (is.null(file)) {
-    .render_comparison(x, show_n)
-  } else {
+  if (!is.null(file)) {
     if (!is.character(file) || length(file) != 1L || is.na(file) ||
         !nzchar(file) || dir.exists(file)) {
       cli::cli_abort("{.arg file} must be a single non-empty file path.")
     }
-    # Finish rendering before opening the destination for replacement.
-    report <- cli::ansi_strip(cli::cli_fmt(.render_comparison(x, show_n)))
-    con <- base::file(file, open = if (append) "ab" else "wb")
-    on.exit(close(con), add = TRUE)
-    writeLines(enc2utf8(report), con, useBytes = TRUE)
+    directory <- dirname(file)
+    if (!dir.exists(directory)) {
+      cli::cli_abort("The directory {.path {directory}} for {.arg file} does not exist.")
+    }
+  }
+}
+
+.write_comparison <- function(x, file, append, show_n) {
+  # Finish rendering before opening the destination for replacement.
+  report <- cli::ansi_strip(cli::cli_fmt(.render_comparison(x, show_n)))
+  con <- base::file(file, open = if (append) "ab" else "wb")
+  on.exit(close(con), add = TRUE)
+  writeLines(enc2utf8(report), con, useBytes = TRUE)
+}
+
+#' @rdname compare_tables
+#' @param ... Additional arguments (currently unused).
+#' @export
+print.compare_tbl <- function(x, show_n = attr(x, "show_n", exact = TRUE) %||% 5L,
+                              ..., file = NULL, append = FALSE) {
+  .validate_comparison_output(file, append, show_n)
+  if (is.null(file)) {
+    .render_comparison(x, show_n)
+  } else {
+    .write_comparison(x, file, append, show_n)
   }
   invisible(x)
 }

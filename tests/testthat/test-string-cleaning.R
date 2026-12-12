@@ -84,3 +84,31 @@ test_that("diagnose_strings detects non-ASCII", {
 
   expect_equal(result$n_non_ascii, 2L)
 })
+
+test_that("case labels cannot become argument names", {
+  skip_if_not_installed("stringi")
+  x <- c("deparse.level", "DEPARSE.LEVEL", "deparse.level", "Deparse.Level",
+         "Deparse.level", "other")
+  result <- diagnose_strings(x)
+  expect_identical(result$n_case_variant_groups, 1L)
+  expect_identical(result$n_case_variants, 4L)
+  expect_identical(result$case_variant_examples, data.frame(
+    lower = "deparse.level", n_variants = 4L,
+    examples = "deparse.level, DEPARSE.LEVEL, Deparse.Level"
+  ))
+  multiple <- diagnose_strings(c(x, "Other"))
+  expect_equal(multiple$n_case_variant_groups, 2L)
+  expect_equal(multiple$n_case_variants, 6L)
+  expect_setequal(multiple$case_variant_examples$lower, c("other", "deparse.level"))
+})
+
+test_that("empty case variant examples have one schema", {
+  skip_if_not_installed("stringi")
+  empty <- data.frame(lower = character(), n_variants = integer(), examples = character())
+  for (x in list(character(), NA_character_, c("", " ", "\t"), c("a", "a"))) {
+    result <- diagnose_strings(x)
+    expect_identical(result$case_variant_examples, empty)
+    expect_identical(result$n_case_variants, 0L)
+    expect_identical(result$n_case_variant_groups, 0L)
+  }
+})

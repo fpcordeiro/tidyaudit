@@ -246,3 +246,36 @@ test_that("NA policies agree with dplyr on composite keys, NaN and stats", {
   expect_equal(validate_join(x, y, by)$counts$n_key_overlap, 4L)
   expect_error(validate_join(x, y, by, na_matches = "invalid"), "na_matches")
 })
+
+test_that("join stats sum matched and unmatched rows independently", {
+  x <- data.frame(N = c(1L, 1L, 2L), amount = c(1e16, NA, 1))
+  y <- data.frame(NN = c(1L, 1L, 3L), amount = c(1e16, 0, -1))
+  result <- validate_join(x, y, by = c(N = "NN"), stat = "amount")
+  expect_equal(result$counts$n_matched_pairs, 4)
+  expect_equal(result$stat$x$matched, 1e16)
+  expect_equal(result$stat$y$matched, 1e16)
+  expect_equal(result$stat$x$only, 1)
+  expect_equal(result$stat$y$only, -1)
+  expect_equal(result$stat$x$n_na, 1)
+
+  x <- data.frame(id = 1:3, amount = c(-2000000000L, 2000000000L, 2000000000L))
+  y <- data.frame(id = 1L, amount = NA_real_)
+  result <- validate_join(x, y, by = "id", stat = "amount")
+  expect_equal(result$stat$x$only, 4e9)
+  expect_equal(result$stat$x$rate, -100)
+  expect_equal(result$stat$y$total, 0)
+  expect_true(is.na(result$stat$y$rate))
+})
+
+test_that("join stat rates use exact zero and divide before scaling", {
+  x <- data.frame(id = 1:2, amount = c(1e-20, 1e-20))
+  y <- data.frame(id = 1L, amount = 1e307)
+  result <- validate_join(x, y, "id", stat = "amount")
+  expect_equal(result$stat$x$rate, 50)
+  expect_equal(result$stat$y$rate, 100)
+
+  x$amount <- c(1, -1)
+  expect_true(is.na(validate_join(x, y, "id", stat_x = "amount")$stat$x$rate))
+  x$amount <- matrix(1:4, 2L)
+  expect_error(validate_join(x, y, "id", stat_x = "amount"), "dimensions")
+})

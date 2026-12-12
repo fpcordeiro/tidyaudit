@@ -28,7 +28,8 @@ compare_tables(
 
 \item{key_cols}{Character vector of column names to use as keys for matching
 rows. If \code{NULL} (default), automatically detects character, factor, and
-integer columns as keys. Supply \code{character(0)} to compare by row index.
+integer vectors as keys. Matrix columns cannot be keys.
+Supply \code{character(0)} to compare by row index.
 Existing grouping is ignored for the comparison.}
 
 \item{tol}{Numeric tolerance for comparing numeric columns. Differences
@@ -40,8 +41,10 @@ column} (numeric and categorical), and maximum unmatched keys to store.
 Defaults to \code{Inf} (all). Unmatched keys are stored in arbitrary order.}
 
 \item{compare_cols}{Character vector of column names to compare. If \code{NULL}
-(default), all common non-key columns are compared. Mutually exclusive
-with \code{exclude_cols}.}
+(default), all common non-key columns are compared. Matrix values are
+compared by position within each matched row and must have the same
+width. Exclude nested data frames and higher-dimensional arrays.
+Mutually exclusive with \code{exclude_cols}.}
 
 \item{exclude_cols}{Character vector of column names to exclude from
 comparison. If \code{NULL} (default), no columns are excluded. Mutually

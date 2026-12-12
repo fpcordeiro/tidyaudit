@@ -125,10 +125,10 @@ result3 <- orders |>
 print(trail3)
 ```
 
-The `.stat` argument is the feature that makes filter taps indispensable for
-financial and business pipelines: it tracks how much of a numeric column was
-removed at each step. You can see not just that you dropped 4 rows, but that
-those rows represented a specific dollar amount.
+The `.stat` argument tracks the amount associated with the rows removed at
+each step. The expression is evaluated once on the input to that step, once
+per group for grouped data or `.by`. A scalar contributes the same amount
+to every row in its group. Missing contributions are omitted from the sum.
 
 `filter_out_tap()` works the same way but drops matching rows (the inverse).
 
@@ -259,9 +259,12 @@ result_tab <- orders |>
 print(trail_tab)
 ```
 
+Use `audit_report(trail_tab)` to print the stored tables. Click a step in
+the HTML report to inspect its tabulation and the upstream pipeline.
+
 ## Standalone mode
 
-All tap functions work without a trail. When `.trail = NULL` (the default):
+Join and filter taps support standalone use with `.trail = NULL`.
 
 - **No diagnostic args**: behaves like the plain dplyr function
 - **With `.stat` or `.warn_threshold`**: runs diagnostics and prints results
@@ -306,12 +309,25 @@ restored <- read_trail(tmp_rds)
 print(restored)
 ```
 
-JSON format is available for interoperability with other tools (requires
-jsonlite):
+Use JSON to exchange data with other tools. The JSON file and the HTML
+report use the same numeric precision. Missing numbers are written as
+`null`. Infinite values and NaN are written as `"Inf"`, `"-Inf"` and
+`"NaN"` so `read_trail()` can restore them. The jsonlite package is required.
 
 ```{r trail-json}
 tmp_json <- tempfile(fileext = ".json")
 write_trail(trail3, tmp_json, format = "json")
+restored_json <- read_trail(tmp_json)
+```
+
+JSON also preserves the counts and labels needed to work with a saved
+tabulation. Use RDS for custom functions that return other R classes.
+
+```{r trail-tab-json}
+tab_file <- tempfile(fileext = ".json")
+write_trail(trail_tab, tab_file, format = "json")
+saved_tabs <- read_trail(tab_file)
+as.data.frame(saved_tabs$snapshots[[1]]$custom[["tab(status)"]])
 ```
 
 ### HTML visualization

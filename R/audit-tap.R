@@ -60,6 +60,14 @@ audit_tap <- function(.data, .trail, .label = NULL, .fns = NULL,
     cli::cli_abort("{.arg .data} must be a data.frame or tibble, not {.cls {class(.data)}}.")
   }
 
+  .record_tap(.data, .trail, .label, data_expr, .numeric_summary,
+              .cols_include, .cols_exclude, .fns = .fns)
+}
+
+# The caller must capture the original expression and force .data before
+# recording, so a nested pipe has already appended its upstream snapshots.
+.record_tap <- function(.data, .trail, .label, data_expr, .numeric_summary,
+                        .cols_include, .cols_exclude, .fns = NULL, custom = NULL) {
   # Auto-generate label if not provided
   if (is.null(.label)) {
     .label <- paste0("step_", length(.trail$snapshots) + 1L)
@@ -83,6 +91,7 @@ audit_tap <- function(.data, .trail, .label = NULL, .fns = NULL,
   snap$pipeline <- tryCatch(.capture_pipeline(data_expr), error = function(e) NULL)
 
   # Run custom diagnostic functions if provided
+  if (!is.null(custom)) snap$custom <- custom
   if (!is.null(.fns)) {
     # Auto-name unnamed entries so they appear in report output
     if (is.null(names(.fns))) {

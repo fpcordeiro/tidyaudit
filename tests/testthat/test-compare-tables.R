@@ -1045,6 +1045,20 @@ test_that("alignment slices matrix values by row and retains the changed key", {
   expect_identical(keyed$match_summary$matched_with_disc, 1L)
 })
 
+test_that("unsupported column shapes cannot be flattened into unrelated rows", {
+  x <- data.frame(id = 1:2, m = I(matrix(1:4, 2)))
+  y <- data.frame(id = 1:2, m = I(matrix(1:6, 2)))
+  expect_error(compare_tables(x, y, "id"), "equal width")
+  expect_error(compare_tables(x, x, "m"), "without dimensions")
+  expect_equal(compare_tables(x, x)$key_summary$keys, "id")
+  for (shape in list(array(1:8, c(2, 2, 2)), data.frame(a = 1:2))) {
+    x$m <- shape
+    expect_error(compare_tables(x, x, "id"), "exclude_cols")
+    expect_error(compare_tables(x, x, character()), "exclude_cols")
+    expect_no_error(compare_tables(x, x, "id", exclude_cols = "m"))
+  }
+})
+
 test_that("large integer changes are counted in both comparison modes", {
   x <- data.frame(id = 1L, v = -2000000000L)
   y <- data.frame(id = 1L, v = 2000000000L)

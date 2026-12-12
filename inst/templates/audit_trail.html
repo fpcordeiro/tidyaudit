@@ -418,9 +418,10 @@
   </div>
 </div>
 
+<script type="application/json" id="trail-data">/*__TRAIL_DATA__*/null</script>
 <script>
-// ── Trail data injected by audit_export() ─────────────────────
-const TRAIL_DATA = /*__TRAIL_DATA__*/null;
+// Parse JSON as data so even labels like "__proto__" remain ordinary keys.
+const TRAIL_DATA = JSON.parse(document.getElementById('trail-data').textContent);
 
 // ── State ──────────────────────────────────────────────────────
 const state = {
@@ -442,8 +443,7 @@ function fmtN(n) {
   return n >= 1000 ? (n/1000).toFixed(1) + 'k' : String(n);
 }
 function fmtNum(v) {
-  if (v == null) return '-';
-  return typeof v === 'number' ? v.toFixed(2) : String(v);
+  return v == null ? '-' : escHtml(v);
 }
 function fmtDelta(d) {
   if (d == null || d === 0) return '=';
@@ -469,6 +469,7 @@ function loadTrail() {
   let snapshots = Array.isArray(TRAIL_DATA.snapshots)
     ? TRAIL_DATA.snapshots : Object.values(TRAIL_DATA.snapshots);
   if (snapshots.length === 0) return null;
+  snapshots.sort(function(a, b) { return a.index - b.index; });
   const audited = snapshots.some(function(s) { return s && s.object_name != null; });
   let events = TRAIL_DATA.events;
   if (events && !Array.isArray(events)) events = Object.values(events);
@@ -623,8 +624,8 @@ function renderPipeline() {
     let edgeLabel = '';
     if (nextSnap.type === 'join' && d.join_type) {
       edgeLabel = d.join_type.replace(/_/g, ' ');
-      if (d.match_rate && d.match_rate.x != null) edgeLabel += ' | match: ' + d.match_rate.x.toFixed(1) + '%';
-    } else if (nextSnap.type === 'filter' && d.pct_dropped != null) {
+      if (d.match_rate && Number.isFinite(d.match_rate.x)) edgeLabel += ' | match: ' + d.match_rate.x.toFixed(1) + '%';
+    } else if (nextSnap.type === 'filter' && Number.isFinite(d.pct_dropped)) {
       edgeLabel = 'filter | -' + d.pct_dropped.toFixed(1) + '%';
     } else if (nextSnap.changes) {
       const ch = nextSnap.changes, parts = [];
@@ -755,6 +756,26 @@ function renderDetail() {
   else if (sel.type === 'diff') renderDiff(sel.prevIdx, sel.nextIdx, sel.title);
 }
 
+// Use the stored order, including numeric-looking labels that JavaScript
+// would otherwise sort as object keys.
+function tabulationHtml(tab) {
+  const one = tab.type === 'oneway';
+  const rows = one ? tab.table : tab.matrix;
+  const columns = tab.label_map && tab.label_map.columns;
+  const total = columns && columns.find(function(col) { return col.kind === 'total'; });
+  const headers = one ? ['Value', 'Freq', 'Percent', 'Cum_Percent']
+    : [tab.var1_name].concat(tab.column_labels, total ? total.label : 'Total');
+  let html = '<table class="detail-table"><thead><tr>';
+  headers.forEach(function(name) { html += '<th>' + escHtml(name) + '</th>'; });
+  html += '</tr></thead><tbody>';
+  rows.forEach(function(row) {
+    html += '<tr>';
+    headers.forEach(function(name) { html += '<td>' + fmtNum(row[name]) + '</td>'; });
+    html += '</tr>';
+  });
+  return html + '</tbody></table>';
+}
+
 // Shared schema/missingness/summary table — used by detail panel & Tables page.
 function schemaTableHtml(snap) {
   const schema = snap.schema || [];
@@ -762,7 +783,7 @@ function schemaTableHtml(snap) {
   let h = '<table class="detail-table"><thead><tr><th>Column</th><th>Type</th><th>NAs</th><th>NA%</th>';
   if (state.numeric) h += '<th>Min</th><th>Q25</th><th>Median</th><th>Mean</th><th>Q75</th><th>Max</th>';
   h += '</tr></thead><tbody>';
-  var numLookup = {};
+  var numLookup = Object.create(null);
   if (snap.numeric_summary) {
     (Array.isArray(snap.numeric_summary) ? snap.numeric_summary : Object.values(snap.numeric_summary)).forEach(function(ns) { numLookup[ns.column] = ns; });
   }
@@ -796,15 +817,15 @@ function renderNodeDetail() {
   document.getElementById('detail-title').textContent = (snap.object_name != null ? nodeTitle(state.selected.index) : scalar(snap.label)) + ' — ' + (snap.object_name != null ? scalar(snap.event) : typeLabel(snap));
 
   let html = '<div class="detail-section" style="min-width:100%"><div class="card-row">';
-  html += statCard('Rows', scalar(snap.nrow).toLocaleString());
-  html += statCard('Cols', scalar(snap.ncol));
-  html += statCard('Total NAs', scalar(snap.total_nas).toLocaleString());
+  html += statCard('Rows', scalar(snap.nrow) == null ? '-' : scalar(snap.nrow).toLocaleString());
+  html += statCard('Cols', scalar(snap.ncol) == null ? '-' : scalar(snap.ncol));
+  html += statCard('Total NAs', scalar(snap.total_nas) == null ? '-' : scalar(snap.total_nas).toLocaleString());
   if (snap.timestamp) html += statCard('Timestamp', scalar(snap.timestamp));
 
   if (snap.type === 'join') {
     if (d.match_rate) {
-      if (d.match_rate.x != null) html += statCard('Match Rate X', d.match_rate.x.toFixed(1) + '%', '--join');
-      if (d.match_rate.y != null) html += statCard('Match Rate Y', d.match_rate.y.toFixed(1) + '%', '--join');
+      if (Number.isFinite(d.match_rate.x)) html += statCard('Match Rate X', d.match_rate.x.toFixed(1) + '%', '--join');
+      if (Number.isFinite(d.match_rate.y)) html += statCard('Match Rate Y', d.match_rate.y.toFixed(1) + '%', '--join');
     }
     if (d.n_only_x != null) html += statCard('Unmatched X', d.n_only_x);
     if (d.n_only_y != null) html += statCard('Unmatched Y', d.n_only_y);
@@ -814,7 +835,8 @@ function renderNodeDetail() {
   if (snap.type === 'filter') {
     if (d.n_total != null) html += statCard('Total Before', d.n_total.toLocaleString());
     if (d.n_dropped != null) html += statCard('Dropped', d.n_dropped.toLocaleString(), '--filter');
-    if (d.pct_dropped != null) html += statCard('Drop %', d.pct_dropped.toFixed(1) + '%', '--filter');
+    if (Number.isFinite(d.pct_dropped)) html += statCard('Drop %', d.pct_dropped.toFixed(1) + '%', '--filter');
+    if (d.stat_col != null) html += statCard('Dropped ' + d.stat_col, d.stat_dropped, '--filter');
     if (d.expr_label) html += statCard('Expression', d.expr_label);
   }
   html += '</div></div>';
@@ -843,7 +865,10 @@ function renderNodeDetail() {
     html += '<table class="detail-table"><thead><tr><th>Name</th><th>Value</th></tr></thead><tbody>';
     Object.entries(snap.custom).forEach(function(entry) {
       const v = entry[1];
-      html += '<tr><td>' + escHtml(entry[0]) + '</td><td>' + escHtml(typeof v === 'object' ? JSON.stringify(v) : String(v)) + '</td></tr>';
+      const display = v && v.tidyaudit_tab === 1
+        ? tabulationHtml(v)
+        : escHtml(typeof v === 'object' ? JSON.stringify(v) : String(v));
+      html += '<tr><td>' + escHtml(entry[0]) + '</td><td>' + display + '</td></tr>';
     });
     html += '</tbody></table></div>';
   }
@@ -929,7 +954,8 @@ function diffBodyHtml(prev, next) {
     dKeys.forEach(function(k) {
       var v = d[k], display;
       if (v != null && typeof v === 'object') display = JSON.stringify(v);
-      else if (typeof v === 'number' && v < 1 && v > 0) display = (v * 100).toFixed(1) + '%';
+      else if (k === 'pct_dropped' && Number.isFinite(v)) display = v + '%';
+      else if (v == null) display = '-';
       else display = String(v);
       html += '<tr><td>' + escHtml(k.replace(/_/g, ' ')) + '</td><td>' + escHtml(display) + '</td></tr>';
     });

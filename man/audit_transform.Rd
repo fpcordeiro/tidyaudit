@@ -15,18 +15,21 @@ audit_transform(
 \method{print}{audit_transform}(x, ...)
 }
 \arguments{
-\item{x}{Vector to transform. Accepted types: character, numeric,
-Date, POSIXct, factor, or logical.}
+\item{x}{A character, numeric, Date, POSIXct, factor, or logical vector
+without dimensions.}
 
 \item{clean_fn}{A function applied to \code{x} that returns a vector of the
 same length, \strong{or} a pre-computed vector of the same length (used
-directly as the transformation result).}
+directly as the transformation result). The result must have the
+same type as \code{x}, allowing conversions between integers and doubles
+and between factors and character vectors.}
 
 \item{name}{Optional name for the variable (used in output). If \code{NULL},
 captures the variable name from the call.}
 
-\item{.tolerance}{Numeric tolerance used for the "changed beyond tolerance"
-diagnostic (numeric type only). Defaults to \code{sqrt(.Machine$double.eps)}.}
+\item{.tolerance}{A single finite, nonnegative number used for the
+"changed beyond tolerance" diagnostic (numeric type only).
+Defaults to \code{sqrt(.Machine$double.eps)}.}
 
 \item{...}{Additional arguments (currently unused).}
 }
@@ -51,8 +54,16 @@ An S3 object of class \code{audit_transform} containing:
 }
 \description{
 Applies a transformation function to a vector and reports what changed.
-Works with any vector type: character, numeric, Date/POSIXct, factor, or
-logical. Diagnostics are adapted to the detected input type.
+Diagnostics are adapted to the detected input type.
+}
+\details{
+Numeric \code{mean_abs_delta} averages absolute differences over changed pairs
+with both values present. It is zero for unchanged input and \code{NA_real_}
+when all changes are transitions to or from missing values.
+
+Factor comparisons use labels, including an explicit \code{NA} level, which is
+distinct from a missing code. The \code{is_missing} column of each level count
+table identifies the row for missing codes.
 }
 \examples{
 # Character

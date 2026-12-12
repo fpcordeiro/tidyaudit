@@ -7,7 +7,7 @@
 summarize_column(x)
 }
 \arguments{
-\item{x}{A vector to summarize.}
+\item{x}{A vector or structured column to summarize.}
 }
 \value{
 A named character vector with summary statistics including:
@@ -16,12 +16,22 @@ most frequent value (for non-numeric), mean, sd, min, quartiles (q25, q50,
 q75), max, and three example values.
 }
 \description{
-Computes summary statistics for a vector. Handles numeric, character,
-factor, logical, Date, and other types with appropriate statistics for each.
+Computes summary statistics for a column. Missing shares are zero for empty
+columns. Distinct counts exclude missing observations.
+}
+\details{
+For matrices, arrays and nested data frames, an observation is a whole row
+along the first dimension. A row is missing if any component is missing.
+For list columns, each element is one observation. A \code{NULL} or scalar
+\code{NA} or \code{NaN} is missing. Longer elements, including those containing
+missing values, and empty vectors are treated as whole, nonmissing values.
+These structured columns report only the type, distinct count, missing
+count and missing share. Other statistics and examples are \code{NA}.
 }
 \examples{
 summarize_column(c(1, 2, 3, NA, 5))
 summarize_column(c("a", "b", "a", "c"))
+summarize_column(list(1:2, NULL, 1:2, 3:5))
 
 }
 \seealso{

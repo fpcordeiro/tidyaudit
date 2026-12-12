@@ -48,11 +48,12 @@
   # Diagnostic aggregates on ungrouped data for deterministic results
   ungrouped <- dplyr::ungroup(.data)
 
-  # Full schema — always computed for invariants (nrow, ncol, total_nas)
+  # Count missing observations once per row in each column, including
+  # structured columns. The total always covers the full input schema.
   full_schema <- data.frame(
     column = names(ungrouped),
     type   = vapply(ungrouped, function(x) class(x)[[1L]], character(1)),
-    n_na   = vapply(ungrouped, function(x) sum(is.na(x)), integer(1)),
+    n_na   = vapply(ungrouped, .column_na_count, integer(1)),
     stringsAsFactors = FALSE
   )
   total_nas <- as.integer(sum(full_schema$n_na))
@@ -154,6 +155,10 @@
 }
 
 #' @rdname audit_trail
+#' @details Snapshot NA counts follow [diagnose_nas()]. Each column counts
+#'   at most one missing observation per row, including for matrix columns.
+#'   The snapshot total includes every column, even when the stored schema
+#'   is filtered.
 #' @export
 print.audit_snap <- function(x, ...) {
   cli::cli_h2("Snapshot: {.val {x$label}} ({format(x$nrow, big.mark = ',')} rows x {x$ncol} cols)")

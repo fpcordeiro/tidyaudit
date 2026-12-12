@@ -32,14 +32,15 @@
   if (is.null(rows) || length(rows) == 0L) return(NULL)
   out <- data.frame(
     lapply(cols, function(col) {
+      if (col %in% dbl_cols) {
+        return(vapply(rows, function(r) .read_number(r[[col]]), numeric(1)))
+      }
       vals <- lapply(rows, function(r) {
         v <- r[[col]]
         if (is.null(v)) NA else v
       })
-      vals <- unlist(vals)
-      if (col %in% int_cols) as.integer(vals)
-      else if (col %in% dbl_cols) as.double(vals)
-      else vals
+      vals <- unlist(vals, use.names = FALSE)
+      if (col %in% int_cols) as.integer(vals) else vals
     }),
     stringsAsFactors = FALSE
   )
@@ -58,9 +59,9 @@
 .list_to_changes <- function(ch) {
   if (is.null(ch)) return(NULL)
   # Coerce integer fields that jsonlite inflates to double
-  ch$row_delta <- as.integer(ch$row_delta)
-  ch$col_delta <- as.integer(ch$col_delta)
-  ch$na_delta  <- as.integer(ch$na_delta)
+  ch$row_delta <- .read_count(ch$row_delta)
+  ch$col_delta <- .read_count(ch$col_delta)
+  ch$na_delta  <- .read_count(ch$na_delta)
   # Coerce empty lists back to character(0)
   ch$cols_added   <- unlist(ch$cols_added)   %||% character(0)
   ch$cols_removed <- unlist(ch$cols_removed) %||% character(0)
@@ -121,8 +122,8 @@
   trail <- audit_trail(lst$name)
   trail$created_at <- .parse_posixct(lst$created_at)
 
-  snap_labels <- names(lst$snapshots) %||% character(0)
-  trail$labels <- snap_labels
+  # JSON object keys may have been repaired, especially an empty label.
+  trail$labels <- vapply(lst$snapshots, `[[`, character(1L), "label", USE.NAMES = FALSE)
 
   trail$snapshots <- lapply(seq_along(lst$snapshots), function(i) {
     s <- lst$snapshots[[i]]
@@ -145,17 +146,17 @@
       index           = as.integer(s$index),
       timestamp       = .parse_posixct(s$timestamp),
       type            = s$type,
-      nrow            = as.integer(s$nrow),
-      ncol            = as.integer(s$ncol),
+      nrow            = .read_count(s$nrow),
+      ncol            = .read_count(s$ncol),
       all_columns     = unlist(s$all_columns) %||% character(0),
       schema          = schema,
-      total_nas       = as.integer(s$total_nas),
+      total_nas       = .read_count(s$total_nas),
       numeric_summary = numeric_summary,
-      diagnostics     = s$diagnostics,
+      diagnostics     = .read_diagnostics(s$diagnostics),
       pipeline        = unlist(s$pipeline),
       changes         = .list_to_changes(s$changes),
-      custom          = s$custom,
-      controls        = s$controls,
+      custom          = if (!is.null(s$custom)) lapply(s$custom, .read_custom),
+      controls        = .read_controls(s$controls),
       snapshot_id         = s$snapshot_id,
       object_id           = s$object_id,
       object_name         = s$object_name,
@@ -184,7 +185,9 @@
 #' Converts an [audit_trail()] object to a plain R list suitable for
 #' serialisation with [jsonlite::toJSON()]. All POSIXct timestamps are
 #' converted to ISO 8601 character strings and data.frames are converted
-#' to lists of named rows for JSON compatibility.
+#' to lists of named rows for JSON compatibility. Built-in tabulations
+#' include a type marker and, for crosstabs, row and column labels alongside
+#' the numeric counts.
 #'
 #' @param .trail An [audit_trail()] object.
 #'
@@ -219,7 +222,7 @@ trail_to_list <- function(.trail) {
       diagnostics     = snap$diagnostics,
       pipeline        = snap$pipeline,
       changes         = .changes_to_list(snap$changes),
-      custom          = snap$custom,
+      custom          = if (!is.null(snap$custom)) lapply(snap$custom, .custom_to_list),
       controls        = snap$controls,
       snapshot_id         = snap$snapshot_id,
       object_id           = snap$object_id,
@@ -375,7 +378,10 @@ trail_to_df <- function(.trail) {
 #'
 #' @returns `.trail`, invisibly.
 #'
-#' @note Custom diagnostic results (the `custom` field, populated via `.fns`
+#' @note JSON and HTML use 17 significant digits for numeric diagnostics.
+#'   Missing numbers are `null`, and non-finite numbers use the strings
+#'   `"Inf"`, `"-Inf"` and `"NaN"`. [tab_tap()] tables retain their labels
+#'   and numeric counts. Other custom results (the `custom` field, populated via `.fns`
 #'   in [audit_tap()]) are serialised on a best-effort basis for JSON output.
 #'   Complex R objects such as environments or functions cannot be represented
 #'   in JSON and will cause an error.
@@ -412,9 +418,7 @@ write_trail <- function(.trail, file, format = c("rds", "json")) {
         )
       )
     }
-    lst      <- trail_to_list(.trail)
-    json_txt <- jsonlite::toJSON(lst, auto_unbox = TRUE, pretty = TRUE, null = "null")
-    writeLines(as.character(json_txt), con = file)
+    writeLines(.trail_json(.trail, pretty = TRUE), con = file, useBytes = TRUE)
   }
 
   invisible(.trail)
@@ -433,8 +437,9 @@ write_trail <- function(.trail, file, format = c("rds", "json")) {
 #' @param format One of `"rds"`, `"json"`, or `NULL` (default). When `NULL`,
 #'   the format is inferred from the file extension.
 #'
-#' @returns A reconstructed [audit_trail()] object with all S3 classes
-#'   restored.
+#' @returns A reconstructed [audit_trail()] object. JSON restores built-in
+#'   snapshots and tabulations, including older files with missing numbers
+#'   encoded as strings. Use RDS for exact R classes in custom diagnostics.
 #'
 #' @examples
 #' trail <- audit_trail("example")
@@ -544,13 +549,10 @@ audit_export <- function(.trail, file = NULL) {
   }
 
   # Serialise trail to JSON
-  lst      <- trail_to_list(.trail)
-  json_txt <- jsonlite::toJSON(lst, auto_unbox = TRUE, pretty = FALSE,
-                               null = "null")
-  json_txt <- as.character(json_txt)
+  json_txt <- .trail_json(.trail)
 
-  # Prevent inline JSON from breaking the <script> tag
-  json_txt <- gsub("</script>", "<\\/script>", json_txt, fixed = TRUE)
+  # Labels may contain a closing script tag in any letter case.
+  json_txt <- gsub("<", "\\u003c", json_txt, fixed = TRUE)
 
   # Read template
   template_path <- system.file("templates", "audit_trail.html",

@@ -37,6 +37,8 @@ An S3 object of class \code{diagnose_strings} containing:
 Audits a character vector for common data quality issues including missing
 values, empty strings, whitespace problems, non-ASCII characters, and case
 inconsistencies. Requires the stringi package (in Suggests).
+Case comparisons use \code{\link[stringi:stri_trans_tolower]{stringi::stri_trans_tolower()}} with stringi's
+current locale. Whitespace is retained when comparing nonblank strings.
 }
 \examples{
 firms <- c("Apple", "APPLE", "apple", "  Microsoft ", "Google", NA, "")

@@ -93,6 +93,11 @@ The output is an interactive flow diagram with clickable nodes and edges,
 light/dark theme toggle, and embedded JSON export. No server or internet
 required.
 
+Click a `tab_tap()` step to inspect its frequency table or crosstab.
+Use `write_trail(trail, "orders.json", format = "json")` to save the same
+numeric diagnostics and tabulations for use in another tool. Choose RDS
+when custom results need to retain their exact R classes.
+
 ![audit_export demo](man/figures/audit_export_readme.gif)
 
 ### Audited execution — no taps required

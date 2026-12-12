@@ -1,9 +1,51 @@
+# Observation-level missingness, shared by summaries and audit snapshots.
+# Each column contributes at most one missing value per row.
+.column_missing <- function(x) {
+  if (is.data.frame(x)) {
+    return(Reduce(`|`, lapply(x, .column_missing), init = logical(nrow(x))))
+  }
+
+  missing <- is.na(x)
+  if (is.list(x) && !inherits(x, "POSIXlt")) {
+    # is.na() detects scalar NA/NaN elements in lists, but not NULL.
+    missing <- missing | vapply(x, is.null, logical(1L))
+  }
+  if (length(dim(x)) > 1L) rowSums(missing) > 0L else missing
+}
+
+.column_na_count <- function(x) sum(.column_missing(x))
+
+.summary_scalar_type <- function(x) {
+  if (is.numeric(x)) return("numeric")
+  if (is.factor(x)) return("factor")
+  if (is.character(x)) return("character")
+  if (is.logical(x)) return("logical")
+  if (inherits(x, "Date")) return("Date")
+  class(x)[1L]
+}
+
+.summary_stat_names <- c(
+  "type", "n_unique", "missing", "missing_share", "most_frequent",
+  "mean", "sd", "min", "q25", "q50", "q75", "max",
+  "example1", "example2", "example3"
+)
+.summary_template <- setNames(rep(NA_character_, length(.summary_stat_names)),
+                              .summary_stat_names)
+
 #' Summarize a Single Column
 #'
-#' Computes summary statistics for a vector. Handles numeric, character,
-#' factor, logical, Date, and other types with appropriate statistics for each.
+#' Computes summary statistics for a column. Missing shares are zero for empty
+#' columns. Distinct counts exclude missing observations.
 #'
-#' @param x A vector to summarize.
+#' For matrices, arrays and nested data frames, an observation is a whole row
+#' along the first dimension. A row is missing if any component is missing.
+#' For list columns, each element is one observation. A `NULL` or scalar
+#' `NA` or `NaN` is missing. Longer elements, including those containing
+#' missing values, and empty vectors are treated as whole, nonmissing values.
+#' These structured columns report only the type, distinct count, missing
+#' count and missing share. Other statistics and examples are `NA`.
+#'
+#' @param x A vector or structured column to summarize.
 #'
 #' @returns A named character vector with summary statistics including:
 #'   type, unique count, missing count, missing share (proportion from 0 to 1),
@@ -13,153 +55,79 @@
 #' @examples
 #' summarize_column(c(1, 2, 3, NA, 5))
 #' summarize_column(c("a", "b", "a", "c"))
+#' summarize_column(list(1:2, NULL, 1:2, 3:5))
 #'
 #' @family data quality
 #' @export
 summarize_column <- function(x) {
-  x_NAs <- is.na(x)
-  x_no_NAs <- x[!x_NAs]
-  n_valid <- length(x_no_NAs)
-  n_uniq <- length(unique(x_no_NAs))
+  missing <- .column_missing(x)
+  out <- .summary_template
+  out["missing"] <- as.character(sum(missing))
+  out["missing_share"] <- if (length(missing)) as.character(mean(missing)) else "0"
 
-  if (is.numeric(x)) {
-    c(
-      type = "numeric",
-      n_unique = as.character(n_uniq),
-      missing = as.character(sum(x_NAs)),
-      missing_share = as.character(mean(x_NAs)),
-      most_frequent = NA_character_,
-      mean = if (n_valid) as.character(mean(x_no_NAs)) else NA_character_,
-      sd = if (n_valid > 1L) as.character(stats::sd(x_no_NAs)) else NA_character_,
-      min = if (n_valid) as.character(min(x_no_NAs)) else NA_character_,
-      q25 = if (n_valid) as.character(quantile(x_no_NAs, 0.25, names = FALSE)) else NA_character_,
-      q50 = if (n_valid) as.character(quantile(x_no_NAs, 0.5, names = FALSE)) else NA_character_,
-      q75 = if (n_valid) as.character(quantile(x_no_NAs, 0.75, names = FALSE)) else NA_character_,
-      max = if (n_valid) as.character(max(x_no_NAs)) else NA_character_,
-      example1 = if (n_valid >= 1L) as.character(x_no_NAs[1]) else NA_character_,
-      example2 = if (n_valid >= 2L) as.character(x_no_NAs[2]) else NA_character_,
-      example3 = if (n_valid >= 3L) as.character(x_no_NAs[3]) else NA_character_
-    )
-  } else if (is.factor(x)) {
-    x_chr <- as.character(x_no_NAs)
-    c(
-      type = "factor",
-      n_unique = as.character(n_uniq),
-      missing = as.character(sum(x_NAs)),
-      missing_share = as.character(mean(x_NAs)),
-      most_frequent = .most_frequent(x),
-      mean = NA_character_,
-      sd = NA_character_,
-      min = if (n_valid) min(x_chr) else NA_character_,
-      q25 = NA_character_,
-      q50 = NA_character_,
-      q75 = NA_character_,
-      max = if (n_valid) max(x_chr) else NA_character_,
-      example1 = if (n_valid >= 1L) as.character(x_no_NAs[1]) else NA_character_,
-      example2 = if (n_valid >= 2L) as.character(x_no_NAs[2]) else NA_character_,
-      example3 = if (n_valid >= 3L) as.character(x_no_NAs[3]) else NA_character_
-    )
-  } else if (is.character(x)) {
-    c(
-      type = "character",
-      n_unique = as.character(n_uniq),
-      missing = as.character(sum(x_NAs)),
-      missing_share = as.character(mean(x_NAs)),
-      most_frequent = .most_frequent(x),
-      mean = NA_character_,
-      sd = NA_character_,
-      min = if (n_valid) min(x_no_NAs) else NA_character_,
-      q25 = NA_character_,
-      q50 = NA_character_,
-      q75 = NA_character_,
-      max = if (n_valid) max(x_no_NAs) else NA_character_,
-      example1 = if (n_valid >= 1L) x_no_NAs[1] else NA_character_,
-      example2 = if (n_valid >= 2L) x_no_NAs[2] else NA_character_,
-      example3 = if (n_valid >= 3L) x_no_NAs[3] else NA_character_
-    )
-  } else if (is.logical(x)) {
-    c(
-      type = "logical",
-      n_unique = as.character(n_uniq),
-      missing = as.character(sum(x_NAs)),
-      missing_share = as.character(mean(x_NAs)),
-      most_frequent = .most_frequent(x),
-      mean = if (n_valid) as.character(mean(x_no_NAs)) else NA_character_,
-      sd = if (n_valid > 1L) as.character(stats::sd(x_no_NAs)) else NA_character_,
-      min = NA_character_,
-      q25 = NA_character_,
-      q50 = NA_character_,
-      q75 = NA_character_,
-      max = NA_character_,
-      example1 = if (n_valid >= 1L) as.character(x_no_NAs[1]) else NA_character_,
-      example2 = if (n_valid >= 2L) as.character(x_no_NAs[2]) else NA_character_,
-      example3 = if (n_valid >= 3L) as.character(x_no_NAs[3]) else NA_character_
-    )
-  } else if ("Date" %in% class(x)) {
-    c(
-      type = "Date",
-      n_unique = as.character(n_uniq),
-      missing = as.character(sum(x_NAs)),
-      missing_share = as.character(mean(x_NAs)),
-      most_frequent = .most_frequent(x),
-      mean = NA_character_,
-      sd = NA_character_,
-      min = if (n_valid) as.character(min(x_no_NAs)) else NA_character_,
-      q25 = NA_character_,
-      q50 = NA_character_,
-      q75 = NA_character_,
-      max = if (n_valid) as.character(max(x_no_NAs)) else NA_character_,
-      example1 = if (n_valid >= 1L) as.character(x_no_NAs[1]) else NA_character_,
-      example2 = if (n_valid >= 2L) as.character(x_no_NAs[2]) else NA_character_,
-      example3 = if (n_valid >= 3L) as.character(x_no_NAs[3]) else NA_character_
-    )
-  } else {
-    c(
-      type = class(x)[1L],
-      n_unique = as.character(n_uniq),
-      missing = as.character(sum(x_NAs)),
-      missing_share = as.character(mean(x_NAs)),
-      most_frequent = .most_frequent(x),
-      mean = NA_character_,
-      sd = NA_character_,
-      min = NA_character_,
-      q25 = NA_character_,
-      q50 = NA_character_,
-      q75 = NA_character_,
-      max = NA_character_,
-      example1 = if (n_valid >= 1L) as.character(x_no_NAs[1]) else NA_character_,
-      example2 = if (n_valid >= 2L) as.character(x_no_NAs[2]) else NA_character_,
-      example3 = if (n_valid >= 3L) as.character(x_no_NAs[3]) else NA_character_
-    )
+  if (is.array(x) || (is.list(x) && !inherits(x, "POSIXlt"))) {
+    if (is.data.frame(x)) {
+      out["type"] <- "data.frame"
+      valid <- x[!missing, , drop = FALSE]
+    } else if (is.array(x)) {
+      out["type"] <- if (is.matrix(x)) "matrix" else "array"
+      # Preserve the first dimension when slicing higher-dimensional arrays.
+      if (!is.matrix(x)) dim(x) <- c(nrow(x), prod(dim(x)[-1L]))
+      valid <- x[!missing, , drop = FALSE]
+    } else {
+      out["type"] <- "list"
+      valid <- x[!missing]
+    }
+    out["n_unique"] <- as.character(dplyr::n_distinct(valid))
+    return(out)
   }
-}
 
-#' Find Most Frequent Value
-#' @noRd
-.most_frequent <- function(x) {
-  x_no_na <- x[!is.na(x)]
-  if (length(x_no_na) == 0L) return(NA_character_)
-  tbl <- table(x_no_na)
-  as.character(names(tbl)[which.max(tbl)])
-}
+  valid <- x[!missing]
+  n_valid <- length(valid)
+  type <- .summary_scalar_type(x)
+  out["type"] <- type
+  out["n_unique"] <- as.character(length(unique(valid)))
+  if (!n_valid) return(out)
 
-# Statistic names returned by summarize_column()
-.summary_stat_names <- c(
-  "type", "n_unique", "missing", "missing_share", "most_frequent",
-  "mean", "sd", "min", "q25", "q50", "q75", "max",
-  "example1", "example2", "example3"
-)
+  examples <- seq_len(min(3L, n_valid))
+  out[paste0("example", examples)] <- as.character(valid[examples])
+  if (type != "numeric") {
+    # POSIXlt is stored as a list of time components. Tabulate instants.
+    if (inherits(valid, "POSIXlt")) valid <- as.POSIXct(valid)
+    if (is.raw(valid)) valid <- as.character(valid)
+    freq <- table(valid)
+    out["most_frequent"] <- names(freq)[which.max(freq)]
+  }
+
+  if (type %in% c("numeric", "logical")) {
+    out["mean"] <- as.character(mean(valid))
+    if (n_valid > 1L) out["sd"] <- as.character(stats::sd(valid))
+  }
+  if (type == "numeric") {
+    qs <- quantile(valid, c(0.25, 0.5, 0.75), names = FALSE)
+    out[c("q25", "q50", "q75")] <- as.character(qs)
+  }
+  if (type %in% c("numeric", "factor", "character", "Date")) {
+    if (type == "factor") valid <- as.character(valid)
+    out["min"] <- as.character(min(valid))
+    out["max"] <- as.character(max(valid))
+  }
+  out
+}
 
 #' Generate Summary Table for a Data Frame
 #'
 #' Creates a comprehensive summary of all columns in a data.frame, including
-#' type, missing values, descriptive statistics, and example values.
+#' type, missing values, descriptive statistics, and example values. See
+#' [summarize_column()] for the treatment of structured and empty columns.
 #'
 #' @param .data A data.frame or tibble to summarize.
 #' @param cols Optional character vector of column names to summarize. If
 #'   `NULL` (the default), all columns are summarized.
 #'
-#' @returns A data.frame with one row per column containing summary statistics.
+#' @returns A data.frame with a `variable` column and all the character fields
+#'   returned by [summarize_column()]. There is one row per selected column.
+#'   With no columns the same fields are returned with zero rows.
 #'
 #' @examples
 #' df <- data.frame(
@@ -181,23 +149,27 @@ get_summary_table <- function(.data, cols = NULL) {
     if (length(miss) > 0L) {
       cli::cli_abort("Column{?s} not found in {.arg .data}: {.field {miss}}")
     }
-    .data <- .data[cols]
+    .data <- as.list(.data)[cols]
   }
 
-  summaries <- lapply(.data, summarize_column)
-  result <- data.frame(
-    variable = names(summaries),
-    do.call(rbind, summaries),
+  # The template also supplies field names for the zero-column case.
+  summaries <- vapply(.data, summarize_column, .summary_template)
+  data.frame(
+    variable = names(.data),
+    t(summaries),
     stringsAsFactors = FALSE,
     row.names = NULL
   )
-  result
 }
 
 #' Diagnose Missing Values
 #'
 #' Reports NA counts and percentages for each column in a data.frame, sorted
-#' by missing percentage in descending order.
+#' by missing percentage in descending order. Each column contributes at most
+#' one missing value per row. A matrix, array or nested data frame row is
+#' missing if any component is missing. In list columns, `NULL` and scalar
+#' `NA` or `NaN` elements are missing. Empty columns have zero percent
+#' missing. See [summarize_column()] for details.
 #'
 #' @param .data A data.frame or tibble to diagnose.
 #'
@@ -225,7 +197,7 @@ diagnose_nas <- function(.data) {
   }
 
   n_rows <- nrow(.data)
-  na_counts <- vapply(.data, function(col) sum(is.na(col)), integer(1L))
+  na_counts <- vapply(.data, .column_na_count, integer(1L))
 
   tbl <- data.frame(
     variable = names(na_counts),

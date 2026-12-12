@@ -21,8 +21,12 @@ filter_keep <- function(.data, ...) UseMethod("filter_keep")
 #'   only, as in [dplyr::filter()].
 #' @param .preserve Keep existing groups even when a group has no rows left.
 #'   Cannot be `TRUE` with `.by`.
-#' @param .stat An unquoted column or expression to total, e.g., `amount`,
-#'   `price * qty`. Reports the amount dropped and its share of the total.
+#' @param .stat An unquoted numeric column or expression giving each input
+#'   row's contribution, e.g., `amount` or `price * qty`. Evaluated once on
+#'   the original rows after the filter conditions, separately for each group
+#'   (including `.by`). Supply a numeric vector with one value per row or a
+#'   scalar to repeat within the group. Missing contributions are omitted.
+#'   A zero total gives an unavailable dropped percentage.
 #' @param .quiet Logical. If `TRUE`, suppress printing diagnostics.
 #' @param .warn_threshold Numeric between 0 and 1. If set and the proportion of
 #'   dropped rows exceeds this threshold, a warning is issued.
@@ -44,18 +48,18 @@ filter_keep.data.frame <- function(.data, ..., .by = NULL, .preserve = FALSE,
   .validate_warn_threshold(.warn_threshold)
   dots <- rlang::enquos(..., .ignore_empty = "all")
   stat_quo <- rlang::enquo(.stat)
-  have_stat <- !rlang::quo_is_null(stat_quo)
 
   expr_lab <- paste(vapply(dots, rlang::as_label, character(1)), collapse = ", ")
 
-  filtered <- .apply_filter(.data, dots, dplyr::filter, {{ .by }}, .preserve)
+  filtered <- .filter_diagnostics(.data, dots, dplyr::filter, {{ .by }},
+                                  .preserve, stat_quo)
 
   .print_filter_diagnostic(
-    .data, filtered, data_name, expr_lab, stat_quo, have_stat,
+    .data, filtered, data_name, expr_lab,
     mode = "keep", quiet = .quiet, warn_threshold = .warn_threshold
   )
 
-  filtered
+  filtered$result
 }
 
 #' Filter Data with Diagnostic Statistics (Drop)
@@ -80,8 +84,6 @@ filter_drop <- function(.data, ...) UseMethod("filter_drop")
 #' @param ... Filter conditions specifying rows to DROP, evaluated in the
 #'   context of `.data` using tidy evaluation.
 #' @inheritParams filter_keep
-#' @param .stat An unquoted column or expression to total, e.g., `amount`,
-#'   `price * qty`. Reports the amount dropped and its share of the total.
 #' @param .quiet Logical. If `TRUE`, suppress printing diagnostics.
 #' @param .warn_threshold Numeric between 0 and 1. If set and the proportion of
 #'   dropped rows exceeds this threshold, a warning is issued.
@@ -103,18 +105,18 @@ filter_drop.data.frame <- function(.data, ..., .by = NULL, .preserve = FALSE,
   .validate_warn_threshold(.warn_threshold)
   dots <- rlang::enquos(..., .ignore_empty = "all")
   stat_quo <- rlang::enquo(.stat)
-  have_stat <- !rlang::quo_is_null(stat_quo)
 
   expr_lab <- paste(vapply(dots, rlang::as_label, character(1)), collapse = ", ")
 
-  filtered <- .apply_filter(.data, dots, dplyr::filter_out, {{ .by }}, .preserve)
+  filtered <- .filter_diagnostics(.data, dots, dplyr::filter_out, {{ .by }},
+                                  .preserve, stat_quo)
 
   .print_filter_diagnostic(
-    .data, filtered, data_name, expr_lab, stat_quo, have_stat,
+    .data, filtered, data_name, expr_lab,
     mode = "drop", quiet = .quiet, warn_threshold = .warn_threshold
   )
 
-  filtered
+  filtered$result
 }
 
 # Keep the empty-condition behavior independent of the diagnostic options.
@@ -123,29 +125,82 @@ filter_drop.data.frame <- function(.data, ..., .by = NULL, .preserve = FALSE,
   filter_fn(.data, !!!dots, .by = {{ .by }}, .preserve = .preserve)
 }
 
+# Capture dplyr's actual selection, even for identical rows and predicates
+# expanded by dplyr. A temporary subclass keeps row IDs out of the data mask.
+#' @exportS3Method dplyr::dplyr_row_slice
+dplyr_row_slice.tidyaudit_filter_input <- function(data, i, ...) {
+  slice <- attr(data, "tidyaudit_slice", exact = TRUE)
+  slice(i, ...)
+}
+
+# Both console diagnostics and trail snapshots use the same contributions.
+.filter_diagnostics <- function(.data, dots, filter_fn, .by, .preserve, stat_quo) {
+  if (rlang::quo_is_null(stat_quo)) {
+    return(list(result = .apply_filter(.data, dots, filter_fn, {{ .by }}, .preserve)))
+  }
+
+  by <- rlang::enquo(.by)
+  if (length(dots)) {
+    if (!rlang::quo_is_null(by)) {
+      # Remember dplyr's selection once, even if .by has side effects. TRUE
+      # leaves the conjunction of the original filter conditions unchanged.
+      columns <- NULL
+      record_by <- function() {
+        if (is.null(columns)) columns <<- names(dplyr::cur_group())
+        TRUE
+      }
+      dots <- c(dots, list(rlang::quo(.env$record_by())))
+    }
+    # Slice the original input so no temporary class or attributes escape.
+    selected <- NULL
+    slice <- function(i, ...) {
+      selected <<- i
+      dplyr::dplyr_row_slice(.data, i, ...)
+    }
+    input <- structure(.data, class = c("tidyaudit_filter_input", class(.data)),
+                       tidyaudit_slice = slice)
+    result <- filter_fn(input, !!!dots, .by = !!by, .preserve = .preserve)
+    if (is.null(selected)) {
+      cli::cli_abort(
+        "This filter method does not support {.arg .stat} because it does not expose the selected rows."
+      )
+    }
+    dropped <- rep.int(TRUE, nrow(.data))
+    dropped[selected] <- FALSE
+    if (!rlang::quo_is_null(by)) by <- rlang::quo(dplyr::all_of(!!columns))
+  } else {
+    result <- .data
+    dropped <- integer()
+  }
+
+  # Let mutate recycle scalars and align groups to their original positions.
+  # Evaluate after filtering so a random statistic cannot change the selection.
+  contribution <- function(value) {
+    if (!is.numeric(value) || !is.null(dim(value))) {
+      cli::cli_abort("{.arg .stat} must return a numeric vector.")
+    }
+    as.double(value)
+  }
+  values <- dplyr::mutate(
+    .data, .stat = .env$contribution(!!stat_quo), .by = !!by, .keep = "none"
+  )[[".stat"]]
+  list(
+    result = result, stat_col = rlang::as_label(stat_quo),
+    stat_total = sum(values, na.rm = TRUE),
+    stat_dropped = sum(values[dropped], na.rm = TRUE)
+  )
+}
+
 #' Internal helper for filter diagnostic printing
 #' @noRd
 .print_filter_diagnostic <- function(.data, filtered, data_name, expr_lab,
-                                      stat_quo, have_stat, mode, quiet,
-                                      warn_threshold) {
+                                      mode, quiet, warn_threshold) {
   n_total <- nrow(.data)
-  n_filtered <- nrow(filtered)
+  n_filtered <- nrow(filtered$result)
   n_drop <- n_total - n_filtered
   share_drop <- if (n_total > 0L) n_drop / n_total else NA_real_
 
   func_name <- if (mode == "keep") "filter_keep" else "filter_drop"
-
-  if (have_stat) {
-    total_val <- rlang::eval_tidy(
-      rlang::quo(sum(!!stat_quo, na.rm = TRUE)), data = .data
-    )
-    filtered_val <- rlang::eval_tidy(
-      rlang::quo(sum(!!stat_quo, na.rm = TRUE)), data = filtered
-    )
-    drop_val <- total_val - filtered_val
-    share_val <- if (isTRUE(all.equal(total_val, 0))) NA_real_ else drop_val / total_val
-    stat_lab <- rlang::as_label(stat_quo)
-  }
 
   if (!quiet) {
     pct_lab <- if (is.na(share_drop)) "N/A" else sprintf("%.2f%%", 100 * share_drop)
@@ -153,7 +208,11 @@ filter_drop.data.frame <- function(.data, ..., .by = NULL, .preserve = FALSE,
     cli::cli_text(
       "  Dropped {format(n_drop, big.mark = ',')} of {format(n_total, big.mark = ',')} rows ({pct_lab})."
     )
-    if (have_stat) {
+    if (!is.null(filtered$stat_col)) {
+      total_val <- filtered$stat_total
+      drop_val <- filtered$stat_dropped
+      stat_lab <- filtered$stat_col
+      share_val <- if (isTRUE(total_val != 0)) drop_val / total_val else NA_real_
       pct_val_lab <- if (is.na(share_val)) "N/A" else sprintf("%.2f%%", 100 * share_val)
       cli::cli_text(
         "  Dropped {format(drop_val, big.mark = ',', scientific = FALSE)} of {format(total_val, big.mark = ',', scientific = FALSE)} for {stat_lab} ({pct_val_lab})."

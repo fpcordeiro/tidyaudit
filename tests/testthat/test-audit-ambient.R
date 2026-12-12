@@ -155,6 +155,15 @@ test_that("rm() records a delete event", {
   expect_false("df" %in% names(trail$registry))
 })
 
+test_that("terminal snapshots retain the same row-based missing count", {
+  trail <- audit_record({
+    df <- data.frame(block = I(matrix(NA_real_, 2, 2)))
+    rm(df)
+  }, env = new.env())
+  expect_equal(snap_by(trail, "df", 1L)$total_nas, 2L)
+  expect_equal(snap_by(trail, "df", 2L)$total_nas, 2L)
+})
+
 test_that("rebinding a df to a non-df records a retire event", {
   e <- new.env()
   trail <- audit_record({

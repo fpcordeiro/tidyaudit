@@ -3,6 +3,8 @@
 #' Audits a character vector for common data quality issues including missing
 #' values, empty strings, whitespace problems, non-ASCII characters, and case
 #' inconsistencies. Requires the stringi package (in Suggests).
+#' Case comparisons use [stringi::stri_trans_tolower()] with stringi's
+#' current locale. Whitespace is retained when comparing nonblank strings.
 #'
 #' @param x Character vector to diagnose.
 #' @param name Optional name for the variable (used in output). If `NULL`,
@@ -33,7 +35,7 @@ diagnose_strings <- function(x, name = NULL) {
   rlang::check_installed("stringi", reason = "for string diagnostics")
 
   if (is.null(name)) {
-    name <- deparse(substitute(x))
+    name <- deparse1(substitute(x))
   }
 
   x <- as.character(x)
@@ -43,60 +45,28 @@ diagnose_strings <- function(x, name = NULL) {
   non_na <- x[!is.na(x)]
 
   n_empty <- sum(non_na == "")
-  n_whitespace_only <- sum(stringi::stri_detect_regex(non_na, "^\\s+$"))
+  whitespace_only <- stringi::stri_detect_regex(non_na, "^\\s+$")
+  n_whitespace_only <- sum(whitespace_only)
 
   # Leading/trailing whitespace (excluding empty and whitespace-only)
-  content_strings <- non_na[non_na != "" & !stringi::stri_detect_regex(non_na, "^\\s*$")]
+  content_strings <- non_na[non_na != "" & !whitespace_only]
   n_leading_ws <- sum(stringi::stri_detect_regex(content_strings, "^\\s"))
   n_trailing_ws <- sum(stringi::stri_detect_regex(content_strings, "\\s$"))
 
   n_non_ascii <- sum(stringi::stri_detect_regex(non_na, "[^\\x00-\\x7F]"))
 
-  # Case variants
-  if (length(content_strings) > 0L) {
-    lower_versions <- stringi::stri_trans_tolower(content_strings)
-    case_df <- data.frame(original = content_strings, lower = lower_versions,
-                          stringsAsFactors = FALSE)
-
-    # Group by lowercase and find groups with multiple distinct originals
-    case_groups <- lapply(split(case_df$original, case_df$lower), function(vals) {
-      uvals <- unique(vals)
-      if (length(uvals) > 1L) {
-        data.frame(
-          lower = vals[1], # lowercase version via the split key
-          n_variants = length(uvals),
-          examples = paste(uvals[seq_len(min(3L, length(uvals)))], collapse = ", "),
-          stringsAsFactors = FALSE
-        )
-      } else {
-        NULL
-      }
-    })
-    case_groups <- Filter(Negate(is.null), case_groups)
-
-    if (length(case_groups) > 0L) {
-      case_variant_examples <- do.call(rbind, case_groups)
-      # Fix: the "lower" column should be the split key, not the original value
-      case_variant_examples$lower <- names(case_groups)
-      row.names(case_variant_examples) <- NULL
-      n_case_variant_groups <- nrow(case_variant_examples)
-      n_case_variants <- sum(case_variant_examples$n_variants)
-    } else {
-      n_case_variant_groups <- 0L
-      n_case_variants <- 0L
-      case_variant_examples <- data.frame(
-        lower = character(0), n_variants = integer(0), examples = character(0),
-        stringsAsFactors = FALSE
-      )
-    }
-  } else {
-    n_case_variant_groups <- 0L
-    n_case_variants <- 0L
-    case_variant_examples <- data.frame(
-      lower = character(0), n_variants = integer(0), examples = character(0),
-      stringsAsFactors = FALSE
-    )
-  }
+  # Keep group labels in a column so they never become argument names.
+  originals <- unique(content_strings)
+  groups <- split(originals, stringi::stri_trans_tolower(originals))
+  groups <- groups[lengths(groups) > 1L]
+  case_variant_examples <- data.frame(
+    lower = names(groups),
+    n_variants = unname(lengths(groups)),
+    examples = vapply(groups, function(values) {
+      paste(utils::head(values, 3L), collapse = ", ")
+    }, character(1L), USE.NAMES = FALSE),
+    stringsAsFactors = FALSE
+  )
 
   out <- list(
     name = name,
@@ -107,8 +77,8 @@ diagnose_strings <- function(x, name = NULL) {
     n_leading_ws = n_leading_ws,
     n_trailing_ws = n_trailing_ws,
     n_non_ascii = n_non_ascii,
-    n_case_variants = n_case_variants,
-    n_case_variant_groups = n_case_variant_groups,
+    n_case_variants = sum(case_variant_examples$n_variants),
+    n_case_variant_groups = nrow(case_variant_examples),
     case_variant_examples = case_variant_examples
   )
   structure(out, class = c("diagnose_strings", "list"))

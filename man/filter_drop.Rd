@@ -29,8 +29,12 @@ only, as in \code{\link[dplyr:filter]{dplyr::filter()}}.}
 \item{.preserve}{Keep existing groups even when a group has no rows left.
 Cannot be \code{TRUE} with \code{.by}.}
 
-\item{.stat}{An unquoted column or expression to total, e.g., \code{amount},
-\code{price * qty}. Reports the amount dropped and its share of the total.}
+\item{.stat}{An unquoted numeric column or expression giving each input
+row's contribution, e.g., \code{amount} or \code{price * qty}. Evaluated once on
+the original rows after the filter conditions, separately for each group
+(including \code{.by}). Supply a numeric vector with one value per row or a
+scalar to repeat within the group. Missing contributions are omitted.
+A zero total gives an unavailable dropped percentage.}
 
 \item{.quiet}{Logical. If \code{TRUE}, suppress printing diagnostics.}
 

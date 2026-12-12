@@ -13,11 +13,14 @@ get_summary_table(.data, cols = NULL)
 \code{NULL} (the default), all columns are summarized.}
 }
 \value{
-A data.frame with one row per column containing summary statistics.
+A data.frame with a \code{variable} column and all the character fields
+returned by \code{\link[=summarize_column]{summarize_column()}}. There is one row per selected column.
+With no columns the same fields are returned with zero rows.
 }
 \description{
 Creates a comprehensive summary of all columns in a data.frame, including
-type, missing values, descriptive statistics, and example values.
+type, missing values, descriptive statistics, and example values. See
+\code{\link[=summarize_column]{summarize_column()}} for the treatment of structured and empty columns.
 }
 \examples{
 df <- data.frame(

@@ -33,6 +33,12 @@ Creates an audit trail object that captures metadata snapshots at each step
 of a data pipeline. The trail uses environment-based reference semantics so
 it can be modified in place inside pipes via \code{\link[=audit_tap]{audit_tap()}}.
 }
+\details{
+Snapshot NA counts follow \code{\link[=diagnose_nas]{diagnose_nas()}}. Each column counts
+at most one missing observation per row, including for matrix columns.
+The snapshot total includes every column, even when the stored schema
+is filtered.
+}
 \examples{
 trail <- audit_trail("my_analysis")
 print(trail)

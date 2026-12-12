@@ -102,7 +102,11 @@ audit_report <- function(.trail, format = "console") {
         cli::cli_text("{.strong {snap$label}:}")
         for (nm in names(snap$custom)) {
           val <- snap$custom[[nm]]
-          cli::cli_text("  {nm}: {format(val)}")
+          if (inherits(val, "tidyaudit_tab")) {
+            print(val)
+          } else {
+            cli::cli_text("  {nm}: {format(val)}")
+          }
         }
       }
     }

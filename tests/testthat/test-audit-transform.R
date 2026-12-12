@@ -423,3 +423,87 @@ test_that("audit_transform [numeric] respects custom .tolerance", {
   expect_equal(result_tight$diagnostics$n_beyond_tol, 3L)
   expect_equal(result_loose$diagnostics$n_beyond_tol, 0L)
 })
+
+test_that("audit_transform validates both vectors before computing metrics", {
+  invalid <- list(NULL, list(1L), data.frame(x = 1L), matrix(1L), array(1L, 1L),
+                  1i, as.raw(1), as.POSIXlt("2020-01-01", tz = "UTC"))
+  for (value in invalid) {
+    expect_error(audit_transform(value, identity), "vector")
+    expect_error(audit_transform(1L, value), "vector")
+  }
+  expect_error(audit_transform(1:3, as.matrix), "vector")
+  expect_error(audit_transform(c(TRUE, FALSE), c(100, 0)), "logical.*numeric")
+  expect_error(audit_transform(1:3, as.character), "numeric.*character")
+  expect_error(audit_transform(factor("1"), as.integer), "factor.*numeric")
+  day <- as.Date("2020-01-01")
+  expect_error(audit_transform(day, as.numeric), "Date.*numeric")
+  expect_error(audit_transform(day, as.POSIXct), "Date.*POSIXct")
+  expect_error(audit_transform(as.POSIXct(day), as.Date), "POSIXct.*Date")
+})
+
+test_that("audit_transform preserves supported numeric transitions", {
+  expect_identical(audit_transform(1:2, as.double)$cleaned, c(1, 2))
+  result <- audit_transform(c(1, 2.5), as.integer)
+  expect_identical(result$cleaned, 1:2)
+  expect_equal(result$diagnostics$mean_abs_delta, 0.5)
+  expect_equal(result$diagnostics$n_beyond_tol, 1L)
+})
+
+test_that("audit_transform requires a finite nonnegative scalar tolerance", {
+  for (tol in list(-1, Inf, -Inf, NA_real_, NaN, FALSE, "1", numeric(),
+                   c(0, 1), matrix(1), NULL)) {
+    expect_error(audit_transform(1:3, identity, .tolerance = tol), "tolerance")
+  }
+  expect_error(audit_transform("a", function(v) stop("called"), .tolerance = -1),
+               "tolerance")
+  expect_equal(audit_transform(1:3, identity, .tolerance = 0)$diagnostics$n_beyond_tol,
+               0L)
+})
+
+test_that("mean absolute delta excludes missingness transitions", {
+  d <- audit_transform(c(1, NA, 3), c(NA, 2, 3))$diagnostics
+  expect_identical(d$mean_abs_delta, NA_real_)
+  expect_equal(d$n_beyond_tol, 0L)
+  d <- audit_transform(c(1, NA, 3), c(NA, 2, 6))$diagnostics
+  expect_equal(d$mean_abs_delta, 3)
+})
+
+test_that("explicit NA factor levels remain distinct from missing codes", {
+  x <- addNA(factor(c("a", NA, NA, "<NA>", "NA")))
+  is.na(x)[3] <- TRUE
+  same <- audit_transform(x, identity)
+  expect_equal(same$n_changed, 0L)
+  expect_equal(same$n_na_before, 1L)
+  counts <- same$diagnostics$level_counts_before
+  expect_equal(sum(counts$N), length(x))
+  expect_equal(counts$N[counts$is_missing], 1L)
+  expect_equal(counts$N[!counts$is_missing & is.na(counts$Level)], 1L)
+  expect_equal(audit_transform(x, as.character)$n_changed, 1L)
+  expect_equal(audit_transform(x, x[c(2, 1, 3, 4, 5)])$n_changed, 2L)
+  swapped <- audit_transform(x, x[c(1, 3, 2, 4, 5)])
+  expect_equal(swapped$n_changed, 2L)
+  expect_false(identical(swapped$change_examples$before, swapped$change_examples$after))
+  output <- capture.output(print(same), type = "message")
+  expect_true(any(grepl("<NA level>", output, fixed = TRUE)))
+  expect_true(any(grepl('"<NA>"', output, fixed = TRUE)))
+  expect_true(any(grepl("^\\s*<NA>\\s+1\\s+1", output)))
+
+  literal <- c("<NA level>", NA_character_)
+  levels <- addNA(factor(rev(literal)))
+  expect_equal(audit_transform(literal, levels)$n_changed, 2L)
+  expect_equal(audit_transform(levels, literal)$n_changed, 2L)
+})
+
+test_that("all-missing date bounds retain their type and logical counts balance", {
+  for (dates in list(as.Date(NA_character_), as.POSIXct(NA_character_, tz = "UTC"))) {
+    d <- audit_transform(dates, identity)$diagnostics
+    expect_identical(d$min_before, dates)
+    expect_identical(d$max_after, dates)
+    expect_identical(d$range_days_after, NA_real_)
+  }
+  result <- audit_transform(c(TRUE, NA, FALSE), c(NA, FALSE, FALSE))
+  expect_equal(result$n_changed, 2L)
+  expect_equal(result$diagnostics$n_true_after, 0L)
+  expect_equal(result$diagnostics$n_false_after, 2L)
+  expect_equal(result$n_na_after, 1L)
+})

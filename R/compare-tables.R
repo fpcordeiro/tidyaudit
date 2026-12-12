@@ -211,7 +211,8 @@
 #' @param y Second data.frame or tibble to compare, with unique column names.
 #' @param key_cols Character vector of column names to use as keys for matching
 #'   rows. If `NULL` (default), automatically detects character, factor, and
-#'   integer columns as keys. Supply `character(0)` to compare by row index.
+#'   integer vectors as keys. Matrix columns cannot be keys.
+#'   Supply `character(0)` to compare by row index.
 #'   Existing grouping is ignored for the comparison.
 #' @param tol Numeric tolerance for comparing numeric columns. Differences
 #'   less than or equal to `tol` are considered equal. Defaults to
@@ -220,8 +221,10 @@
 #'   column** (numeric and categorical), and maximum unmatched keys to store.
 #'   Defaults to `Inf` (all). Unmatched keys are stored in arbitrary order.
 #' @param compare_cols Character vector of column names to compare. If `NULL`
-#'   (default), all common non-key columns are compared. Mutually exclusive
-#'   with `exclude_cols`.
+#'   (default), all common non-key columns are compared. Matrix values are
+#'   compared by position within each matched row and must have the same
+#'   width. Exclude nested data frames and higher-dimensional arrays.
+#'   Mutually exclusive with `exclude_cols`.
 #' @param exclude_cols Character vector of column names to exclude from
 #'   comparison. If `NULL` (default), no columns are excluded. Mutually
 #'   exclusive with `compare_cols`.
@@ -377,7 +380,9 @@ compare_tables <- function(x, y, key_cols = NULL, tol = .Machine$double.eps,
   if (is.null(key_cols)) {
     key_cols <- common_cols[vapply(common_cols, function(nm) {
       if (nm %in% mismatched_cols) return(FALSE)
-      is_key_type <- function(col) is.integer(col) || is.factor(col) || is.character(col)
+      is_key_type <- function(col) {
+        is.null(dim(col)) && (is.integer(col) || is.factor(col) || is.character(col))
+      }
       is_key_type(x[[nm]]) && is_key_type(y[[nm]])
     }, logical(1L))]
     auto_keys <- TRUE
@@ -394,6 +399,11 @@ compare_tables <- function(x, y, key_cols = NULL, tol = .Machine$double.eps,
         if (length(miss1)) paste0("Missing from x: ", paste(miss1, collapse = ", ")),
         if (length(miss2)) paste0("Missing from y: ", paste(miss2, collapse = ", "))
       ))
+    }
+    for (nm in key_cols) {
+      if (!is.null(dim(x[[nm]])) || !is.null(dim(y[[nm]]))) {
+        cli::cli_abort("Key column {.field {nm}} must be a vector without dimensions.")
+      }
     }
     # Type-equality check: user-supplied keys must have the same class in x and y
     key_type_diffs <- vapply(key_cols, function(nm) {
@@ -508,6 +518,20 @@ compare_tables <- function(x, y, key_cols = NULL, tol = .Machine$double.eps,
       )
     }
     value_cols <- setdiff(value_cols, exclude_cols)
+  }
+
+  # A single subscript silently flattens arrays and selects columns from
+  # nested data frames. Only rectangular matrices have a row mapping here.
+  for (nm in value_cols) {
+    a <- x[[nm]]
+    b <- y[[nm]]
+    if (is.null(dim(a)) && is.null(dim(b))) next
+    if (!is.matrix(a) || !is.matrix(b) || ncol(a) != ncol(b)) {
+      cli::cli_abort(c(
+        "Column {.field {nm}} must contain vectors or matrices of equal width.",
+        "i" = "Use {.arg exclude_cols} to skip this column."
+      ))
+    }
   }
 
   # Split value columns into numeric and categorical

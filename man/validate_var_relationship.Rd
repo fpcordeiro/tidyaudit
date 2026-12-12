@@ -39,8 +39,9 @@ Determines the relationship between two variables in a data.frame:
 one-to-one, one-to-many, many-to-one, or many-to-many.
 }
 \details{
-Only accepts variables of type character, integer, or factor. Numeric
-(double) variables are not allowed due to floating-point comparison issues.
+Checks the entire table regardless of grouping. Accepts character and
+integer variables, and factors including ordered factors. Numeric (double)
+variables are not allowed due to floating-point comparison issues.
 }
 \examples{
 df <- data.frame(

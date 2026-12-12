@@ -178,3 +178,71 @@ test_that("validate_join stat_x/stat_y override stat", {
   expect_equal(result$stat$stat_col_x, "sales")
   expect_equal(result$stat$stat_col_y, "cost")
 })
+
+test_that("validate_join counts keys across groups on both sides", {
+  x <- data.frame(g = c("a", "b", "c"), id = c(1L, 1L, 2L), amount = 1:3)
+  y <- data.frame(g = c("d", "e"), id = c(1L, 3L), amount = 5:6)
+  result <- validate_join(dplyr::group_by(x, g), dplyr::rowwise(y), "id",
+                          stat = "amount")
+  plain <- validate_join(x, y, "id", stat = "amount")
+  expect_identical(result$counts, plain$counts)
+  expect_equal(result$relation, "many-to-one")
+  expect_identical(result$stat, plain$stat)
+  expect_equal(result$duplicates$x_dupe_keys$N, 2L)
+  expect_equal(result$keys_only_in_y$id, 3L)
+})
+
+test_that("validate_join preserves count-like keys and their values", {
+  x <- data.frame(N = c(7L, 7L, 8L), N.x = 5L, N.y = 6L)
+  y <- data.frame(NN = c(7L, 9L), N.x = 5L, N.y = 6L)
+  result <- validate_join(x, y, c(N = "NN", "N.x", "N.y"))
+  expect_equal(result$counts$n_matched_pairs, 2)
+  expect_equal(result$counts$n_key_overlap, 1L)
+  expect_equal(result$duplicates$x_dupe_keys, data.frame(
+    N = 7L, N.x = 5L, N.y = 6L, NNN = 2L
+  ))
+  expect_equal(result$keys_only_in_x$N, 8L)
+  expect_equal(result$keys_only_in_y$N, 9L)
+  expect_equal(result$keys_only_in_x$NNN.x, 1L)
+  expect_equal(result$keys_only_in_y$NNN.y, 1L)
+  for (key in c("N", "N.x", "N.y")) {
+    single <- x[1L, key, drop = FALSE]
+    expect_equal(validate_join(single, single, key)$counts$n_matched_pairs, 1)
+  }
+})
+
+test_that("long input expressions retain one label per table", {
+  result <- validate_join(
+    data.frame(id = 1:2, label = c("example one", "example two"), other = 1:2),
+    data.frame(id = 1:3, label = c("example one", "example two", "example three")),
+    by = "id"
+  )
+  expect_length(result$x_name, 1L)
+  expect_length(result$y_name, 1L)
+  expect_equal(nrow(result$summary_table), 13L)
+})
+
+test_that("NA policies agree with dplyr on composite keys, NaN and stats", {
+  x <- data.frame(id = c(1, 2, NA, NaN, 5), grp = c("a", NA, "b", "b", "c"),
+                  sales = 1:5)
+  y <- data.frame(code = c(1, 2, NA, NaN, 6), grp = c("a", NA, "b", "b", "d"),
+                  cost = 6:10)
+  by <- c(id = "code", "grp")
+  for (policy in c("na", "never")) {
+    result <- validate_join(x, y, by, stat_x = "sales", stat_y = "cost",
+                            na_matches = policy)
+    expect_identical(result$na_matches, policy)
+    paired <- dplyr::inner_join(x, y, by = by, na_matches = policy)
+    only_x <- dplyr::anti_join(x, y, by = by, na_matches = policy)
+    only_y <- dplyr::anti_join(y, x, by = c(code = "id", "grp"), na_matches = policy)
+    expect_equal(result$counts$n_matched_pairs, nrow(paired))
+    expect_equal(result$counts$n_only_x, nrow(only_x))
+    expect_equal(result$counts$n_only_y, nrow(only_y))
+    expect_equal(result$stat$x$matched, sum(paired$sales))
+    expect_equal(result$stat$y$matched, sum(paired$cost))
+    expect_equal(result$stat$x$only, sum(only_x$sales))
+    expect_equal(result$stat$y$only, sum(only_y$cost))
+  }
+  expect_equal(validate_join(x, y, by)$counts$n_key_overlap, 4L)
+  expect_error(validate_join(x, y, by, na_matches = "invalid"), "na_matches")
+})

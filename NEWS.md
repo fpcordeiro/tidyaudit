@@ -22,6 +22,30 @@
 * `audit_export()` renders audited trails as a tabular report (run summary, step
   timeline, objects & versions, warnings & errors) plus a per-object lineage
   graph. Classic tap trails still render the linear flow.
+* Save a comparison as plain UTF-8 text with
+  `print(comparison, file = "comparison.txt")`. Use `append = TRUE` to
+  add to a file and `show_n = Inf` to show all stored rows.
+* `validate_join()` accepts `na_matches`. Join taps honor that setting
+  when computing match rates and statistics.
+* Filter diagnostics and taps support `.by` and `.preserve`.
+
+### Bug fixes
+
+* Two-way `tab()` results retain counts and weights when either variable
+  is missing, including after a cutoff. Literal categories that collide
+  with generated labels remain distinct in printed and extracted tables.
+* Key and relationship checks cover the entire input regardless of grouping.
+  Keys named `n`, `N` or like a suffixed count column retain their values.
+  Relationship checks accept ordered factors.
+* `compare_tables()` aligns the right values even with existing `.x` and
+  `.y` column names. It compares timestamps by instant and preserves typed
+  keys in empty results. Reports display missing, factor and date keys
+  correctly and identify storage limits.
+* `compare_tables()` and `audit_transform()` handle integer differences
+  larger than the signed integer range.
+* Filter taps evaluate conditions once and account for grouping and scalar
+  recycling in missing counts. All filter helpers keep the input unchanged
+  when called without conditions.
 
 # tidyaudit 0.2.1
 

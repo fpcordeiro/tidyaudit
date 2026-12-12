@@ -28,7 +28,8 @@ no key column contains NA values}
 \item{n_rows}{Total number of rows in the table}
 \item{n_unique_keys}{Number of distinct key combinations}
 \item{n_duplicate_keys}{Number of key combinations that appear more than once}
-\item{duplicate_keys}{A data.frame of duplicated key values with their counts}
+\item{duplicate_keys}{A data.frame of duplicated key values with a final
+count column named \code{n}, \code{nn}, etc. to avoid overwriting a key.}
 \item{has_numeric_keys}{Logical: TRUE if any key column is of type double}
 \item{has_na_keys}{Logical: TRUE if any key column contains NA values}
 \item{na_in_keys}{Named logical vector indicating which key columns contain NAs}
@@ -36,7 +37,8 @@ no key column contains NA values}
 }
 \description{
 Tests whether a set of columns constitute primary keys of a data.frame,
-i.e., whether they uniquely identify every row in the table.
+i.e., whether they uniquely identify every row in the entire table,
+regardless of grouping.
 }
 \examples{
 df <- data.frame(

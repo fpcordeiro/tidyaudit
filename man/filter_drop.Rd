@@ -7,13 +7,27 @@
 \usage{
 filter_drop(.data, ...)
 
-\method{filter_drop}{data.frame}(.data, ..., .stat = NULL, .quiet = FALSE, .warn_threshold = NULL)
+\method{filter_drop}{data.frame}(
+  .data,
+  ...,
+  .by = NULL,
+  .preserve = FALSE,
+  .stat = NULL,
+  .quiet = FALSE,
+  .warn_threshold = NULL
+)
 }
 \arguments{
 \item{.data}{A data.frame, tibble, or other object.}
 
 \item{...}{Filter conditions specifying rows to DROP, evaluated in the
 context of \code{.data} using tidy evaluation.}
+
+\item{.by}{Optional tidy selection of columns to group by for this filter
+only, as in \code{\link[dplyr:filter]{dplyr::filter()}}.}
+
+\item{.preserve}{Keep existing groups even when a group has no rows left.
+Cannot be \code{TRUE} with \code{.by}.}
 
 \item{.stat}{An unquoted column or expression to total, e.g., \code{amount},
 \code{price * qty}. Reports the amount dropped and its share of the total.}
@@ -29,7 +43,9 @@ The filtered data.frame or tibble.
 \description{
 Filters a data.frame or tibble by DROPPING rows where the conditions are
 TRUE, while reporting statistics about dropped rows and optionally the sum
-of a statistic column that was dropped.
+of a statistic column that was dropped. With no conditions, including an
+empty spliced list, this returns the input unchanged. The underlying
+\code{\link[dplyr:filter_out]{dplyr::filter_out()}} drops all rows when called without conditions.
 }
 \section{Methods (by class)}{
 \itemize{

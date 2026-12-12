@@ -131,7 +131,9 @@ simple equality \code{join_by()} expression (e.g., \code{join_by(id)},
 a basic snapshot without match-rate diagnostics.
 
 All dplyr join features (\code{join_by}, \code{multiple}, \code{unmatched}, \code{suffix}, etc.)
-work unchanged via \code{...}.
+work unchanged via \code{...}. Enriched diagnostics respect \code{na_matches} and
+describe potential matches across both tables before any restriction by
+\code{multiple}. The returned join retains dplyr's grouping behavior.
 
 When \code{.trail} is \code{NULL}:
 \itemize{

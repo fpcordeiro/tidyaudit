@@ -968,3 +968,221 @@ test_that("print.compare_tbl handles all-NA categorical column without warning",
 
   expect_no_warning(capture.output(print(r), type = "message"))
 })
+
+test_that("comparison aligns suffixed columns by row identity", {
+  x <- data.frame(id = 1:3, amount = 11:13, amount.x = 41:43,
+                  amount.y = 21:23, tag = letters[1:3], tag.x = letters[4:6])
+  y <- x[c(3, 1, 2), ]
+  expect_equal(compare_tables(x, y, "id")$total_discrepancies, 0L)
+  y$amount[1] <- 2L
+  y$tag.x[2] <- "new"
+  r <- compare_tables(x, y, "id")
+  expect_equal(r$total_discrepancies, 2L)
+  expect_equal(r$discrepancies$column, "amount")
+  expect_equal(r$discrepancies$id, 3L)
+  expect_equal(r$categorical_discrepancies$column, "tag.x")
+  expect_equal(r$categorical_discrepancies$id, 1L)
+  expect_equal(compare_tables(x, x, "amount.x")$total_discrepancies, 0L)
+})
+
+test_that("discrepancies retain keys that collide with result and index names", {
+  x <- data.frame(type = "A", type.1 = "B", column = "C", .row_x = 1L,
+                  .row_y = 2L, abs_diff = 3L, value_x = "D", value_y = "E",
+                  pct_diff = 4L, num = 10, tag = "old")
+  keys <- names(x)[1:9]
+  y <- transform(x, num = 12, tag = "new")
+  result <- compare_tables(x, y, keys)
+  out <- as.data.frame(result)
+  expect_identical(anyDuplicated(names(out)), 0L)
+  expect_identical(out$type, c("numeric", "categorical"))
+  expect_identical(out$column, c("num", "tag"))
+  expect_identical(out$value_x, c("10", "old"))
+  expect_equal(out$abs_diff, c(2, NA))
+  expect_identical(out$type.2, c("A", "A"))
+  expect_identical(out$type.1, c("B", "B"))
+  for (i in seq_along(keys)) expect_identical(out[[i]], rep(x[[i]], 2L))
+  expect_identical(names(as.data.frame(compare_tables(x, x, keys))), names(out))
+})
+
+test_that("duplicate input names are rejected before comparison", {
+  x <- data.frame(id = 1:2, a = 1:2, a = 3:4, check.names = FALSE)
+  expect_error(compare_tables(x, x, "id"), "unique")
+  expect_error(compare_tables(x[1:2], x, "id"), "unique")
+})
+
+test_that("comparison counts repeated keys globally, even when the key is n", {
+  x <- data.frame(n = c(1L, 1L, 2L), g = letters[1:3], a = 1:3)
+  y <- x[c(1, 3), ]
+  gx <- dplyr::group_by(x, g)
+  expect_warning(r <- compare_tables(gx, y, "n"), "1 duplicate key combination")
+  expect_equal(r$key_summary$n_dup_combos_x, 1L)
+  expect_false(r$key_summary$is_pk_x)
+  expect_equal(r$rows_matched, 3L)
+  expect_equal(r$total_discrepancies, 2L)
+  expect_error(compare_tables(y, gx, "n", on_non_unique = "stop"), "primary key")
+})
+
+test_that("empty tidy discrepancies preserve the key schema and classes", {
+  x <- data.frame(id = factor(c("one", "two")), date = as.Date("2026-01-01") + 1:2,
+                  amount = 1:2)
+  for (d in list(x, x[0, ], x[1:2])) {
+    out <- as.data.frame(compare_tables(d, d, c("id", "date")))
+    expect_identical(out[1:2], x[0, 1:2])
+  }
+  out <- as.data.frame(compare_tables(x, x, character()))
+  expect_identical(out$row_index, integer())
+})
+
+test_that("alignment slices matrix values by row and retains the changed key", {
+  x <- data.frame(id = 11:12, m = I(matrix(1:4, nrow = 2)))
+  y <- x
+  y$m[2, 2] <- 20L
+  positional <- compare_tables(x, y, character())
+  expect_identical(positional$discrepancies$row_index, 2L)
+  keyed <- compare_tables(x, y[2:1, ], "id")
+  expect_identical(keyed$discrepancies$id, 12L)
+  expect_equal(keyed$discrepancies$abs_diff, 16)
+  expect_identical(keyed$match_summary$matched_with_disc, 1L)
+})
+
+test_that("large integer changes are counted in both comparison modes", {
+  x <- data.frame(id = 1L, v = -2000000000L)
+  y <- data.frame(id = 1L, v = 2000000000L)
+  for (keys in list("id", character())) {
+    expect_no_warning(r <- compare_tables(x, y, keys))
+    expect_equal(r$total_discrepancies, 1L)
+    expect_equal(r$match_summary$matched_with_disc, 1L)
+    expect_equal(r$discrepancies$abs_diff, 4e9)
+    expect_equal(r$discrepancies$pct_diff, 2)
+    expect_identical(r$discrepancies$value_x, x$v)
+  }
+  a <- data.frame(v = c(Inf, -Inf, Inf, NA, 2))
+  b <- data.frame(v = c(Inf, -Inf, -Inf, 1, NA))
+  expect_equal(compare_tables(a, b)$total_discrepancies, 3L)
+})
+
+test_that("POSIXct differences use instants, independent of displayed time zones", {
+  t <- as.POSIXct("2025-03-14 08:00:00", tz = "UTC")
+  x <- data.frame(id = 1:5, when = t + c(0, 0, 0, NA, NA))
+  y <- data.frame(id = 1:5, when = t + c(0, 14400, 0.0000005, NA, 1))
+  attr(y$when, "tzone") <- "America/New_York"
+  for (keys in list("id", character())) {
+    expect_no_warning(r <- compare_tables(x, y, keys))
+    expect_equal(r$total_discrepancies, 3L)
+    expect_equal(r$categorical_summary$n_na_mismatch, 1L)
+    d <- r$categorical_discrepancies
+    expect_equal(d[[1]], c(2L, 3L, 5L))
+    expect_true(all(d$value_x[1:2] != d$value_y[1:2]))
+    expect_true(is.na(d$value_x[3]))
+  }
+})
+
+test_that("NaN timestamps remain missing and cannot poison discrepancy counts", {
+  x <- data.frame(id = 1:3, when = as.POSIXct(c(NaN, NA, 1e30), origin = "1970-01-01", tz = "UTC"))
+  y <- data.frame(id = 1:3, when = as.POSIXct(c(1, NaN, 0), origin = "1970-01-01", tz = "UTC"))
+  r <- compare_tables(x, y, "id")
+  expect_equal(r$total_discrepancies, 2L)
+  expect_identical(r$categorical_discrepancies$id, c(1L, 3L))
+  expect_identical(r$categorical_summary$n_na_mismatch, 1L)
+  expect_no_error(capture.output(print(r), type = "message"))
+})
+
+test_that("printed keys distinguish literal markers and repeated local times", {
+  when <- as.POSIXct("2025-11-02 05:30:00", tz = "UTC") + c(0, 3600, 7200)
+  attr(when, "tzone") <- "America/New_York"
+  x <- data.frame(k = c(NA, "<NA>", "new\nline"), when = when, v = 1:3)
+  y <- x[0, ]
+  expect_warning(r <- compare_tables(x, y, c("k", "when")), "NA in key")
+  path <- tempfile(fileext = ".txt")
+  on.exit(unlink(path), add = TRUE)
+  print(r, file = path)
+  out <- readLines(path, encoding = "UTF-8")
+  expect_true(any(grepl("^ +<NA> +2025-11-02 05:30:00", out)))
+  expect_true(any(grepl('^ +"<NA>" +2025-11-02 06:30:00', out)))
+  expect_true(any(grepl('"new\\nline"', out, fixed = TRUE)))
+})
+
+test_that("unmatched keys use labels, dates and an aligned missing marker", {
+  a <- data.frame(k = c(NA_character_, "NA", "x"), site = factor(c("east", "west", NA)),
+                  day = as.Date("2024-03-01") + 0:2, v = 1:3)
+  b <- a[0, ]
+  for (reverse in c(FALSE, TRUE)) {
+    x <- if (reverse) b else a
+    y <- if (reverse) a else b
+    expect_warning(r <- compare_tables(x, y, c("k", "site", "day")), "NA in key")
+    original <- serialize(r, NULL)
+    expect_no_warning(out <- capture.output(print(r), type = "message"))
+    i <- grep(if (reverse) "Unmatched keys in y" else "Unmatched keys in x", out)
+    expect_length(i, 1L)
+    expect_match(out[i + 3L], "<NA>  east  2024-03-01")
+    expect_match(out[i + 4L], "NA    west  2024-03-02")
+    expect_match(out[i + 5L], "x     <NA>  2024-03-03")
+    expect_identical(serialize(r, NULL), original)
+  }
+})
+
+test_that("matched discrepancies print factor and date keys and all-NA columns", {
+  x <- data.frame(f = factor(c("alpha", NA)), day = as.Date("2024-05-10") + 0:1,
+                  key = NA_integer_, a = 1:2, b = letters[1:2])
+  y <- transform(x, a = a + 1L, b = toupper(b))
+  expect_warning(r <- compare_tables(x, y, c("f", "day", "key")), "NA in key")
+  out <- capture.output(print(r), type = "message")
+  expect_equal(sum(grepl("alpha  2024-05-10  <NA>", out)), 2L)
+  expect_equal(sum(grepl("<NA>   2024-05-11  <NA>", out)), 2L)
+})
+
+test_that("comparison reports write all sections as plain UTF-8 and append on request", {
+  x <- data.frame(id = 1:8, score = 1:8, tag = letters[1:8], changed = 1:8)
+  y <- data.frame(id = 2:9, score = 21:28, tag = c(rep("caf\u00e9", 7), "z"),
+                  changed = letters[1:8])
+  r <- compare_tables(x, y, "id")
+  path <- tempfile(fileext = ".txt")
+  on.exit(unlink(path), add = TRUE)
+  old <- options(cli.num_colors = 256L)
+  on.exit(options(old), add = TRUE)
+  expect_silent(result <- withVisible(print(r, file = path, show_n = Inf)))
+  expect_false(result$visible)
+  expect_identical(result$value, r)
+  report <- readLines(path, encoding = "UTF-8")
+  expect_false(any(grepl("\033", report, fixed = TRUE)))
+  expect_true(any(grepl("changed +integer +character", report)))
+  expect_equal(sum(grepl("Unmatched keys in", report)), 2L)
+  expect_equal(sum(grepl("caf\u00e9", report)), 7L)
+  expect_true(any(grepl("pct_diff", report)))
+  console <- capture.output(print(r, show_n = Inf), type = "message")
+  expect_equal(report, cli::ansi_strip(console))
+  print(r, file = path, append = TRUE, show_n = Inf)
+  expect_equal(readLines(path, encoding = "UTF-8"), c(report, report))
+  print(r, file = path, show_n = 2L)
+  short <- readLines(path, encoding = "UTF-8")
+  expect_equal(sum(grepl("caf\u00e9", short)), 2L)
+  expect_equal(sum(grepl("and 5 more", short)), 2L)
+})
+
+test_that("show_n respects stored limits and validates file arguments before writing", {
+  x <- data.frame(id = 1:8, value = 1:8)
+  r <- compare_tables(x, transform(x, value = value + 1L), "id", top_n = 3L)
+  path <- tempfile(fileext = ".txt")
+  on.exit(unlink(path), add = TRUE)
+  for (bad in list("", NA_character_, c("a", "b"), FALSE, tempdir())) {
+    expect_error(print(r, file = bad), "file")
+  }
+  expect_error(print(r, file = path, append = NA), "append")
+  for (bad in c(1.5, -Inf, NaN)) {
+    expect_error(print(r, file = path, show_n = bad), "show_n")
+  }
+  expect_false(file.exists(path))
+  print(r, file = path, show_n = Inf)
+  rows <- readLines(path, encoding = "UTF-8")
+  expect_equal(sum(grepl("^[ ]+[0-9]+ +value ", rows)), 3L)
+  expect_true(any(grepl("and 5 more (3 stored)", rows, fixed = TRUE)))
+  expect_no_error(print(r, file = path, show_n = 0L))
+})
+
+test_that("printed storage limits account for each changed column", {
+  x <- data.frame(id = 1:4, a = 1:4, b = 1:4, f = "old", g = "old")
+  y <- transform(x, a = -a, b = -b, f = "new", g = "new")
+  r <- compare_tables(x, y, "id", top_n = 2L)
+  out <- capture.output(print(r, show_n = Inf), type = "message")
+  expect_equal(sum(grepl("and 4 more (4 stored)", out, fixed = TRUE)), 2L)
+})

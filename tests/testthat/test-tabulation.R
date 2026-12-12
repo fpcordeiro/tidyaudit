@@ -287,3 +287,119 @@ test_that("piping works: df |> tab(var)", {
   expect_s3_class(result, "tidyaudit_tab")
   expect_equal(result$table$Freq[result$table$Value == "Total"], 32)
 })
+
+test_that("two-way tab includes categories seen only alongside missing values", {
+  d <- data.frame(a = c("A", "B", NA, NA), b = c("X", NA, "Y", NA),
+                  w = c(3, 4, 5, 6))
+  result <- tab(d, a, b)
+  expect_equal(result$grand_total, 4)
+  expect_equal(result$counts["B", "<NA>"], 1)
+  expect_equal(result$counts["<NA>", "Y"], 1)
+  expect_equal(result$counts["<NA>", "<NA>"], 1)
+
+  weighted <- tab(d, a, b, .wt = w)
+  expected <- matrix(c(3, 0, 0, 0, 0, 5, 0, 4, 6), 3,
+                     dimnames = list(c("A", "B", "<NA>"), c("X", "Y", "<NA>")))
+  expect_equal(weighted$counts, expected)
+  expect_equal(weighted$row_totals, rowSums(expected))
+  expect_equal(weighted$col_totals, colSums(expected))
+  expect_equal(weighted$grand_total, 18)
+  expect_equal(unname(as.matrix(as.data.frame(weighted)[-1])), unname(expected))
+
+  missing <- tab(d, a, b, .wt = w, .na = "only")
+  expect_equal(missing$counts, expected[-1, -1])
+  expect_equal(missing$grand_total, 15)
+  expect_equal(tab(d, a, b, .na = "exclude")$grand_total, 1)
+  expect_equal(tab(d[2, ], a, b, .na = "only")$counts["B", "<NA>"], 1)
+})
+
+test_that("two-way cutoff ranks and collapses rows with missing column values", {
+  d <- data.frame(a = c("A", "A", "B", "C", NA), b = c("X", NA, NA, NA, "X"),
+                  w = c(1, 2, 5, 1, 10))
+  plain <- tab(d, a, b, .cutoff = 1)
+  expect_equal(plain$counts["A", "<NA>"], 1)
+  expect_equal(plain$counts["(Other)", "<NA>"], 2)
+  expect_equal(plain$counts["<NA>", "X"], 1)
+  for (cut in list(1, 0.5)) {
+    weighted <- tab(d, a, b, .wt = w, .cutoff = cut)
+    expect_equal(weighted$counts["B", "<NA>"], 5)
+    expect_equal(weighted$counts["(Other)", "<NA>"], 3)
+    expect_equal(weighted$counts["(Other)", "X"], 1)
+    expect_equal(weighted$grand_total, 19)
+    only <- tab(d, a, b, .wt = w, .cutoff = cut, .na = "only")
+    expect_equal(only$grand_total, 18)
+    expect_equal(only$counts["(Other)", "<NA>"], 3)
+  }
+})
+
+test_that("empty crosstabs have zero totals and a stable extraction schema", {
+  d <- data.frame(a = "A", b = "B", w = 1)
+  for (result in list(tab(d[0, ], a, b), tab(d, a, b, .na = "only"),
+                      tab(d, a, b, .wt = w, .na = "only", .cutoff = 1))) {
+    expect_equal(result$grand_total, 0)
+    expect_identical(dim(result$counts), c(0L, 0L))
+    expect_identical(as.data.frame(result), data.frame(a = character()))
+    expect_no_error(capture.output(print(result), type = "message"))
+  }
+})
+
+test_that("factor level ordering survives cross-tabulation with NAs and weights", {
+  d <- data.frame(a = factor(c("A", "B", NA), levels = c("B", "A")),
+                  b = factor(c("X", NA, "Y"), levels = c("Y", "X")),
+                  w = c(2, 3, 4))
+  r <- tab(d, a, b, .wt = w)
+  expect_equal(rownames(r$counts), c("B", "A", "<NA>"))
+  expect_equal(colnames(r$counts), c("Y", "X", "<NA>"))
+  expect_equal(r$grand_total, 9)
+  expect_equal(tab(d, a, b, .sort = "value_desc")$counts["<NA>", "Y"], 1)
+})
+
+test_that("literal categories remain distinct from generated rows", {
+  d <- data.frame(a = c("Total", "<NA>", NA, "", "(Other)"))
+  r <- tab(d, a)
+  extracted <- as.data.frame(r)
+  expect_true(all(c("Total", "<NA>", "", "(Other)") %in% extracted$Value))
+  expect_equal(nrow(extracted), 5)
+  expect_identical(anyDuplicated(r$table$Value), 0L)
+  expect_equal(r$label_map$rows$kind[r$label_map$rows$value %in% "<NA>"], "value")
+  expect_equal(sum(r$label_map$rows$kind == "missing"), 1L)
+
+  d <- data.frame(a = c("(Other)", "(Other)", "B"), b = "X")
+  expect_equal(as.data.frame(tab(d, a, .cutoff = 1))$Freq, c(2, 1))
+  r <- tab(d, a, b, .cutoff = 1)
+  expect_identical(anyDuplicated(rownames(r$counts)), 0L)
+  expect_equal(unname(r$row_totals), c(2, 1))
+  expect_equal(r$label_map$rows$kind, c("value", "other", "total"))
+  printed <- capture.output(print(r), type = "message")
+  expect_true(any(grepl("(Other).1 collapses", printed, fixed = TRUE)))
+})
+
+test_that("label maps retain exact values that format identically", {
+  d <- data.frame(x = c(1, 1 + 1e-15))
+  tabulated <- tab(d, x)
+  map <- tabulated$label_map$rows
+  expect_identical(map$value[map$kind == "value"], d$x)
+  expect_identical(as.data.frame(tabulated)$Freq, c(1, 1))
+})
+
+test_that("two-way column names cannot replace labels, margins or other cells", {
+  d <- data.frame(r = c("A", "B", "C", "D", "E", "F", "G"),
+                  s = c("r", "Total", "<NA>", NA, "", "r.1", "Total.1"))
+  r <- tab(d, r, s)
+  df <- as.data.frame(r)
+  expect_equal(df$r, d$r)
+  expect_equal(ncol(df), 8L)
+  expect_equal(ncol(r$matrix), 9L)
+  expect_identical(names(df), names(r$matrix)[-9])
+  expect_identical(anyDuplicated(names(r$matrix)), 0L)
+  expect_true(all(nzchar(names(df))))
+  expect_equal(unname(rowSums(df[-1])), rep(1, 7))
+  map <- r$label_map$columns
+  expect_equal(df[[map$label[map$kind == "missing"]]][4], 1)
+  expect_equal(df[[map$label[map$value %in% ""]]][5], 1)
+  expect_equal(df[[map$label[map$value %in% "Total"]]][2], 1)
+  expect_equal(df[[map$label[map$value %in% "<NA>"]]][3], 1)
+  printed <- capture.output(print(r), type = "message")
+  expect_true(any(grepl("<NA>.1 marks missing", printed, fixed = TRUE)))
+  expect_true(any(grepl("Total.2 marks the total", printed, fixed = TRUE)))
+})

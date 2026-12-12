@@ -7,6 +7,7 @@
 #' @param .data A data.frame or tibble.
 #' @param ... Filter conditions, evaluated in the context of `.data` using
 #'   tidy evaluation (same as [dplyr::filter()]).
+#' @inheritParams filter_keep
 #' @param .trail An [audit_trail()] object, or `NULL` (the default). When
 #'   `NULL`, behavior depends on diagnostic arguments: if none are provided,
 #'   a plain `dplyr::filter()` is performed; if `.stat`, `.warn_threshold`, or
@@ -30,6 +31,16 @@
 #'   `.cols_include`.
 #'
 #' @details
+#' With no filter conditions, both taps return the input unchanged, including
+#' when an empty list of conditions is spliced into `...`. A supplied trail
+#' still records a snapshot. This differs from [dplyr::filter_out()] which
+#' drops all rows when called without conditions.
+#'
+#' The snapshot's `n_na_in_filter` counts rows where the combined condition
+#' is missing, taking grouping and scalar recycling into account. The count
+#' is `NA` for conditions that cannot be observed safely, including top-level
+#' [dplyr::if_any()] and [dplyr::if_all()]. No condition is rerun for auditing.
+#'
 #' When `.trail` is `NULL`:
 #' \itemize{
 #'   \item No diagnostic args: plain `dplyr::filter()` / `dplyr::filter_out()`
@@ -66,7 +77,8 @@ NULL
 
 #' @rdname filter_tap
 #' @export
-filter_tap <- function(.data, ..., .trail = NULL, .label = NULL, .stat = NULL,
+filter_tap <- function(.data, ..., .by = NULL, .preserve = FALSE,
+                        .trail = NULL, .label = NULL, .stat = NULL,
                         .quiet = FALSE, .warn_threshold = NULL,
                         .numeric_summary = TRUE,
                         .cols_include = NULL, .cols_exclude = NULL) {
@@ -82,10 +94,12 @@ filter_tap <- function(.data, ..., .trail = NULL, .label = NULL, .stat = NULL,
     }
     has_diag_args <- have_stat || !is.null(.warn_threshold) || .quiet
     if (has_diag_args) {
-      return(filter_keep(.data, ..., .stat = !!stat_quo, .quiet = .quiet,
+      return(filter_keep(.data, ..., .by = {{ .by }}, .preserve = .preserve,
+                          .stat = !!stat_quo, .quiet = .quiet,
                           .warn_threshold = .warn_threshold))
     }
-    return(dplyr::filter(.data, ...))
+    dots <- rlang::enquos(..., .ignore_empty = "all")
+    return(.apply_filter(.data, dots, dplyr::filter, {{ .by }}, .preserve))
   }
 
   # Validate trail
@@ -96,7 +110,9 @@ filter_tap <- function(.data, ..., .trail = NULL, .label = NULL, .stat = NULL,
   # Force .data before reading trail state
   force(.data)
 
-  .filter_tap_impl(.data, rlang::enquos(...), .trail = .trail, .label = .label,
+  dots <- rlang::enquos(..., .ignore_empty = "all")
+  .filter_tap_impl(.data, dots, .by = {{ .by }}, .preserve = .preserve,
+                    .trail = .trail, .label = .label,
                     .stat_quo = stat_quo, .have_stat = have_stat,
                     .quiet = .quiet, .warn_threshold = .warn_threshold,
                     .filter_fn = dplyr::filter, .filter_type = "keep",
@@ -109,7 +125,8 @@ filter_tap <- function(.data, ..., .trail = NULL, .label = NULL, .stat = NULL,
 
 #' @rdname filter_tap
 #' @export
-filter_out_tap <- function(.data, ..., .trail = NULL, .label = NULL,
+filter_out_tap <- function(.data, ..., .by = NULL, .preserve = FALSE,
+                            .trail = NULL, .label = NULL,
                             .stat = NULL, .quiet = FALSE,
                             .warn_threshold = NULL,
                             .numeric_summary = TRUE,
@@ -126,10 +143,12 @@ filter_out_tap <- function(.data, ..., .trail = NULL, .label = NULL,
     }
     has_diag_args <- have_stat || !is.null(.warn_threshold) || .quiet
     if (has_diag_args) {
-      return(filter_drop(.data, ..., .stat = !!stat_quo, .quiet = .quiet,
+      return(filter_drop(.data, ..., .by = {{ .by }}, .preserve = .preserve,
+                          .stat = !!stat_quo, .quiet = .quiet,
                           .warn_threshold = .warn_threshold))
     }
-    return(dplyr::filter_out(.data, ...))
+    dots <- rlang::enquos(..., .ignore_empty = "all")
+    return(.apply_filter(.data, dots, dplyr::filter_out, {{ .by }}, .preserve))
   }
 
   # Validate trail
@@ -140,7 +159,9 @@ filter_out_tap <- function(.data, ..., .trail = NULL, .label = NULL,
   # Force .data before reading trail state
   force(.data)
 
-  .filter_tap_impl(.data, rlang::enquos(...), .trail = .trail, .label = .label,
+  dots <- rlang::enquos(..., .ignore_empty = "all")
+  .filter_tap_impl(.data, dots, .by = {{ .by }}, .preserve = .preserve,
+                    .trail = .trail, .label = .label,
                     .stat_quo = stat_quo, .have_stat = have_stat,
                     .quiet = .quiet, .warn_threshold = .warn_threshold,
                     .filter_fn = dplyr::filter_out, .filter_type = "drop",
@@ -154,6 +175,47 @@ filter_out_tap <- function(.data, ..., .trail = NULL, .label = NULL,
 # ---------------------------------------------------------------------------
 # Internal helper
 # ---------------------------------------------------------------------------
+
+# Observe predicate results in dplyr's own mask, one group at a time.
+.filter_with_na_count <- function(.data, dots, filter_fn, .by, .preserve) {
+  n_na <- 0L
+  combined <- TRUE
+  observe <- function(value, last) {
+    force(value)
+    if (!is.logical(value) || is.object(value) || !is.null(dim(value))) {
+      n_na <<- NA_integer_
+    }
+    if (!is.na(n_na)) {
+      combined <<- combined & value
+      if (last) {
+        missing <- if (length(combined) == 1L && is.na(combined)) {
+          dplyr::n()
+        } else {
+          sum(is.na(combined))
+        }
+        n_na <<- n_na + missing
+        combined <<- TRUE
+      }
+    }
+    value
+  }
+
+  # dplyr validates named conditions and expands top-level if_any/if_all
+  # before iterating over groups. Wrapping them would change that behavior.
+  if (any(nzchar(names(dots))) ||
+      any(vapply(dots, rlang::quo_is_call, logical(1),
+                 name = c("if_any", "if_all"), ns = c("", "dplyr")))) {
+    n_na <- NA_integer_
+  } else {
+    for (i in seq_along(dots)) {
+      # Keep each predicate's original environment and expression for errors.
+      dots[[i]] <- rlang::quo(.env$observe(!!dots[[i]], !!(i == length(dots))))
+    }
+  }
+
+  result <- .apply_filter(.data, dots, filter_fn, {{ .by }}, .preserve)
+  list(result = result, n_na = n_na)
+}
 
 #' Shared Implementation for Filter Taps
 #'
@@ -180,7 +242,8 @@ filter_out_tap <- function(.data, ..., .trail = NULL, .label = NULL,
 #' @returns The filtered result.
 #'
 #' @noRd
-.filter_tap_impl <- function(.data, dots, .trail, .label, .stat_quo, .have_stat,
+.filter_tap_impl <- function(.data, dots, .by, .preserve, .trail, .label,
+                              .stat_quo, .have_stat,
                               .quiet, .warn_threshold, .filter_fn, .filter_type,
                               .label_prefix, .tap_name, .action, .data_expr,
                               .numeric_summary = TRUE,
@@ -202,29 +265,14 @@ filter_out_tap <- function(.data, ..., .trail = NULL, .label = NULL,
   # Format expression label
   expr_lab <- paste(vapply(dots, rlang::as_label, character(1)), collapse = " & ")
 
-  # Apply filter (guard against zero conditions)
-  if (length(dots) == 0L) {
-    result <- .data
-  } else {
-    result <- .filter_fn(.data, !!!dots)
-  }
+  filtered <- .filter_with_na_count(.data, dots, .filter_fn, {{ .by }}, .preserve)
+  result <- filtered$result
 
   # Compute diagnostics
   n_total <- nrow(.data)
   n_result <- nrow(result)
   n_dropped <- n_total - n_result
   pct_dropped <- if (n_total > 0L) 100 * n_dropped / n_total else 0
-
-  # Count NAs in the filter condition (best-effort)
-  n_na_in_filter <- tryCatch({
-    if (length(dots) == 0L) {
-      0L
-    } else {
-      mask_results <- lapply(dots, function(q) rlang::eval_tidy(q, data = .data))
-      combined <- Reduce(`&`, mask_results)
-      sum(is.na(combined))
-    }
-  }, error = function(e) NA_integer_)
 
   # Stat diagnostics
   stat_dropped <- NULL
@@ -271,7 +319,7 @@ filter_out_tap <- function(.data, ..., .trail = NULL, .label = NULL,
     stat_dropped   = stat_dropped,
     stat_total     = stat_total,
     stat_col       = stat_col,
-    n_na_in_filter = n_na_in_filter
+    n_na_in_filter = filtered$n_na
   )
 
   # Compute changes vs previous

@@ -41,7 +41,9 @@ For two-way tables, the cutoff applies to the row variable only.}
 
 \item{.na}{How to handle \code{NA} values. \code{"include"} (default) treats \code{NA} as a
 category, \code{"exclude"} drops \code{NA} rows before tabulation, \code{"only"} shows
-only \code{NA} rows.}
+only \code{NA} rows. For two-way tables either variable can be missing.
+Rows with a missing column category contribute to the row cutoff.
+A missing row category stays separate from the cutoff.}
 
 \item{.display}{Cell contents for two-way crosstabulations. One of
 \code{"count"} (default), \code{"row_pct"}, \code{"col_pct"}, or \code{"total_pct"}.
@@ -55,7 +57,12 @@ Ignored for one-way tables.}
 }
 \value{
 An S3 object of class \code{tidyaudit_tab}. Use \code{\link[=as.data.frame]{as.data.frame()}} to
-extract the underlying table.
+extract the underlying table without the margins. In a two-way table,
+\code{counts} holds the unformatted cell counts. If labels collide, numeric
+suffixes distinguish them. Empty column names become \code{"(empty)"}.
+When labels need repair, \code{label_map$rows} or \code{label_map$columns} records
+each output label, original value and kind (\code{"value"}, \code{"missing"},
+\code{"other"} or \code{"total"}) for the affected axis.
 }
 \description{
 Produces one-way frequency tables or two-way crosstabulations. One variable

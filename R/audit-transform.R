@@ -152,7 +152,7 @@ audit_transform <- function(x, clean_fn, name = NULL,
                                          changed) {
   switch(type_class,
     "numeric" = {
-      delta <- abs(cleaned - x)  # NA where either operand is NA
+      delta <- .absolute_delta(cleaned, x)
       n_non_na_delta <- sum(!is.na(delta))
       n_beyond_tol   <- sum(delta > .tolerance, na.rm = TRUE)
 

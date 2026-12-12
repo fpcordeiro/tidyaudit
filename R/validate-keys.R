@@ -1,7 +1,46 @@
+# Keep the count column and any join-suffixed variants distinct from keys.
+.key_count_name <- function(keys, letter = "n", suffixes = "") {
+  name <- letter
+  while (any(paste0(name, suffixes) %in% keys)) {
+    name <- paste0(name, letter)
+  }
+  name
+}
+
+# Key checks always describe the whole table, including for rowwise inputs.
+.key_profile <- function(data, keys, count_name = .key_count_name(keys)) {
+  key_data <- dplyr::ungroup(data)[unique(unname(keys))]
+  na_in_keys <- vapply(key_data, anyNA, logical(1L))
+  unique_keys <- dplyr::distinct(key_data)
+  unique_rows <- nrow(unique_keys) == nrow(key_data)
+
+  # Avoid running a grouped aggregation for each row of a unique key.
+  if (unique_rows) {
+    counts <- unique_keys
+    counts[[count_name]] <- rep.int(1L, nrow(counts))
+  } else {
+    # across() would reject otherwise valid key names such as "..1".
+    names(key_data) <- paste0("key", seq_along(key_data))
+    counts <- dplyr::count(key_data, dplyr::across(dplyr::everything()),
+                           name = count_name, .drop = TRUE)
+    names(counts) <- c(names(unique_keys), count_name)
+  }
+  duplicates <- counts[counts[[count_name]] > 1L, , drop = FALSE]
+  list(
+    unique_keys = unique_keys,
+    na_in_keys = na_in_keys,
+    is_pk = unique_rows && !any(na_in_keys),
+    counts = counts,
+    duplicate_keys = duplicates,
+    n_dup_combos = nrow(duplicates)
+  )
+}
+
 #' Validate Primary Keys
 #'
 #' Tests whether a set of columns constitute primary keys of a data.frame,
-#' i.e., whether they uniquely identify every row in the table.
+#' i.e., whether they uniquely identify every row in the entire table,
+#' regardless of grouping.
 #'
 #' @param .data A data.frame or tibble.
 #' @param keys Character vector of column names to test as primary keys.
@@ -15,7 +54,8 @@
 #'   \item{n_rows}{Total number of rows in the table}
 #'   \item{n_unique_keys}{Number of distinct key combinations}
 #'   \item{n_duplicate_keys}{Number of key combinations that appear more than once}
-#'   \item{duplicate_keys}{A data.frame of duplicated key values with their counts}
+#'   \item{duplicate_keys}{A data.frame of duplicated key values with a final
+#'     count column named `n`, `nn`, etc. to avoid overwriting a key.}
 #'   \item{has_numeric_keys}{Logical: TRUE if any key column is of type double}
 #'   \item{has_na_keys}{Logical: TRUE if any key column contains NA values}
 #'   \item{na_in_keys}{Named logical vector indicating which key columns contain NAs}
@@ -37,7 +77,7 @@ validate_primary_keys <- function(.data, keys) {
     cli::cli_abort("{.arg .data} must be a data.frame or tibble.")
   }
 
-  table_name <- deparse(substitute(.data))
+  table_name <- deparse1(substitute(.data))
 
   if (!is.character(keys) || length(keys) == 0L) {
     cli::cli_abort("{.arg keys} must be a non-empty character vector.")
@@ -49,7 +89,7 @@ validate_primary_keys <- function(.data, keys) {
   }
 
   # Warn about numeric (double) keys
-  numeric_keys <- keys[vapply(.data[keys], is.double, logical(1))]
+  numeric_keys <- keys[vapply(keys, function(k) is.double(.data[[k]]), logical(1))]
   has_numeric_keys <- length(numeric_keys) > 0L
   if (has_numeric_keys) {
     cli::cli_warn(
@@ -57,32 +97,19 @@ validate_primary_keys <- function(.data, keys) {
     )
   }
 
-  # Check for NA values in key columns (NA keys violate PK semantics)
-  na_in_keys <- vapply(keys, function(k) anyNA(.data[[k]]), logical(1L))
-  has_na_keys <- any(na_in_keys)
-
-  # Count occurrences of each key combination
-  key_counts <- dplyr::count(.data, dplyr::across(dplyr::all_of(keys)), name = "n")
-  n_rows <- nrow(.data)
-  n_unique_keys <- nrow(key_counts)
-
-  # Identify duplicates
-  duplicate_keys <- dplyr::filter(key_counts, .data$n > 1L)
-  n_duplicate_keys <- nrow(duplicate_keys)
-
-  is_primary_key <- (n_unique_keys == n_rows) && !has_na_keys
+  profile <- .key_profile(.data, keys)
 
   out <- list(
     table_name = table_name,
     keys = keys,
-    is_primary_key = is_primary_key,
-    n_rows = n_rows,
-    n_unique_keys = n_unique_keys,
-    n_duplicate_keys = n_duplicate_keys,
-    duplicate_keys = duplicate_keys,
+    is_primary_key = profile$is_pk,
+    n_rows = nrow(.data),
+    n_unique_keys = nrow(profile$unique_keys),
+    n_duplicate_keys = profile$n_dup_combos,
+    duplicate_keys = profile$duplicate_keys,
     has_numeric_keys = has_numeric_keys,
-    has_na_keys = has_na_keys,
-    na_in_keys = na_in_keys
+    has_na_keys = any(profile$na_in_keys),
+    na_in_keys = profile$na_in_keys
   )
   structure(out, class = c("validate_pk", "list"))
 }
@@ -157,8 +184,9 @@ print.validate_pk <- function(x, ...) {
 #' }
 #'
 #' @details
-#' Only accepts variables of type character, integer, or factor. Numeric
-#' (double) variables are not allowed due to floating-point comparison issues.
+#' Checks the entire table regardless of grouping. Accepts character and
+#' integer variables, and factors including ordered factors. Numeric (double)
+#' variables are not allowed due to floating-point comparison issues.
 #'
 #' @examples
 #' df <- data.frame(
@@ -175,7 +203,7 @@ validate_var_relationship <- function(.data, var1, var2) {
     cli::cli_abort("{.arg .data} must be a data.frame or tibble.")
   }
 
-  table_name <- deparse(substitute(.data))
+  table_name <- deparse1(substitute(.data))
 
   if (!is.character(var1) || length(var1) != 1L) {
     cli::cli_abort("{.arg var1} must be a single character string.")
@@ -192,31 +220,24 @@ validate_var_relationship <- function(.data, var1, var2) {
   }
 
   # Check allowed types
-  allowed_types <- c("character", "integer", "factor")
+  allowed_types <- c("character", "integer")
   var1_class <- class(.data[[var1]])[1L]
   var2_class <- class(.data[[var2]])[1L]
 
-  if (!var1_class %in% allowed_types) {
+  if (!is.factor(.data[[var1]]) && !var1_class %in% allowed_types) {
     cli::cli_abort("Variable {.field {var1}} must be character, integer, or factor. Got: {.cls {var1_class}}")
   }
-  if (!var2_class %in% allowed_types) {
+  if (!is.factor(.data[[var2]]) && !var2_class %in% allowed_types) {
     cli::cli_abort("Variable {.field {var2}} must be character, integer, or factor. Got: {.cls {var2_class}}")
   }
 
-  # Unique combinations
-  combos <- dplyr::distinct(.data, dplyr::across(dplyr::all_of(c(var1, var2))))
-  n_combinations <- nrow(combos)
-
+  n_combinations <- dplyr::n_distinct(.data[[var1]], .data[[var2]])
   var1_unique <- dplyr::n_distinct(.data[[var1]])
   var2_unique <- dplyr::n_distinct(.data[[var2]])
 
-  # Check if var1 has duplicates (same var1 -> different var2)
-  var1_mapping <- dplyr::count(combos, dplyr::across(dplyr::all_of(var1)), name = "n")
-  var1_has_dups <- any(var1_mapping[["n"]] > 1L)
-
-  # Check if var2 has duplicates (same var2 -> different var1)
-  var2_mapping <- dplyr::count(combos, dplyr::across(dplyr::all_of(var2)), name = "n")
-  var2_has_dups <- any(var2_mapping[["n"]] > 1L)
+  # Each value accounts for one pair, plus a pair for each extra mapping.
+  var1_has_dups <- n_combinations > var1_unique
+  var2_has_dups <- n_combinations > var2_unique
 
   # Determine relationship
   relation <- if (!var1_has_dups && !var2_has_dups) {

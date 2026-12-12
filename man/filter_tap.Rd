@@ -8,6 +8,8 @@
 filter_tap(
   .data,
   ...,
+  .by = NULL,
+  .preserve = FALSE,
   .trail = NULL,
   .label = NULL,
   .stat = NULL,
@@ -21,6 +23,8 @@ filter_tap(
 filter_out_tap(
   .data,
   ...,
+  .by = NULL,
+  .preserve = FALSE,
   .trail = NULL,
   .label = NULL,
   .stat = NULL,
@@ -36,6 +40,12 @@ filter_out_tap(
 
 \item{...}{Filter conditions, evaluated in the context of \code{.data} using
 tidy evaluation (same as \code{\link[dplyr:filter]{dplyr::filter()}}).}
+
+\item{.by}{Optional tidy selection of columns to group by for this filter
+only, as in \code{\link[dplyr:filter]{dplyr::filter()}}.}
+
+\item{.preserve}{Keep existing groups even when a group has no rows left.
+Cannot be \code{TRUE} with \code{.by}.}
 
 \item{.trail}{An \code{\link[=audit_trail]{audit_trail()}} object, or \code{NULL} (the default). When
 \code{NULL}, behavior depends on diagnostic arguments: if none are provided,
@@ -75,6 +85,16 @@ Performs a diagnostic filter AND records filter diagnostics in an audit trail.
 \code{filter_out_tap()} drops matching rows (the inverse).
 }
 \details{
+With no filter conditions, both taps return the input unchanged, including
+when an empty list of conditions is spliced into \code{...}. A supplied trail
+still records a snapshot. This differs from \code{\link[dplyr:filter_out]{dplyr::filter_out()}} which
+drops all rows when called without conditions.
+
+The snapshot's \code{n_na_in_filter} counts rows where the combined condition
+is missing, taking grouping and scalar recycling into account. The count
+is \code{NA} for conditions that cannot be observed safely, including top-level
+\code{\link[dplyr:if_any]{dplyr::if_any()}} and \code{\link[dplyr:if_all]{dplyr::if_all()}}. No condition is rerun for auditing.
+
 When \code{.trail} is \code{NULL}:
 \itemize{
 \item No diagnostic args: plain \code{dplyr::filter()} / \code{dplyr::filter_out()}

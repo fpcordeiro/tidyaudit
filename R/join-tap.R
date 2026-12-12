@@ -35,7 +35,9 @@
 #' a basic snapshot without match-rate diagnostics.
 #'
 #' All dplyr join features (`join_by`, `multiple`, `unmatched`, `suffix`, etc.)
-#' work unchanged via `...`.
+#' work unchanged via `...`. Enriched diagnostics respect `na_matches` and
+#' describe potential matches across both tables before any restriction by
+#' `multiple`. The returned join retains dplyr's grouping behavior.
 #'
 #' When `.trail` is `NULL`:
 #' \itemize{
@@ -71,7 +73,7 @@ left_join_tap <- function(.data, y, ..., .trail = NULL, .label = NULL,
                            .stat = NULL, .numeric_summary = TRUE,
                            .cols_include = NULL, .cols_exclude = NULL) {
   data_expr <- substitute(.data)
-  y_name <- deparse(substitute(y))
+  y_name <- deparse1(substitute(y))
   stat_quo <- rlang::enquo(.stat)
   stat_str <- if (rlang::quo_is_null(stat_quo)) {
     NULL
@@ -106,7 +108,7 @@ right_join_tap <- function(.data, y, ..., .trail = NULL, .label = NULL,
                             .stat = NULL, .numeric_summary = TRUE,
                             .cols_include = NULL, .cols_exclude = NULL) {
   data_expr <- substitute(.data)
-  y_name <- deparse(substitute(y))
+  y_name <- deparse1(substitute(y))
   stat_quo <- rlang::enquo(.stat)
   stat_str <- if (rlang::quo_is_null(stat_quo)) {
     NULL
@@ -141,7 +143,7 @@ inner_join_tap <- function(.data, y, ..., .trail = NULL, .label = NULL,
                             .stat = NULL, .numeric_summary = TRUE,
                             .cols_include = NULL, .cols_exclude = NULL) {
   data_expr <- substitute(.data)
-  y_name <- deparse(substitute(y))
+  y_name <- deparse1(substitute(y))
   stat_quo <- rlang::enquo(.stat)
   stat_str <- if (rlang::quo_is_null(stat_quo)) {
     NULL
@@ -176,7 +178,7 @@ full_join_tap <- function(.data, y, ..., .trail = NULL, .label = NULL,
                            .stat = NULL, .numeric_summary = TRUE,
                            .cols_include = NULL, .cols_exclude = NULL) {
   data_expr <- substitute(.data)
-  y_name <- deparse(substitute(y))
+  y_name <- deparse1(substitute(y))
   stat_quo <- rlang::enquo(.stat)
   stat_str <- if (rlang::quo_is_null(stat_quo)) {
     NULL
@@ -211,7 +213,7 @@ anti_join_tap <- function(.data, y, ..., .trail = NULL, .label = NULL,
                            .stat = NULL, .numeric_summary = TRUE,
                            .cols_include = NULL, .cols_exclude = NULL) {
   data_expr <- substitute(.data)
-  y_name <- deparse(substitute(y))
+  y_name <- deparse1(substitute(y))
   stat_quo <- rlang::enquo(.stat)
   stat_str <- if (rlang::quo_is_null(stat_quo)) {
     NULL
@@ -246,7 +248,7 @@ semi_join_tap <- function(.data, y, ..., .trail = NULL, .label = NULL,
                            .stat = NULL, .numeric_summary = TRUE,
                            .cols_include = NULL, .cols_exclude = NULL) {
   data_expr <- substitute(.data)
-  y_name <- deparse(substitute(y))
+  y_name <- deparse1(substitute(y))
   stat_quo <- rlang::enquo(.stat)
   stat_str <- if (rlang::quo_is_null(stat_quo)) {
     NULL
@@ -308,6 +310,27 @@ semi_join_tap <- function(.data, y, ..., .trail = NULL, .label = NULL,
   NULL
 }
 
+# Both tap paths use the same equality keys and missing-value policy.
+.validate_tap_join <- function(.data, y, args, stat, warn = FALSE) {
+  by <- .normalize_by(args[["by"]])
+  if (is.null(by)) return(NULL)
+
+  # Only validation is best-effort. Do not retry a failed input expression.
+  force(.data)
+  force(y)
+  tryCatch(
+    validate_join(.data, y, by = by, stat = stat,
+                  na_matches = args[["na_matches"]] %||% "na"),
+    error = function(e) {
+      if (warn) {
+        err_msg <- conditionMessage(e)
+        cli::cli_warn("validate_join() failed: {err_msg}")
+      }
+      NULL
+    }
+  )
+}
+
 #' Handle NULL-Trail Join Case
 #'
 #' When `.trail` is NULL, perform a plain join with optional validate_join
@@ -319,18 +342,8 @@ semi_join_tap <- function(.data, y, ..., .trail = NULL, .label = NULL,
     cli::cli_warn("{.arg .label} is ignored when {.arg .trail} is NULL.")
   }
   if (!is.null(.stat)) {
-    by_norm <- .normalize_by(list(...)$by)
-    if (!is.null(by_norm)) {
-      vj <- tryCatch(
-        validate_join(.data, y, by = by_norm, stat = .stat),
-        error = function(e) {
-          err_msg <- conditionMessage(e)
-          cli::cli_warn("validate_join() failed: {err_msg}")
-          NULL
-        }
-      )
-      if (!is.null(vj)) print(vj)
-    }
+    vj <- .validate_tap_join(.data, y, list(...), .stat, warn = TRUE)
+    if (!is.null(vj)) print(vj)
   }
   .join_fn(.data, y, ...)
 }
@@ -372,21 +385,7 @@ semi_join_tap <- function(.data, y, ..., .trail = NULL, .label = NULL,
     }
   }
 
-  # Extract and normalize `by` for enriched diagnostics
-  by_norm <- .normalize_by(list(...)$by)
-
-  # Run validate_join if possible (best-effort)
-  # Direct call preserves deparse(substitute()) inside validate_join
-  vj <- NULL
-  if (!is.null(by_norm)) {
-    vj <- if (!is.null(.stat)) {
-      tryCatch(validate_join(.data, y, by = by_norm, stat = .stat),
-               error = function(e) NULL)
-    } else {
-      tryCatch(validate_join(.data, y, by = by_norm),
-               error = function(e) NULL)
-    }
-  }
+  vj <- .validate_tap_join(.data, y, list(...), .stat)
 
   # Perform the actual join
   result <- .join_fn(.data, y, ...)
@@ -428,7 +427,8 @@ semi_join_tap <- function(.data, y, ..., .trail = NULL, .label = NULL,
       x_has_dups = vj$duplicates$x_has_dups,
       y_has_dups = vj$duplicates$y_has_dups,
       stat       = vj$stat,
-      y_name     = .y_name
+      y_name     = .y_name,
+      na_matches = vj$na_matches
     )
   } else {
     snap$diagnostics <- list(

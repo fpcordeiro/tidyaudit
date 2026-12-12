@@ -7,13 +7,27 @@
 \usage{
 filter_keep(.data, ...)
 
-\method{filter_keep}{data.frame}(.data, ..., .stat = NULL, .quiet = FALSE, .warn_threshold = NULL)
+\method{filter_keep}{data.frame}(
+  .data,
+  ...,
+  .by = NULL,
+  .preserve = FALSE,
+  .stat = NULL,
+  .quiet = FALSE,
+  .warn_threshold = NULL
+)
 }
 \arguments{
 \item{.data}{A data.frame, tibble, or other object.}
 
 \item{...}{Filter conditions, evaluated in the context of \code{.data} using
 tidy evaluation (same as \code{\link[dplyr:filter]{dplyr::filter()}}).}
+
+\item{.by}{Optional tidy selection of columns to group by for this filter
+only, as in \code{\link[dplyr:filter]{dplyr::filter()}}.}
+
+\item{.preserve}{Keep existing groups even when a group has no rows left.
+Cannot be \code{TRUE} with \code{.by}.}
 
 \item{.stat}{An unquoted column or expression to total, e.g., \code{amount},
 \code{price * qty}. Reports the amount dropped and its share of the total.}

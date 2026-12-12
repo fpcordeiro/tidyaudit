@@ -20,13 +20,20 @@
 #'   For two-way tables, the cutoff applies to the row variable only.
 #' @param .na How to handle `NA` values. `"include"` (default) treats `NA` as a
 #'   category, `"exclude"` drops `NA` rows before tabulation, `"only"` shows
-#'   only `NA` rows.
+#'   only `NA` rows. For two-way tables either variable can be missing.
+#'   Rows with a missing column category contribute to the row cutoff.
+#'   A missing row category stays separate from the cutoff.
 #' @param .display Cell contents for two-way crosstabulations. One of
 #'   `"count"` (default), `"row_pct"`, `"col_pct"`, or `"total_pct"`.
 #'   Ignored for one-way tables.
 #'
 #' @returns An S3 object of class `tidyaudit_tab`. Use [as.data.frame()] to
-#'   extract the underlying table.
+#'   extract the underlying table without the margins. In a two-way table,
+#'   `counts` holds the unformatted cell counts. If labels collide, numeric
+#'   suffixes distinguish them. Empty column names become `"(empty)"`.
+#'   When labels need repair, `label_map$rows` or `label_map$columns` records
+#'   each output label, original value and kind (`"value"`, `"missing"`,
+#'   `"other"` or `"total"`) for the affected axis.
 #'
 #' @examples
 #' tab(mtcars, cyl)
@@ -101,17 +108,14 @@ tab <- function(.data, ..., .wt = NULL,
   if (!is.null(var2)) has_any_na <- has_any_na | is.na(var2)
   n_missing <- sum(has_any_na)
 
-  # Handle NAs
-  if (.na == "exclude") {
-    keep <- !has_any_na
+  # Use the same retained rows for both margins, the cutoff and every cell.
+  keep <- switch(.na, include = rep(TRUE, n_obs), exclude = !has_any_na,
+                 only = has_any_na)
+  if (have_wt) keep <- keep & !is.na(wt_vec)
+  if (!all(keep)) {
     var1 <- var1[keep]
     if (!is.null(var2)) var2 <- var2[keep]
-    if (!is.null(wt_vec)) wt_vec <- wt_vec[keep]
-  } else if (.na == "only") {
-    keep <- has_any_na
-    var1 <- var1[keep]
-    if (!is.null(var2)) var2 <- var2[keep]
-    if (!is.null(wt_vec)) wt_vec <- wt_vec[keep]
+    if (have_wt) wt_vec <- wt_vec[keep]
   }
 
   if (n_vars == 1L) {
@@ -129,66 +133,17 @@ tab <- function(.data, ..., .wt = NULL,
 #' @noRd
 .tab_oneway <- function(var, wt, var_name, n_obs, n_missing,
                          na_mode, sort, cutoff, weighted, wt_name) {
-  # Count NAs before removing them for table()
-  n_na <- sum(is.na(var))
-  include_na <- (na_mode %in% c("include", "only")) && n_na > 0L
-
-  # Compute frequencies on non-NA values (preserving original type for sorting)
-  var_nona <- var[!is.na(var)]
-  wt_nona <- if (!is.null(wt)) wt[!is.na(var)] else NULL
-
-  if (is.null(wt_nona)) {
-    tbl_raw <- table(var_nona, useNA = "no")
-    if (length(tbl_raw) == 0L) {
-      freq <- data.frame(Value = character(), Freq = numeric(),
-                         stringsAsFactors = FALSE)
-    } else {
-      freq <- as.data.frame(tbl_raw, stringsAsFactors = FALSE)
-      names(freq) <- c("Value", "Freq")
-      freq$Freq <- as.numeric(freq$Freq)
-    }
-  } else {
-    # Weighted: exclude NA weights silently
-    ok <- !is.na(wt_nona)
-    freq_vals <- tapply(wt_nona[ok], var_nona[ok], sum)
-    freq <- data.frame(
-      Value = names(freq_vals),
-      Freq = as.numeric(freq_vals),
-      stringsAsFactors = FALSE
-    )
-    # Drop NaN from tapply on empty groups
-    freq <- freq[!is.na(freq$Freq), , drop = FALSE]
-  }
-
-  # Append <NA> row if including NAs
-  if (include_na) {
-    na_freq <- if (is.null(wt)) {
-      n_na
-    } else {
-      sum(wt[is.na(var)], na.rm = TRUE)
-    }
-    freq <- rbind(freq, data.frame(Value = "<NA>", Freq = na_freq,
-                                    stringsAsFactors = FALSE))
-  }
-
-  # High-cardinality guard
-  if (nrow(freq) > 50L && is.null(cutoff)) {
+  # Weighted one-way tables omit unobserved factor levels.
+  if (weighted && is.factor(var)) var <- droplevels(var)
+  rows <- .tab_axis(var, wt, sort, cutoff)
+  if (length(rows$freq) > 50L && is.null(cutoff)) {
     cli::cli_warn(
-      c("{.field {var_name}} has {nrow(freq)} unique values.",
+      c("{.field {var_name}} has {length(rows$freq)} unique values.",
         "i" = "Consider using {.arg .cutoff} to limit the display.")
     )
   }
-
-  # Apply cutoff
-  n_other <- 0L
-  if (!is.null(cutoff)) {
-    result <- .apply_cutoff(freq, cutoff)
-    freq <- result$freq
-    n_other <- result$n_other
-  }
-
-  # Sort
-  freq <- .sort_freq(freq, sort, var)
+  freq <- data.frame(Value = rows$labels, Freq = as.numeric(rows$freq),
+                     stringsAsFactors = FALSE)
 
   # Compute percentages
   total <- sum(freq$Freq)
@@ -202,7 +157,7 @@ tab <- function(.data, ..., .wt = NULL,
 
   # Add total row
   total_row <- data.frame(
-    Value = "Total",
+    Value = rows$total_label,
     Freq = total,
     Percent = 100.0,
     Cum_Percent = NA_real_,
@@ -211,7 +166,7 @@ tab <- function(.data, ..., .wt = NULL,
   tbl <- rbind(freq, total_row)
   row.names(tbl) <- NULL
 
-  structure(
+  out <- structure(
     list(
       type        = "oneway",
       var_name    = var_name,
@@ -220,91 +175,37 @@ tab <- function(.data, ..., .wt = NULL,
       na_mode     = na_mode,
       sort        = sort,
       cutoff      = cutoff,
-      n_other     = n_other,
+      n_other     = rows$n_other,
       weighted    = weighted,
       wt_name     = wt_name,
       table       = tbl
     ),
     class = c("tidyaudit_tab", "list")
   )
+  if (!is.null(rows$map)) out$label_map <- list(rows = rows$map)
+  out
 }
 
 #' Two-way crosstabulation
 #' @noRd
 .tab_twoway <- function(var1, var2, wt, var_names, n_obs, n_missing,
                          na_mode, sort, cutoff, display, weighted, wt_name) {
-  # Determine which rows have NAs in either variable
-  na1 <- is.na(var1)
-  na2 <- is.na(var2)
-  include_na <- na_mode %in% c("include", "only")
-
-  # Work with non-NA rows for the main table (preserves original types)
-  complete <- !na1 & !na2
-  v1_complete <- var1[complete]
-  v2_complete <- var2[complete]
-  wt_complete <- if (!is.null(wt)) wt[complete] else NULL
-
-  # High-cardinality guard
-  n_unique1 <- length(unique(v1_complete))
-  n_unique2 <- length(unique(v2_complete))
-  if ((n_unique1 > 50L || n_unique2 > 50L) && is.null(cutoff)) {
+  rows <- .tab_axis(var1, wt, sort, cutoff, keep_missing = TRUE)
+  cols <- .tab_axis(var2, wt, sort, header = var_names[1L])
+  nr <- length(rows$labels)
+  nc <- length(cols$labels)
+  if ((nr > 50L || nc > 50L) && is.null(cutoff)) {
     cli::cli_warn(
-      c("Variables have many unique values ({n_unique1} x {n_unique2}).",
+      c("Variables have many unique values ({nr} x {nc}).",
         "i" = "Consider using {.arg .cutoff} to limit the display.")
     )
   }
 
-  # Compute marginal frequencies for cutoff (applied to row variable only)
-  n_other <- 0L
-  if (!is.null(cutoff)) {
-    if (is.null(wt_complete)) {
-      marginal <- as.data.frame(table(v1_complete, useNA = "no"), stringsAsFactors = FALSE)
-      names(marginal) <- c("Value", "Freq")
-      marginal$Freq <- as.numeric(marginal$Freq)
-    } else {
-      ok <- !is.na(wt_complete)
-      mfreq <- tapply(wt_complete[ok], v1_complete[ok], sum)
-      marginal <- data.frame(
-        Value = names(mfreq), Freq = as.numeric(mfreq),
-        stringsAsFactors = FALSE
-      )
-      marginal <- marginal[!is.na(marginal$Freq), , drop = FALSE]
-    }
-    result <- .apply_cutoff(marginal, cutoff)
-    kept_values <- result$freq$Value
-    n_other <- result$n_other
-
-    if (n_other > 0L) {
-      v1_complete <- ifelse(
-        as.character(v1_complete) %in% kept_values,
-        as.character(v1_complete), "(Other)"
-      )
-    }
-  }
-
-  # Build cross-table from complete rows
-  if (is.null(wt_complete)) {
-    ct <- table(v1_complete, v2_complete, useNA = "no")
-  } else {
-    ok <- !is.na(wt_complete)
-    ct <- tapply(wt_complete[ok], list(v1_complete[ok], v2_complete[ok]), sum)
-    ct[is.na(ct)] <- 0
-  }
-
-  ct_mat <- as.matrix(ct)
-
-  # Append <NA> row/column if including NAs and there are any
-  if (include_na) {
-    ct_mat <- .append_na_margins(ct_mat, var1, var2, wt, na1, na2)
-  }
-
-  # Sort rows
-  row_sums <- rowSums(ct_mat)
-  ct_mat <- .sort_matrix_rows(ct_mat, row_sums, sort, var1)
-
-  # Sort columns
-  col_sums <- colSums(ct_mat)
-  ct_mat <- .sort_matrix_cols(ct_mat, col_sums, sort, var2)
+  # Integer IDs include the missing buckets and any collapsed row category.
+  # Linear indices follow R's column-major matrix layout.
+  cell <- rows$id + (cols$id - 1) * nr
+  ct_mat <- matrix(.tab_counts(cell, as.double(nr) * nc, wt), nr, nc,
+                   dimnames = list(rows$labels, cols$labels))
 
   # Build output data.frame with totals
   row_totals <- rowSums(ct_mat)
@@ -317,7 +218,7 @@ tab <- function(.data, ..., .wt = NULL,
 
   # Assemble matrix data.frame
   mat_df <- data.frame(
-    V1 = c(rownames(ct_mat), "Total"),
+    V1 = c(rows$labels, rows$total_label),
     stringsAsFactors = FALSE
   )
   names(mat_df)[1L] <- var_names[1L]
@@ -334,9 +235,9 @@ tab <- function(.data, ..., .wt = NULL,
     }, character(1)),
     .format_number(grand_total)
   )
-  mat_df[["Total"]] <- total_col
+  mat_df[[cols$total_label]] <- total_col
 
-  structure(
+  out <- structure(
     list(
       type        = "twoway",
       var1_name   = var_names[1L],
@@ -346,7 +247,7 @@ tab <- function(.data, ..., .wt = NULL,
       na_mode     = na_mode,
       sort        = sort,
       cutoff      = cutoff,
-      n_other     = n_other,
+      n_other     = rows$n_other,
       weighted    = weighted,
       wt_name     = wt_name,
       display     = display,
@@ -358,157 +259,99 @@ tab <- function(.data, ..., .wt = NULL,
     ),
     class = c("tidyaudit_tab", "list")
   )
+  if (!is.null(rows$map)) out$label_map$rows <- rows$map
+  if (!is.null(cols$map)) out$label_map$columns <- cols$map
+  out
 }
 
-#' Apply cutoff to a frequency table
-#' @noRd
-.apply_cutoff <- function(freq, cutoff) {
-  # Sort by frequency descending for cutoff
-  freq <- freq[order(-freq$Freq), , drop = FALSE]
+# Count by integer ID, preserving empty bins for unused levels and empty cells.
+.tab_counts <- function(id, size, wt) {
+  if (is.null(wt)) return(tabulate(id, nbins = size))
+  groups <- factor(id, levels = seq_len(size))
+  as.numeric(tapply(wt, groups, sum, default = 0))
+}
 
-  if (cutoff >= 1) {
-    # Top-N
-    n_keep <- min(as.integer(cutoff), nrow(freq))
+# Encode one axis before formatting. Literal values, missing observations and
+# collapsed groups have separate IDs even when their printed labels coincide.
+.tab_axis <- function(var, wt, sort, cutoff = NULL, keep_missing = FALSE,
+                      header = NULL) {
+  if (is.factor(var) && length(var)) {
+    values <- levels(var)
+    id <- as.integer(var)
   } else {
-    # Cumulative proportion
-    total <- sum(freq$Freq)
-    cum_prop <- cumsum(freq$Freq) / total
-    n_keep <- which(cum_prop >= cutoff)[1L]
-    if (is.na(n_keep)) n_keep <- nrow(freq)
+    values <- base::sort(unique(var), na.last = NA)
+    id <- match(var, values)
   }
 
-  if (n_keep >= nrow(freq)) {
-    return(list(freq = freq, n_other = 0L))
+  # Keep exact values for the label map when formatting loses precision.
+  original <- values
+  values <- as.character(values)
+  kind <- rep("value", length(values))
+  if (anyNA(id)) {
+    values <- c(values, NA_character_)
+    kind <- c(kind, "missing")
+    id[is.na(id)] <- length(values)
   }
+  freq <- .tab_counts(id, length(values), wt)
 
-  kept <- freq[seq_len(n_keep), , drop = FALSE]
-  collapsed <- freq[seq(n_keep + 1L, nrow(freq)), , drop = FALSE]
-  n_other <- nrow(collapsed)
-
-  other_row <- data.frame(
-    Value = "(Other)",
-    Freq = sum(collapsed$Freq),
-    stringsAsFactors = FALSE
-  )
-  freq_out <- rbind(kept, other_row)
-  row.names(freq_out) <- NULL
-
-  list(freq = freq_out, n_other = n_other)
-}
-
-#' Sort a frequency data.frame
-#' @noRd
-.sort_freq <- function(freq, sort, original_var) {
-  # Keep (Other) and <NA> always last
-  is_special <- freq$Value %in% c("(Other)", "<NA>")
-  special_rows <- freq[is_special, , drop = FALSE]
-  main <- freq[!is_special, , drop = FALSE]
-
-  if (sort == "freq_desc") {
-    main <- main[order(-main$Freq), , drop = FALSE]
-  } else if (sort == "freq_asc") {
-    main <- main[order(main$Freq), , drop = FALSE]
-  } else if (sort == "value_asc") {
-    main <- main[order(.sort_key(main$Value, original_var)), , drop = FALSE]
-  } else if (sort == "value_desc") {
-    main <- main[order(.sort_key(main$Value, original_var),
-                        decreasing = TRUE), , drop = FALSE]
-  }
-
-  result <- rbind(main, special_rows)
-  row.names(result) <- NULL
-  result
-}
-
-#' Compute a sort key that respects the original variable type
-#'
-#' For factors, returns factor-level position. For numeric-origin columns,
-#' returns numeric values so that "2" sorts before "10". Otherwise returns
-#' the character values for alphabetical sorting.
-#' @noRd
-.sort_key <- function(labels, original_var) {
-  if (is.factor(original_var)) {
-    return(match(labels, levels(original_var)))
-  }
-  if (is.numeric(original_var)) {
-    return(suppressWarnings(as.numeric(labels)))
-  }
-  labels
-}
-
-#' Sort matrix rows by criteria
-#' @noRd
-.sort_matrix_rows <- function(mat, row_sums, sort, original_var) {
-  rn <- rownames(mat)
-  key <- .sort_key(rn, original_var)
-  idx <- switch(sort,
-    "value_asc"  = order(key),
-    "value_desc" = order(key, decreasing = TRUE),
-    "freq_desc"  = order(-row_sums),
-    "freq_asc"   = order(row_sums)
-  )
-  # Keep (Other) and <NA> last
-  is_special <- rn %in% c("(Other)", "<NA>")
-  if (any(is_special)) {
-    idx <- c(idx[!is_special[idx]], which(is_special))
-  }
-  mat[idx, , drop = FALSE]
-}
-
-#' Sort matrix columns by criteria
-#' @noRd
-.sort_matrix_cols <- function(mat, col_sums, sort, original_var) {
-  cn <- colnames(mat)
-  key <- .sort_key(cn, original_var)
-  idx <- switch(sort,
-    "value_asc"  = order(key),
-    "value_desc" = order(key, decreasing = TRUE),
-    "freq_desc"  = order(-col_sums),
-    "freq_asc"   = order(col_sums)
-  )
-  # Keep (Other) and <NA> last
-  is_special <- cn %in% c("(Other)", "<NA>")
-  if (any(is_special)) {
-    idx <- c(idx[!is_special[idx]], which(is_special))
-  }
-  mat[, idx, drop = FALSE]
-}
-
-#' Append <NA> row and/or column to a crosstab matrix
-#' @noRd
-.append_na_margins <- function(ct_mat, var1, var2, wt, na1, na2) {
-  has_na1 <- any(na1)
-  has_na2 <- any(na2)
-
-  if (!has_na1 && !has_na2) return(ct_mat)
-
-  rn <- rownames(ct_mat)
-  cn <- colnames(ct_mat)
-
-  # <NA> column: for each non-NA var1 value, count rows where var2 is NA
-  if (has_na2) {
-    na_col <- vapply(rn, function(rv) {
-      mask <- !na1 & as.character(var1) == rv & na2
-      if (is.null(wt)) sum(mask) else sum(wt[mask], na.rm = TRUE)
-    }, numeric(1))
-    ct_mat <- cbind(ct_mat, `<NA>` = na_col)
-  }
-
-  # <NA> row: for each non-NA var2 value, count rows where var1 is NA
-  if (has_na1) {
-    na_row <- vapply(cn, function(cv) {
-      mask <- na1 & !na2 & as.character(var2) == cv
-      if (is.null(wt)) sum(mask) else sum(wt[mask], na.rm = TRUE)
-    }, numeric(1))
-    # Both NA corner cell
-    if (has_na2) {
-      both_na <- if (is.null(wt)) sum(na1 & na2) else sum(wt[na1 & na2], na.rm = TRUE)
-      na_row <- c(na_row, both_na)
+  # Rank the original groups, then remap every observation in a collapsed
+  # group, including ones paired with a missing value on the opposite axis.
+  collapsed <- integer()
+  if (!is.null(cutoff)) {
+    eligible <- if (keep_missing) which(kind == "value") else seq_along(freq)
+    ranked <- eligible[order(-freq[eligible])]
+    if (cutoff >= 1) {
+      n_keep <- min(as.integer(cutoff), length(ranked))
+    } else {
+      counts <- freq[ranked]
+      n_keep <- which(cumsum(counts) / sum(counts) >= cutoff)[1L]
+      if (is.na(n_keep)) n_keep <- length(ranked)
     }
-    ct_mat <- rbind(ct_mat, `<NA>` = na_row)
+    if (n_keep < length(ranked)) {
+      collapsed <- ranked[-seq_len(n_keep)]
+      values <- c(values, NA_character_)
+      kind <- c(kind, "other")
+      freq <- c(freq, sum(freq[collapsed]))
+      id[id %in% collapsed] <- length(values)
+    }
   }
 
-  ct_mat
+  # Ordinary IDs already follow the original sort order, including numeric
+  # order and factor levels. Generated buckets always follow the data.
+  remaining <- setdiff(seq_along(freq), collapsed)
+  ordinary <- remaining[kind[remaining] == "value"]
+  ordered <- switch(sort,
+    value_asc  = ordinary,
+    value_desc = rev(ordinary),
+    freq_desc  = ordinary[order(-freq[ordinary])],
+    freq_asc   = ordinary[order(freq[ordinary])]
+  )
+  special <- remaining[kind[remaining] != "value"]
+  if (keep_missing) special <- rev(special)  # two-way missing margin comes last
+  ordered <- c(ordered, special)
+  id <- match(id, ordered)
+  values <- values[ordered]
+  kind <- kind[ordered]
+
+  # Preserve literal labels first. Reserve the row-variable name when forming
+  # data.frame column names, and include the footer in the same repair pass.
+  raw <- values
+  raw[is.na(raw)] <- "<NA>"
+  raw[kind == "other"] <- "(Other)"
+  if (!is.null(header)) raw[raw == ""] <- "(empty)"
+  labels <- make.unique(c(header, raw, "Total"))
+  if (!is.null(header)) labels <- labels[-1L]
+  total_label <- labels[length(labels)]
+  map <- NULL
+  if (!identical(labels, c(raw, "Total")) ||
+      (!is.null(header) && any(values == "", na.rm = TRUE))) {
+    # Generated buckets have IDs beyond the original levels and map to NA.
+    map <- data.frame(label = labels, value = original[c(ordered, NA_integer_)],
+                      kind = c(kind, "total"), stringsAsFactors = FALSE)
+  }
+
+  list(id = id, freq = freq[ordered], labels = labels[seq_along(values)],
+       total_label = total_label, map = map, n_other = length(collapsed))
 }
 
 #' Format crosstab cells according to display mode
@@ -563,6 +406,27 @@ print.tidyaudit_tab <- function(x, ...) {
     .print_tab_oneway(x)
   } else {
     .print_tab_twoway(x)
+  }
+
+  # Identify generated categories when literal input values claim their labels.
+  for (axis in names(x$label_map)) {
+    map <- x$label_map[[axis]]
+    missing_label <- map$label[map$kind == "missing"]
+    if (length(missing_label) && missing_label != "<NA>") {
+      cli::cli_text("  {missing_label} marks missing values in the {axis}.")
+    }
+    total_label <- map$label[map$kind == "total"]
+    if (total_label != "Total") {
+      cli::cli_text("  {total_label} marks the total in the {axis}.")
+    }
+  }
+  if (x$n_other > 0L) {
+    map <- x$label_map$rows
+    other <- if (is.null(map)) "(Other)" else map$label[map$kind == "other"]
+    cli::cli_text("")
+    cli::cli_text(
+      "  {.emph {other} collapses {x$n_other} value{?s} below cutoff}"
+    )
   }
   invisible(x)
 }
@@ -627,14 +491,6 @@ print.tidyaudit_tab <- function(x, ...) {
 
   .cli_table_with_footer(display_tbl, n_data,
                           right_align = c("Freq", "Percent", "Cum."))
-
-  # Cutoff footnote
-  if (x$n_other > 0L) {
-    cli::cli_text("")
-    cli::cli_text(
-      "  {.emph (Other) collapses {x$n_other} value{?s} below cutoff}"
-    )
-  }
 }
 
 #' Print two-way crosstabulation
@@ -684,13 +540,6 @@ print.tidyaudit_tab <- function(x, ...) {
   # All columns except the first (var1 name) are numeric-display
   right_cols <- names(mat)[-1L]
   .cli_table_with_footer(mat, n_data, right_align = right_cols)
-
-  if (x$n_other > 0L) {
-    cli::cli_text("")
-    cli::cli_text(
-      "  {.emph (Other) collapses {x$n_other} value{?s} below cutoff}"
-    )
-  }
 }
 
 #' Render a table with a separator before the last (Total) row
@@ -756,12 +605,12 @@ as.data.frame.tidyaudit_tab <- function(x, row.names = NULL,
   if (x$type == "oneway") {
     # Return data rows only (no Total row)
     tbl <- x$table
-    tbl[tbl$Value != "Total", , drop = FALSE]
+    tbl[-nrow(tbl), , drop = FALSE]
   } else {
     # Return numeric counts matrix (not the formatted display strings)
     ct <- x$counts
     df <- data.frame(
-      V1 = rownames(ct),
+      V1 = as.character(rownames(ct)),
       stringsAsFactors = FALSE
     )
     names(df)[1L] <- x$var1_name

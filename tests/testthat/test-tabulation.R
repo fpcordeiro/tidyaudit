@@ -198,6 +198,41 @@ test_that("two-way weighted works", {
   expect_equal(result$grand_total, sum(mtcars$mpg), tolerance = 0.1)
 })
 
+test_that("weighted crosstabs retain per-cell precision and unpadded counts", {
+  old <- options(digits = 7, scipen = 0, OutDec = ".")
+  on.exit(options(old), add = TRUE)
+  d <- data.frame(r = c("A", "A", "B", "C", "C"),
+                  s = c("X", "Y", "Y", "X", "Y"),
+                  w = c(1234.5, 0.125, 1e-8, 0.25, 12.345678))
+  expected <- data.frame(
+    r = c("A", "B", "C", "Total"),
+    X = c("1,234.5", "0", "0.25", "1,234.75"),
+    Y = c("0.125", "0.00000001", "12.34568", "12.47068"),
+    Total = c("1,234.625", "0.00000001", "12.59568", "1,247.221"),
+    stringsAsFactors = FALSE
+  )
+  expect_identical(tab(d, r, s, .wt = w)$matrix, expected)
+})
+
+test_that("crosstab percentages handle zero margins and keep count totals", {
+  d <- data.frame(r = c("A", "B", "B", "C"), s = c("X", "X", "Y", "Z"),
+                  w = c(1, 1, 2, 0))
+  cells <- list(
+    row_pct = c("100.0%", "33.3%", "0.0%", "66.7%"),
+    col_pct = c("50.0%", "50.0%", "0.0%", "100.0%"),
+    total_pct = c("25.0%", "25.0%", "0.0%", "50.0%")
+  )
+  for (display in names(cells)) {
+    mat <- tab(d, r, s, .wt = w, .display = display)$matrix
+    expect_identical(c(mat$X[1:2], mat$Y[1:2]), cells[[display]])
+    expect_identical(c(mat$X[3], mat$Y[3], mat$Z[1:3]), rep("0.0%", 5L))
+    expect_identical(c(mat$X[4], mat$Y[4], mat$Z[4]), c("2", "2", "0"))
+    expect_identical(mat$Total, c("1", "3", "0", "4"))
+    empty <- tab(d[0, ], r, s, .wt = w, .display = display)$matrix
+    expect_identical(empty, data.frame(r = "Total", Total = "0"))
+  }
+})
+
 test_that("scientific notation cannot change weighted cell assignments", {
   old <- options(scipen = -9)
   on.exit(options(old), add = TRUE)
@@ -269,6 +304,16 @@ test_that("tab with all NAs and .na = 'exclude' produces empty table", {
 test_that("high-cardinality warning fires", {
   df <- data.frame(x = as.character(seq_len(60)), stringsAsFactors = FALSE)
   expect_warning(tab(df, x), "unique values")
+})
+
+test_that("wide crosstabs report the cell count even after a row cutoff", {
+  d <- data.frame(r = 1:51, s = 1:51)
+  expect_warning(result <- tab(d, r, s, .cutoff = 1), "102 cells")
+  expect_identical(dim(result$counts), c(2L, 51L))
+  expect_no_warning(tab(d[1:50, ], r, s, .cutoff = 1))
+  d$s <- "X"
+  expect_warning(tab(d, r, s), "51 cells")
+  expect_no_warning(tab(d, r, s, .cutoff = 1))
 })
 
 test_that("n_missing counts rows where any variable is NA", {

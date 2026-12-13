@@ -37,7 +37,9 @@ descending, \code{"freq_asc"} sorts by frequency ascending.}
 An integer >= 1 keeps the top-N values by frequency.
 A number in (0, 1) keeps values that cumulatively account for that
 proportion of the total. Remaining values are grouped under \code{"(Other)"}.
-For two-way tables, the cutoff applies to the row variable only.}
+For two-way tables, the cutoff applies to the row variable only.
+More than 50 column categories trigger a warning with the number of
+cells in the crosstab, even when a row cutoff is supplied.}
 
 \item{.na}{How to handle \code{NA} values. \code{"include"} (default) treats \code{NA} as a
 category, \code{"exclude"} drops \code{NA} rows before tabulation, \code{"only"} shows

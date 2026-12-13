@@ -18,6 +18,8 @@
 #'   A number in (0, 1) keeps values that cumulatively account for that
 #'   proportion of the total. Remaining values are grouped under `"(Other)"`.
 #'   For two-way tables, the cutoff applies to the row variable only.
+#'   More than 50 column categories trigger a warning with the number of
+#'   cells in the crosstab, even when a row cutoff is supplied.
 #' @param .na How to handle `NA` values. `"include"` (default) treats `NA` as a
 #'   category, `"exclude"` drops `NA` rows before tabulation, `"only"` shows
 #'   only `NA` rows. For two-way tables either variable can be missing.
@@ -194,17 +196,26 @@ tab <- function(.data, ..., .wt = NULL,
   cols <- .tab_axis(var2, wt, sort, header = var_names[1L])
   nr <- length(rows$labels)
   nc <- length(cols$labels)
-  if ((nr > 50L || nc > 50L) && is.null(cutoff)) {
-    cli::cli_warn(
-      c("Variables have many unique values ({nr} x {nc}).",
-        "i" = "Consider using {.arg .cutoff} to limit the display.")
-    )
+  # Estimate the dense allocation after applying the row cutoff.
+  n_cells <- as.double(nr) * nc
+  if (nc > 50L || (nr > 50L && is.null(cutoff))) {
+    size <- format(n_cells, scientific = FALSE, trim = TRUE)
+    hint <- if (nc > 50L) {
+      "Reduce column categories. {.arg .cutoff} limits rows only."
+    } else {
+      "Consider using {.arg .cutoff} to limit the display."
+    }
+    cli::cli_warn(c(
+      paste0("Variables have many unique values ({nr} x {nc}, ",
+             size, " cells)."),
+      "i" = hint
+    ))
   }
 
   # Integer IDs include the missing buckets and any collapsed row category.
   # Linear indices follow R's column-major matrix layout.
   cell <- rows$id + (cols$id - 1) * nr
-  ct_mat <- matrix(.tab_counts(cell, as.double(nr) * nc, wt), nr, nc,
+  ct_mat <- matrix(.tab_counts(cell, n_cells, wt), nr, nc,
                    dimnames = list(rows$labels, cols$labels))
 
   # Build output data.frame with totals
@@ -212,30 +223,18 @@ tab <- function(.data, ..., .wt = NULL,
   col_totals <- colSums(ct_mat)
   grand_total <- sum(ct_mat)
 
-  # Format cells according to .display
+  # Build the display in one pass. Margins always show counts.
   ct_display <- .format_crosstab(ct_mat, row_totals, col_totals,
-                                  grand_total, display)
-
-  # Assemble matrix data.frame
+                                 grand_total, display)
   mat_df <- data.frame(
     V1 = c(rows$labels, rows$total_label),
+    rbind(ct_display, .format_crosstab_counts(col_totals)),
+    Total = .format_crosstab_counts(c(row_totals, grand_total)),
+    row.names = NULL,
+    check.names = FALSE,
     stringsAsFactors = FALSE
   )
-  names(mat_df)[1L] <- var_names[1L]
-
-  for (j in seq_len(ncol(ct_display))) {
-    col_total_cell <- .format_crosstab_total(col_totals[j])
-    mat_df[[colnames(ct_display)[j]]] <- c(ct_display[, j], col_total_cell)
-  }
-
-  # Total column
-  total_col <- c(
-    vapply(seq_len(nrow(ct_mat)), function(i) {
-      .format_crosstab_total(row_totals[i])
-    }, character(1)),
-    .format_number(grand_total)
-  )
-  mat_df[[cols$total_label]] <- total_col
+  names(mat_df) <- c(var_names[1L], cols$labels, cols$total_label)
 
   out <- structure(
     list(
@@ -364,41 +363,47 @@ tab <- function(.data, ..., .wt = NULL,
 #' @noRd
 .format_crosstab <- function(ct_mat, row_totals, col_totals,
                               grand_total, display) {
-  out <- matrix("", nrow = nrow(ct_mat), ncol = ncol(ct_mat))
-  rownames(out) <- rownames(ct_mat)
-  colnames(out) <- colnames(ct_mat)
-
-  for (i in seq_len(nrow(ct_mat))) {
-    for (j in seq_len(ncol(ct_mat))) {
-      val <- ct_mat[i, j]
-      out[i, j] <- switch(display,
-        "count"     = .format_number(val),
-        "row_pct"   = .format_pct_val(val, row_totals[i]),
-        "col_pct"   = .format_pct_val(val, col_totals[j]),
-        "total_pct" = .format_pct_val(val, grand_total)
-      )
-    }
+  if (display == "count") {
+    cells <- .format_crosstab_counts(ct_mat)
+  } else {
+    # Row totals recycle down each column. Repeat column totals explicitly.
+    denom <- switch(display,
+      row_pct   = row_totals,
+      col_pct   = rep(col_totals, each = nrow(ct_mat)),
+      total_pct = grand_total
+    )
+    pct <- 100 * ct_mat / denom
+    if (length(pct) && any(denom == 0)) pct[denom == 0] <- 0
+    cells <- sprintf("%.1f%%", pct)
   }
-  out
+  matrix(cells, nrow(ct_mat), ncol(ct_mat), dimnames = dimnames(ct_mat))
 }
 
-#' Format a total cell in crosstab (always shows count regardless of display)
-#' @noRd
-.format_crosstab_total <- function(value) {
-  .format_number(value)
+# Format repeated counts once. format() imposes a common decimal precision
+# on a vector, so group fractional weights by their individual precision.
+.format_crosstab_counts <- function(x) {
+  x <- as.vector(x)
+  values <- unique(x)
+  if (is.integer(values)) return(.format_number(values)[match(x, values)])
+
+  places <- vapply(values, function(value) {
+    info <- format.info(value)
+    if (info[3L]) NA_integer_ else info[2L]
+  }, integer(1L))
+  labels <- character(length(values))
+  for (idx in split(seq_along(values), places)) {
+    labels[idx] <- .format_number(values[idx])
+  }
+  # Scientific notation in format.info() gives no fixed-point precision.
+  sci <- is.na(places)
+  labels[sci] <- vapply(values[sci], .format_number, character(1L))
+  labels[match(x, values)]
 }
 
 #' Format a number for display
 #' @noRd
 .format_number <- function(x) {
   format(x, big.mark = ",", scientific = FALSE, trim = TRUE)
-}
-
-#' Format a percentage value
-#' @noRd
-.format_pct_val <- function(num, denom) {
-  if (denom == 0) return("0.0%")
-  sprintf("%.1f%%", 100 * num / denom)
 }
 
 # -- Print method -------------------------------------------------------------

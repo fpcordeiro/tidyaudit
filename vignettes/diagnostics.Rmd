@@ -296,6 +296,10 @@ observations and keeps the missing row separate. If a literal category such
 as `"Total"` collides with a generated label, the result's `label_map`
 identifies the original values and the generated labels.
 
+The cutoff limits rows only. A crosstab with more than 50 column categories
+still warns and reports the number of cells it will allocate. Group the
+column categories first if you need a smaller table.
+
 ### Weighted tabulation
 
 ```{r tab-weighted}

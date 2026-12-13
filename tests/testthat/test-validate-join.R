@@ -279,3 +279,24 @@ test_that("join stat rates use exact zero and divide before scaling", {
   x$amount <- matrix(1:4, 2L)
   expect_error(validate_join(x, y, "id", stat_x = "amount"), "dimensions")
 })
+
+test_that("side-specific names override shared stats before validation", {
+  x <- data.frame(id = 1:3, sales = 1:3)
+  y <- data.frame(id = 2:4, cost = 2:4)
+  v <- validate_join(x, y, "id", stat = stop("forced"), stat_y = "cost")
+  expect_identical(names(v$stat), c("stat_col_y", "y"))
+  v <- validate_join(x, y, "id", stat_x = "sales", stat_y = "cost")
+  expect_identical(names(v$stat), c("stat_col_x", "x", "stat_col_y", "y"))
+  expect_identical(v$stat$x$only, 1)
+  expect_identical(v$stat$y$only, 4)
+  expect_error(validate_join(x, y, "id", stat = 1), "stat.*single column")
+  expect_error(
+    validate_join(x, y, "id", stat_x = 1, stat_y = stop("forced")),
+    "stat_x.*single column"
+  )
+  expect_error(
+    validate_join(x, y, "id", stat_x = "absent", stat_y = 1),
+    "stat_y.*single column"
+  )
+  expect_error(validate_join(x, y, "id", stat = "sales"), "sales.*not found.*y")
+})

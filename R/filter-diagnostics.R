@@ -54,10 +54,10 @@ filter_keep.data.frame <- function(.data, ..., .by = NULL, .preserve = FALSE,
   filtered <- .filter_diagnostics(.data, dots, dplyr::filter, {{ .by }},
                                   .preserve, stat_quo)
 
-  .print_filter_diagnostic(
-    .data, filtered, data_name, expr_lab,
-    mode = "keep", quiet = .quiet, warn_threshold = .warn_threshold
-  )
+  if (!.quiet) {
+    .print_filter_diagnostic(filtered, data_name, expr_lab, "filter_keep")
+  }
+  .warn_filter_threshold(filtered, .warn_threshold)
 
   filtered$result
 }
@@ -111,10 +111,10 @@ filter_drop.data.frame <- function(.data, ..., .by = NULL, .preserve = FALSE,
   filtered <- .filter_diagnostics(.data, dots, dplyr::filter_out, {{ .by }},
                                   .preserve, stat_quo)
 
-  .print_filter_diagnostic(
-    .data, filtered, data_name, expr_lab,
-    mode = "drop", quiet = .quiet, warn_threshold = .warn_threshold
-  )
+  if (!.quiet) {
+    .print_filter_diagnostic(filtered, data_name, expr_lab, "filter_drop")
+  }
+  .warn_filter_threshold(filtered, .warn_threshold)
 
   filtered$result
 }
@@ -133,12 +133,36 @@ dplyr_row_slice.tidyaudit_filter_input <- function(data, i, ...) {
   slice(i, ...)
 }
 
-# Both console diagnostics and trail snapshots use the same contributions.
-.filter_diagnostics <- function(.data, dots, filter_fn, .by, .preserve, stat_quo) {
+# Compute filter metrics once for both console diagnostics and snapshots.
+.filter_diagnostics <- function(.data, dots, filter_fn, .by, .preserve,
+                                stat_quo) {
   if (rlang::quo_is_null(stat_quo)) {
-    return(list(result = .apply_filter(.data, dots, filter_fn, {{ .by }}, .preserve)))
+    result <- .apply_filter(.data, dots, filter_fn, {{ .by }}, .preserve)
+    filtered <- list(result = result)
+  } else {
+    filtered <- .filter_with_stat(
+      .data, dots, filter_fn, {{ .by }}, .preserve, stat_quo
+    )
+    total <- filtered$stat_total
+    filtered$stat_share <- if (isTRUE(total != 0)) {
+      filtered$stat_dropped / total
+    } else {
+      NA_real_
+    }
   }
 
+  n_total <- nrow(.data)
+  dropped <- n_total - nrow(filtered$result)
+  filtered$n_total <- n_total
+  filtered$n_dropped <- dropped
+  # The console reports N/A on empty input. Snapshots have always recorded 0%.
+  filtered$share_dropped <- if (n_total) dropped / n_total else NA_real_
+  filtered$pct_dropped <- if (n_total) 100 * dropped / n_total else 0
+  filtered
+}
+
+.filter_with_stat <- function(.data, dots, filter_fn, .by, .preserve,
+                              stat_quo) {
   by <- rlang::enquo(.by)
   if (length(dots)) {
     if (!rlang::quo_is_null(by)) {
@@ -191,39 +215,41 @@ dplyr_row_slice.tidyaudit_filter_input <- function(data, i, ...) {
   )
 }
 
-#' Internal helper for filter diagnostic printing
-#' @noRd
-.print_filter_diagnostic <- function(.data, filtered, data_name, expr_lab,
-                                      mode, quiet, warn_threshold) {
-  n_total <- nrow(.data)
-  n_filtered <- nrow(filtered$result)
-  n_drop <- n_total - n_filtered
-  share_drop <- if (n_total > 0L) n_drop / n_total else NA_real_
-
-  func_name <- if (mode == "keep") "filter_keep" else "filter_drop"
-
-  if (!quiet) {
-    pct_lab <- if (is.na(share_drop)) "N/A" else sprintf("%.2f%%", 100 * share_drop)
-    cli::cli_text("{func_name}({data_name}, {expr_lab})")
-    cli::cli_text(
-      "  Dropped {format(n_drop, big.mark = ',')} of {format(n_total, big.mark = ',')} rows ({pct_lab})."
-    )
-    if (!is.null(filtered$stat_col)) {
-      total_val <- filtered$stat_total
-      drop_val <- filtered$stat_dropped
-      stat_lab <- filtered$stat_col
-      share_val <- if (isTRUE(total_val != 0)) drop_val / total_val else NA_real_
-      pct_val_lab <- if (is.na(share_val)) "N/A" else sprintf("%.2f%%", 100 * share_val)
-      cli::cli_text(
-        "  Dropped {format(drop_val, big.mark = ',', scientific = FALSE)} of {format(total_val, big.mark = ',', scientific = FALSE)} for {stat_lab} ({pct_val_lab})."
-      )
-    }
+.print_filter_diagnostic <- function(filtered, data_name, expr_lab, func_name) {
+  share_drop <- filtered$share_dropped
+  pct_lab <- if (is.na(share_drop)) {
+    "N/A"
+  } else {
+    sprintf("%.2f%%", 100 * share_drop)
   }
+  cli::cli_text("{func_name}({data_name}, {expr_lab})")
+  cli::cli_text(paste0(
+    "  Dropped {format(filtered$n_dropped, big.mark = ',')} of ",
+    "{format(filtered$n_total, big.mark = ',')} rows ({pct_lab})."
+  ))
+  if (!is.null(filtered$stat_col)) {
+    share_val <- filtered$stat_share
+    pct_val_lab <- if (is.na(share_val)) {
+      "N/A"
+    } else {
+      sprintf("%.2f%%", 100 * share_val)
+    }
+    cli::cli_text(paste0(
+      "  Dropped {format(filtered$stat_dropped, big.mark = ',', ",
+      "scientific = FALSE)} of {format(filtered$stat_total, big.mark = ',', ",
+      "scientific = FALSE)} for {filtered$stat_col} ({pct_val_lab})."
+    ))
+  }
+}
 
-  if (!is.null(warn_threshold) && !is.na(share_drop) && share_drop > warn_threshold) {
-    cli::cli_warn(
-      "Dropped {sprintf('%.1f%%', 100 * share_drop)} of rows exceeds threshold ({sprintf('%.1f%%', 100 * warn_threshold)})."
-    )
+# Warn after printing and before a tap appends its snapshot, even when quiet.
+.warn_filter_threshold <- function(filtered, threshold, action = "Dropped") {
+  share <- filtered$share_dropped
+  if (!is.null(threshold) && !is.na(share) && share > threshold) {
+    cli::cli_warn(paste0(
+      "{action} {sprintf('%.1f%%', 100 * share)} of rows exceeds threshold ",
+      "({sprintf('%.1f%%', 100 * threshold)})."
+    ))
   }
 }
 

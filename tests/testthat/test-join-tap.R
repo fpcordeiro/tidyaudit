@@ -613,3 +613,63 @@ test_that("join diagnostics never retry failing input expressions", {
   expect_identical(calls, 1L)
   expect_length(trail$snapshots, 0L)
 })
+
+test_that("all join taps capture bare and quoted stats and keep grouped inputs", {
+  x <- dplyr::group_by(data.frame(id = 1:3, amount = 1:3, g = 3:1), g)
+  y <- data.frame(id = 2:4, amount = 2:4)
+  expected_stat <- validate_join(x, y, "id", stat = "amount")$stat
+  amount <- "not a column"
+  taps <- list(
+    left_join = left_join_tap, right_join = right_join_tap,
+    inner_join = inner_join_tap, full_join = full_join_tap,
+    anti_join = anti_join_tap, semi_join = semi_join_tap
+  )
+  for (name in names(taps)) {
+    tap <- taps[[name]]
+    trail <- audit_trail()
+    expected <- getExportedValue("dplyr", name)(x, y, by = "id")
+    result <- tap(x, y, by = "id", .stat = amount, .trail = trail)
+    quoted <- tap(x, y, by = "id", .stat = "amount", .trail = trail,
+                  .label = "quoted")
+    expect_identical(result, expected)
+    expect_identical(quoted, expected)
+    expect_identical(trail$labels, c(paste0(name, "_1"), "quoted"))
+    diag <- trail$snapshots[[1L]]$diagnostics
+    expect_identical(diag$join_type, name)
+    expect_identical(diag$y_name, "y")
+    expect_identical(diag$stat, expected_stat)
+    expect_identical(trail$snapshots[[2L]]$diagnostics, diag)
+  }
+})
+
+test_that("join taps preserve lazy argument order and evaluate each input once", {
+  x <- data.frame(id = 1:3, amount = 1:3)
+  y <- data.frame(id = 2:4, amount = 2:4)
+  mark <- function(label, value) {
+    events <<- c(events, label)
+    value
+  }
+  for (trail in list(NULL, audit_trail())) {
+    events <- character()
+    output <- capture.output(
+      out <- left_join_tap(
+        mark("input", x), mark("rhs", y), by = mark("by", "id"),
+        .stat = !!mark("stat", "amount"), .trail = mark("trail", trail)
+      ), type = "message"
+    )
+    expect_identical(out, dplyr::left_join(x, y, by = "id"))
+    if (is.null(trail)) {
+      expect_identical(events, c("stat", "trail", "by", "input", "rhs"))
+      expect_true(any(grepl("amount in .data", output, fixed = TRUE)))
+    } else {
+      expect_identical(events, c("stat", "trail", "input", "by", "rhs"))
+      expect_length(output, 0L)
+      expect_identical(trail$snapshots[[1L]]$diagnostics$y_name,
+                       'mark("rhs", y)')
+    }
+  }
+  expect_error(
+    left_join_tap(stop("input forced"), y, by = "id", .trail = FALSE),
+    "audit_trail"
+  )
+})

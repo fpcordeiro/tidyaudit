@@ -70,216 +70,121 @@ NULL
 #' @rdname join_tap
 #' @export
 left_join_tap <- function(.data, y, ..., .trail = NULL, .label = NULL,
-                           .stat = NULL, .numeric_summary = TRUE,
-                           .cols_include = NULL, .cols_exclude = NULL) {
+                          .stat = NULL, .numeric_summary = TRUE,
+                          .cols_include = NULL, .cols_exclude = NULL) {
   data_expr <- substitute(.data)
   y_name <- deparse1(substitute(y))
-  stat_quo <- rlang::enquo(.stat)
-  stat_str <- if (rlang::quo_is_null(stat_quo)) {
-    NULL
-  } else {
-    expr <- rlang::quo_get_expr(stat_quo)
-    if (is.character(expr)) expr else rlang::as_label(stat_quo)
-  }
+  stat_name <- .join_stat_name(rlang::enquo(.stat))
 
-  if (is.null(.trail)) {
-    return(.join_tap_no_trail(.data, y, ..., .label = .label, .stat = stat_str,
-                               .join_fn = dplyr::left_join))
-  }
-
-  if (!inherits(.trail, "audit_trail")) {
-    cli::cli_abort("{.arg .trail} must be an {.cls audit_trail} object.")
-  }
-
-  force(.data)
-
-  .join_tap_impl(.data, y, ..., .trail = .trail, .label = .label,
-                  .stat = stat_str, .join_fn = dplyr::left_join,
-                  .join_type = "left_join", .data_expr = data_expr,
-                  .y_name = y_name,
-                  .numeric_summary = .numeric_summary,
-                  .cols_include = .cols_include,
-                  .cols_exclude = .cols_exclude)
+  .join_tap_impl(
+    .data, y, ..., .trail = .trail, .label = .label, .stat = stat_name,
+    .join_fn = dplyr::left_join, .join_type = "left_join",
+    .data_expr = data_expr, .y_name = y_name,
+    .numeric_summary = .numeric_summary,
+    .cols_include = .cols_include, .cols_exclude = .cols_exclude
+  )
 }
 
 #' @rdname join_tap
 #' @export
 right_join_tap <- function(.data, y, ..., .trail = NULL, .label = NULL,
-                            .stat = NULL, .numeric_summary = TRUE,
-                            .cols_include = NULL, .cols_exclude = NULL) {
+                           .stat = NULL, .numeric_summary = TRUE,
+                           .cols_include = NULL, .cols_exclude = NULL) {
   data_expr <- substitute(.data)
   y_name <- deparse1(substitute(y))
-  stat_quo <- rlang::enquo(.stat)
-  stat_str <- if (rlang::quo_is_null(stat_quo)) {
-    NULL
-  } else {
-    expr <- rlang::quo_get_expr(stat_quo)
-    if (is.character(expr)) expr else rlang::as_label(stat_quo)
-  }
+  stat_name <- .join_stat_name(rlang::enquo(.stat))
 
-  if (is.null(.trail)) {
-    return(.join_tap_no_trail(.data, y, ..., .label = .label, .stat = stat_str,
-                               .join_fn = dplyr::right_join))
-  }
-
-  if (!inherits(.trail, "audit_trail")) {
-    cli::cli_abort("{.arg .trail} must be an {.cls audit_trail} object.")
-  }
-
-  force(.data)
-
-  .join_tap_impl(.data, y, ..., .trail = .trail, .label = .label,
-                  .stat = stat_str, .join_fn = dplyr::right_join,
-                  .join_type = "right_join", .data_expr = data_expr,
-                  .y_name = y_name,
-                  .numeric_summary = .numeric_summary,
-                  .cols_include = .cols_include,
-                  .cols_exclude = .cols_exclude)
+  .join_tap_impl(
+    .data, y, ..., .trail = .trail, .label = .label, .stat = stat_name,
+    .join_fn = dplyr::right_join, .join_type = "right_join",
+    .data_expr = data_expr, .y_name = y_name,
+    .numeric_summary = .numeric_summary,
+    .cols_include = .cols_include, .cols_exclude = .cols_exclude
+  )
 }
 
 #' @rdname join_tap
 #' @export
 inner_join_tap <- function(.data, y, ..., .trail = NULL, .label = NULL,
-                            .stat = NULL, .numeric_summary = TRUE,
-                            .cols_include = NULL, .cols_exclude = NULL) {
+                           .stat = NULL, .numeric_summary = TRUE,
+                           .cols_include = NULL, .cols_exclude = NULL) {
   data_expr <- substitute(.data)
   y_name <- deparse1(substitute(y))
-  stat_quo <- rlang::enquo(.stat)
-  stat_str <- if (rlang::quo_is_null(stat_quo)) {
-    NULL
-  } else {
-    expr <- rlang::quo_get_expr(stat_quo)
-    if (is.character(expr)) expr else rlang::as_label(stat_quo)
-  }
+  stat_name <- .join_stat_name(rlang::enquo(.stat))
 
-  if (is.null(.trail)) {
-    return(.join_tap_no_trail(.data, y, ..., .label = .label, .stat = stat_str,
-                               .join_fn = dplyr::inner_join))
-  }
-
-  if (!inherits(.trail, "audit_trail")) {
-    cli::cli_abort("{.arg .trail} must be an {.cls audit_trail} object.")
-  }
-
-  force(.data)
-
-  .join_tap_impl(.data, y, ..., .trail = .trail, .label = .label,
-                  .stat = stat_str, .join_fn = dplyr::inner_join,
-                  .join_type = "inner_join", .data_expr = data_expr,
-                  .y_name = y_name,
-                  .numeric_summary = .numeric_summary,
-                  .cols_include = .cols_include,
-                  .cols_exclude = .cols_exclude)
+  .join_tap_impl(
+    .data, y, ..., .trail = .trail, .label = .label, .stat = stat_name,
+    .join_fn = dplyr::inner_join, .join_type = "inner_join",
+    .data_expr = data_expr, .y_name = y_name,
+    .numeric_summary = .numeric_summary,
+    .cols_include = .cols_include, .cols_exclude = .cols_exclude
+  )
 }
 
 #' @rdname join_tap
 #' @export
 full_join_tap <- function(.data, y, ..., .trail = NULL, .label = NULL,
-                           .stat = NULL, .numeric_summary = TRUE,
-                           .cols_include = NULL, .cols_exclude = NULL) {
+                          .stat = NULL, .numeric_summary = TRUE,
+                          .cols_include = NULL, .cols_exclude = NULL) {
   data_expr <- substitute(.data)
   y_name <- deparse1(substitute(y))
-  stat_quo <- rlang::enquo(.stat)
-  stat_str <- if (rlang::quo_is_null(stat_quo)) {
-    NULL
-  } else {
-    expr <- rlang::quo_get_expr(stat_quo)
-    if (is.character(expr)) expr else rlang::as_label(stat_quo)
-  }
+  stat_name <- .join_stat_name(rlang::enquo(.stat))
 
-  if (is.null(.trail)) {
-    return(.join_tap_no_trail(.data, y, ..., .label = .label, .stat = stat_str,
-                               .join_fn = dplyr::full_join))
-  }
-
-  if (!inherits(.trail, "audit_trail")) {
-    cli::cli_abort("{.arg .trail} must be an {.cls audit_trail} object.")
-  }
-
-  force(.data)
-
-  .join_tap_impl(.data, y, ..., .trail = .trail, .label = .label,
-                  .stat = stat_str, .join_fn = dplyr::full_join,
-                  .join_type = "full_join", .data_expr = data_expr,
-                  .y_name = y_name,
-                  .numeric_summary = .numeric_summary,
-                  .cols_include = .cols_include,
-                  .cols_exclude = .cols_exclude)
+  .join_tap_impl(
+    .data, y, ..., .trail = .trail, .label = .label, .stat = stat_name,
+    .join_fn = dplyr::full_join, .join_type = "full_join",
+    .data_expr = data_expr, .y_name = y_name,
+    .numeric_summary = .numeric_summary,
+    .cols_include = .cols_include, .cols_exclude = .cols_exclude
+  )
 }
 
 #' @rdname join_tap
 #' @export
 anti_join_tap <- function(.data, y, ..., .trail = NULL, .label = NULL,
-                           .stat = NULL, .numeric_summary = TRUE,
-                           .cols_include = NULL, .cols_exclude = NULL) {
+                          .stat = NULL, .numeric_summary = TRUE,
+                          .cols_include = NULL, .cols_exclude = NULL) {
   data_expr <- substitute(.data)
   y_name <- deparse1(substitute(y))
-  stat_quo <- rlang::enquo(.stat)
-  stat_str <- if (rlang::quo_is_null(stat_quo)) {
-    NULL
-  } else {
-    expr <- rlang::quo_get_expr(stat_quo)
-    if (is.character(expr)) expr else rlang::as_label(stat_quo)
-  }
+  stat_name <- .join_stat_name(rlang::enquo(.stat))
 
-  if (is.null(.trail)) {
-    return(.join_tap_no_trail(.data, y, ..., .label = .label, .stat = stat_str,
-                               .join_fn = dplyr::anti_join))
-  }
-
-  if (!inherits(.trail, "audit_trail")) {
-    cli::cli_abort("{.arg .trail} must be an {.cls audit_trail} object.")
-  }
-
-  force(.data)
-
-  .join_tap_impl(.data, y, ..., .trail = .trail, .label = .label,
-                  .stat = stat_str, .join_fn = dplyr::anti_join,
-                  .join_type = "anti_join", .data_expr = data_expr,
-                  .y_name = y_name,
-                  .numeric_summary = .numeric_summary,
-                  .cols_include = .cols_include,
-                  .cols_exclude = .cols_exclude)
+  .join_tap_impl(
+    .data, y, ..., .trail = .trail, .label = .label, .stat = stat_name,
+    .join_fn = dplyr::anti_join, .join_type = "anti_join",
+    .data_expr = data_expr, .y_name = y_name,
+    .numeric_summary = .numeric_summary,
+    .cols_include = .cols_include, .cols_exclude = .cols_exclude
+  )
 }
 
 #' @rdname join_tap
 #' @export
 semi_join_tap <- function(.data, y, ..., .trail = NULL, .label = NULL,
-                           .stat = NULL, .numeric_summary = TRUE,
-                           .cols_include = NULL, .cols_exclude = NULL) {
+                          .stat = NULL, .numeric_summary = TRUE,
+                          .cols_include = NULL, .cols_exclude = NULL) {
   data_expr <- substitute(.data)
   y_name <- deparse1(substitute(y))
-  stat_quo <- rlang::enquo(.stat)
-  stat_str <- if (rlang::quo_is_null(stat_quo)) {
-    NULL
-  } else {
-    expr <- rlang::quo_get_expr(stat_quo)
-    if (is.character(expr)) expr else rlang::as_label(stat_quo)
-  }
+  stat_name <- .join_stat_name(rlang::enquo(.stat))
 
-  if (is.null(.trail)) {
-    return(.join_tap_no_trail(.data, y, ..., .label = .label, .stat = stat_str,
-                               .join_fn = dplyr::semi_join))
-  }
-
-  if (!inherits(.trail, "audit_trail")) {
-    cli::cli_abort("{.arg .trail} must be an {.cls audit_trail} object.")
-  }
-
-  force(.data)
-
-  .join_tap_impl(.data, y, ..., .trail = .trail, .label = .label,
-                  .stat = stat_str, .join_fn = dplyr::semi_join,
-                  .join_type = "semi_join", .data_expr = data_expr,
-                  .y_name = y_name,
-                  .numeric_summary = .numeric_summary,
-                  .cols_include = .cols_include,
-                  .cols_exclude = .cols_exclude)
+  .join_tap_impl(
+    .data, y, ..., .trail = .trail, .label = .label, .stat = stat_name,
+    .join_fn = dplyr::semi_join, .join_type = "semi_join",
+    .data_expr = data_expr, .y_name = y_name,
+    .numeric_summary = .numeric_summary,
+    .cols_include = .cols_include, .cols_exclude = .cols_exclude
+  )
 }
 
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
+# Capture a shared column name without evaluating a bare name in the caller.
+.join_stat_name <- function(stat) {
+  if (rlang::quo_is_null(stat)) return(NULL)
+  expr <- rlang::quo_get_expr(stat)
+  if (is.character(expr)) expr else rlang::as_label(stat)
+}
 
 #' Normalize `by` Into a Named Character Vector
 #'
@@ -353,10 +258,10 @@ semi_join_tap <- function(.data, y, ..., .trail = NULL, .label = NULL,
 #' Internal helper used by all six `*_join_tap()` functions. Handles
 #' diagnostics, snapshot creation, and trail recording.
 #'
-#' @param .data Data.frame (already forced by the caller).
+#' @param .data Left table.
 #' @param y Right table.
 #' @param ... Forwarded dplyr join arguments.
-#' @param .trail An audit_trail (validated by the caller).
+#' @param .trail An audit_trail or NULL.
 #' @param .label Label or NULL.
 #' @param .stat Stat column name or NULL.
 #' @param .join_fn The dplyr join function.
@@ -368,10 +273,20 @@ semi_join_tap <- function(.data, y, ..., .trail = NULL, .label = NULL,
 #'
 #' @noRd
 .join_tap_impl <- function(.data, y, ..., .trail, .label, .stat,
-                            .join_fn, .join_type, .data_expr, .y_name,
-                            .numeric_summary = TRUE,
-                            .cols_include = NULL, .cols_exclude = NULL) {
-  # Validate .data
+                           .join_fn, .join_type, .data_expr, .y_name,
+                           .numeric_summary = TRUE,
+                           .cols_include = NULL, .cols_exclude = NULL) {
+  if (is.null(.trail)) {
+    return(.join_tap_no_trail(.data, y, ..., .label = .label, .stat = .stat,
+                              .join_fn = .join_fn))
+  }
+  if (!inherits(.trail, "audit_trail")) {
+    cli::cli_abort("{.arg .trail} must be an {.cls audit_trail} object.",
+                   call = rlang::caller_env())
+  }
+
+  # Finish earlier taps in a nested pipe before reading any trail state.
+  force(.data)
   if (!is.data.frame(.data)) {
     cli::cli_abort(
       "{.arg .data} must be a data.frame or tibble, not {.cls {class(.data)}}."

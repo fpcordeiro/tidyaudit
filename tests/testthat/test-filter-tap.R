@@ -864,3 +864,39 @@ test_that("tap stats preserve small amounts and large signed integer sums", {
   expect_error(filter_tap(d, TRUE, .stat = x > 0, .trail = tr), "numeric vector")
   expect_length(tr$snapshots, 3L)
 })
+
+test_that("nested mixed taps record diagnostics and warn before appending", {
+  x <- data.frame(id = 1:4, g = c("b", "a", "b", "a"), amount = 1:4)
+  y <- data.frame(id = 1:4, amount = 11:14)
+  trail <- audit_trail()
+  warnings <- character()
+  seen <- integer()
+  out <- withCallingHandlers(
+    x |>
+      audit_tap(trail, "raw") |>
+      semi_join_tap(y, by = "id", .trail = trail, .stat = amount) |>
+      filter_out_tap(
+        amount > mean(amount), id > 0, .by = g, .stat = cumsum(amount),
+        .trail = trail, .quiet = TRUE, .warn_threshold = 0.25
+      ) |>
+      filter_tap(id == 1, .trail = trail, .quiet = TRUE, .warn_threshold = 0),
+    warning = function(w) {
+      warnings <<- c(warnings, cli::ansi_strip(conditionMessage(w)))
+      seen <<- c(seen, length(trail$snapshots))
+      invokeRestart("muffleWarning")
+    }
+  )
+  expect_identical(out$id, 1L)
+  expect_identical(warnings, c(
+    "Removed 50.0% of rows exceeds threshold (25.0%).",
+    "Dropped 50.0% of rows exceeds threshold (0.0%)."
+  ))
+  expect_identical(seen, 2:3)
+  expect_identical(trail$labels, c("raw", "semi_join_2", "filter_out_3", "filter_4"))
+  expect_identical(vapply(trail$snapshots, function(s) s$index, integer(1)), 1:4)
+  expect_identical(trail$snapshots[[3L]]$diagnostics, list(
+    filter_type = "drop", expr_label = "amount > mean(amount) & id > 0",
+    n_dropped = 2L, n_total = 4L, pct_dropped = 50, stat_dropped = 10,
+    stat_total = 13, stat_col = "cumsum(amount)", n_na_in_filter = 0L
+  ))
+})

@@ -92,51 +92,7 @@ validate_join <- function(x, y, by = NULL, stat = NULL, stat_x = NULL,
     cli::cli_abort("{.arg y} is missing key column{?s}: {.field {miss_y}}")
   }
 
-  # Resolve stat columns: stat_x/stat_y take precedence over stat
-  have_stat_x <- FALSE
-  have_stat_y <- FALSE
-  stat_col_x <- NULL
-  stat_col_y <- NULL
-
-  if (!is.null(stat_x) || !is.null(stat_y)) {
-    if (!is.null(stat_x)) {
-      if (!is.character(stat_x) || length(stat_x) != 1L) {
-        cli::cli_abort("{.arg stat_x} must be a single column name string.")
-      }
-      stat_col_x <- stat_x
-      have_stat_x <- TRUE
-    }
-    if (!is.null(stat_y)) {
-      if (!is.character(stat_y) || length(stat_y) != 1L) {
-        cli::cli_abort("{.arg stat_y} must be a single column name string.")
-      }
-      stat_col_y <- stat_y
-      have_stat_y <- TRUE
-    }
-  } else if (!is.null(stat)) {
-    if (!is.character(stat) || length(stat) != 1L) {
-      cli::cli_abort("{.arg stat} must be a single column name string.")
-    }
-    stat_col_x <- stat_col_y <- stat
-    have_stat_x <- have_stat_y <- TRUE
-  }
-
-  if (have_stat_x) {
-    if (!stat_col_x %in% names(x)) {
-      cli::cli_abort("Column {.field {stat_col_x}} not found in {.arg x}.")
-    }
-    if (!is.numeric(x[[stat_col_x]]) || !is.null(dim(x[[stat_col_x]]))) {
-      cli::cli_abort("Column {.field {stat_col_x}} in {.arg x} is not numeric or has dimensions.")
-    }
-  }
-  if (have_stat_y) {
-    if (!stat_col_y %in% names(y)) {
-      cli::cli_abort("Column {.field {stat_col_y}} not found in {.arg y}.")
-    }
-    if (!is.numeric(y[[stat_col_y]]) || !is.null(dim(y[[stat_col_y]]))) {
-      cli::cli_abort("Column {.field {stat_col_y}} in {.arg y} is not numeric or has dimensions.")
-    }
-  }
+  stat_cols <- .join_stat_columns(x, y, stat, stat_x, stat_y)
 
   # Row counts
   x_rows <- nrow(x)
@@ -168,20 +124,18 @@ validate_join <- function(x, y, by = NULL, stat = NULL, stat_x = NULL,
 
   # Stat diagnostics
   stat_info <- NULL
-  if (have_stat_x || have_stat_y) {
+  if (!is.null(stat_cols)) {
     stat_info <- list()
-
-    if (have_stat_x) {
-      stat_info$stat_col_x <- stat_col_x
+    if (!is.null(stat_cols$x)) {
+      stat_info$stat_col_x <- stat_cols$x
       stat_info$x <- .join_stat(
-        x, stat_col_x, by_x, py$counts, by_y, count_name, na_matches
+        x, stat_cols$x, by_x, py$counts, by_y, count_name, na_matches
       )
     }
-
-    if (have_stat_y) {
-      stat_info$stat_col_y <- stat_col_y
+    if (!is.null(stat_cols$y)) {
+      stat_info$stat_col_y <- stat_cols$y
       stat_info$y <- .join_stat(
-        y, stat_col_y, by_y, px$counts, by_x, count_name, na_matches
+        y, stat_cols$y, by_y, px$counts, by_x, count_name, na_matches
       )
     }
   }
@@ -270,6 +224,46 @@ validate_join <- function(x, y, by = NULL, stat = NULL, stat_x = NULL,
     na_matches = na_matches
   )
   structure(out, class = c("validate_join", "list"))
+}
+
+# A side-specific request takes precedence without forcing the shared stat.
+# Check the argument shapes before looking up any columns on either side.
+.join_stat_columns <- function(x, y, stat, stat_x, stat_y) {
+  error_call <- rlang::caller_env()
+  check_name <- function(value, arg) {
+    if (!is.null(value) && (!is.character(value) || length(value) != 1L)) {
+      cli::cli_abort("{.arg {arg}} must be a single column name string.",
+                     call = error_call)
+    }
+  }
+
+  if (is.null(stat_x) && is.null(stat_y)) {
+    if (is.null(stat)) return(NULL)
+    check_name(stat, "stat")
+    columns <- list(x = stat, y = stat)
+  } else {
+    check_name(stat_x, "stat_x")
+    check_name(stat_y, "stat_y")
+    columns <- list(x = stat_x, y = stat_y)
+  }
+
+  for (side in names(columns)) {
+    column <- columns[[side]]
+    if (is.null(column)) next
+    data <- if (side == "x") x else y
+    if (!column %in% names(data)) {
+      cli::cli_abort("Column {.field {column}} not found in {.arg {side}}.",
+                     call = error_call)
+    }
+    if (!is.numeric(data[[column]]) || !is.null(dim(data[[column]]))) {
+      cli::cli_abort(
+        paste0("Column {.field {column}} in {.arg {side}} is not numeric ",
+               "or has dimensions."),
+        call = error_call
+      )
+    }
+  }
+  columns
 }
 
 # The other side has one positive count per key. Looking it up on the input

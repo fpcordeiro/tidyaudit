@@ -267,12 +267,6 @@ filter_out_tap <- function(.data, ..., .by = NULL, .preserve = FALSE,
                                     .stat_quo)
   result <- filtered$result
 
-  # Compute diagnostics
-  n_total <- nrow(.data)
-  n_result <- nrow(result)
-  n_dropped <- n_total - n_result
-  pct_dropped <- if (n_total > 0L) 100 * n_dropped / n_total else 0
-
   # Build snapshot
   index <- length(.trail$snapshots) + 1L
   if (is.null(.label)) {
@@ -297,9 +291,9 @@ filter_out_tap <- function(.data, ..., .by = NULL, .preserve = FALSE,
   snap$diagnostics <- list(
     filter_type    = .filter_type,
     expr_label     = expr_lab,
-    n_dropped      = n_dropped,
-    n_total        = n_total,
-    pct_dropped    = pct_dropped,
+    n_dropped      = filtered$n_dropped,
+    n_total        = filtered$n_total,
+    pct_dropped    = filtered$pct_dropped,
     stat_dropped   = filtered$stat_dropped,
     stat_total     = filtered$stat_total,
     stat_col       = filtered$stat_col,
@@ -319,29 +313,20 @@ filter_out_tap <- function(.data, ..., .by = NULL, .preserve = FALSE,
     cli::cli_alert_info(
       "{tap_name_local}: {expr_lab}"
     )
-    cli::cli_text(
-      "  {action_local} {format(n_dropped, big.mark = ',')} of {format(n_total, big.mark = ',')} rows ({sprintf('%.1f%%', pct_dropped)})"
-    )
+    cli::cli_text(paste0(
+      "  {action_local} {format(filtered$n_dropped, big.mark = ',')} of ",
+      "{format(filtered$n_total, big.mark = ',')} rows ",
+      "({sprintf('%.1f%%', filtered$pct_dropped)})"
+    ))
     if (!is.null(filtered$stat_col)) {
-      stat_col_local <- filtered$stat_col
-      stat_dropped <- filtered$stat_dropped
-      stat_total <- filtered$stat_total
-      cli::cli_text(
-        "  Stat {stat_col_local}: {tolower(action_local)} {format(stat_dropped, big.mark = ',', scientific = FALSE)} of {format(stat_total, big.mark = ',', scientific = FALSE)}"
-      )
+      cli::cli_text(paste0(
+        "  Stat {filtered$stat_col}: {tolower(action_local)} ",
+        "{format(filtered$stat_dropped, big.mark = ',', scientific = FALSE)} ",
+        "of {format(filtered$stat_total, big.mark = ',', scientific = FALSE)}"
+      ))
     }
   }
-
-  # Warn if threshold exceeded
-  if (!is.null(.warn_threshold)) {
-    share_drop <- if (n_total > 0L) n_dropped / n_total else NA_real_
-    if (!is.na(share_drop) && share_drop > .warn_threshold) {
-      action_local <- .action
-      cli::cli_warn(
-        "{action_local} {sprintf('%.1f%%', 100 * share_drop)} of rows exceeds threshold ({sprintf('%.1f%%', 100 * .warn_threshold)})."
-      )
-    }
-  }
+  .warn_filter_threshold(filtered, .warn_threshold, .action)
 
   # Append to trail
   .trail$snapshots[[index]] <- snap

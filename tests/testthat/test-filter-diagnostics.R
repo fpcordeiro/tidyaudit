@@ -324,3 +324,27 @@ test_that("filter stats reject methods that bypass the row selection", {
   expect_error(filter_keep(d, x > 1, .stat = x, .quiet = TRUE), "does not support")
   expect_identical(filter_drop(d, .stat = x, .quiet = TRUE), d)
 })
+
+test_that("grouped filter messages and quiet thresholds retain their precision", {
+  d <- data.frame(g = c("b", "a", "b", "a"), x = 1:4)
+  for (fun in list(filter_keep, filter_drop)) {
+    keep <- identical(fun, filter_keep)
+    out <- capture.output(
+      result <- fun(d, x > mean(x), x > 0, .by = g, .stat = cumsum(x)),
+      type = "message"
+    )
+    expect_identical(result$x, if (keep) 3:4 else 1:2)
+    expect_identical(cli::ansi_strip(out), c(
+      if (keep) "filter_keep(d, x > mean(x), x > 0)" else
+        "filter_drop(d, x > mean(x), x > 0)",
+      "Dropped 2 of 4 rows (50.00%).",
+      if (keep) "Dropped 3 of 13 for cumsum(x) (23.08%)." else
+        "Dropped 10 of 13 for cumsum(x) (76.92%)."
+    ))
+    expect_silent(fun(d, x > 2, .quiet = TRUE, .warn_threshold = 0.5))
+    expect_warning(
+      fun(d, x > 2, .quiet = TRUE, .warn_threshold = 0.25),
+      "Dropped 50.0% of rows exceeds threshold (25.0%).", fixed = TRUE
+    )
+  }
+})

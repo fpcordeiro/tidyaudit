@@ -73,7 +73,8 @@ An S3 object of class `validate_var_rel` containing:
 
 ## Details
 
-Only accepts variables of type character, integer, or factor. Numeric
+Checks the entire table regardless of grouping. Accepts character and
+integer variables, and factors including ordered factors. Numeric
 (double) variables are not allowed due to floating-point comparison
 issues.
 

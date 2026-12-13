@@ -93,6 +93,13 @@ The output is an interactive flow diagram with clickable nodes and
 edges, light/dark theme toggle, and embedded JSON export. No server or
 internet required.
 
+Click a
+[`tab_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/tab_tap.md)
+step to inspect its frequency table or crosstab. Use
+`write_trail(trail, "orders.json", format = "json")` to save the same
+numeric diagnostics and tabulations for use in another tool. Choose RDS
+when custom results need to retain their exact R classes.
+
 ![audit_export demo](reference/figures/audit_export_readme.gif)
 
 audit_export demo
@@ -115,6 +122,14 @@ trail <- audit_record({
 })
 
 audit_export(trail)   # tabular report + per-object lineage graph
+```
+
+For a larger sourceable script with imperfect retail records, cleaning,
+validation, joins, pivots, and grouped outputs, see:
+
+``` r
+
+system.file("examples", "audited-retail-wrangling.R", package = "tidyaudit")
 ```
 
 Capture is **top-level statement lineage**: each statement becomes a
@@ -211,6 +226,21 @@ you ask in the console before, during, and after building a pipeline.
 - [`tab()`](https://fpcordeiro.github.io/tidyaudit/reference/tab.md) —
   frequency tables and crosstabulations with sorting, cutoffs, and
   weighting
+
+To display a comparison and save the same report as plain text, supply
+`file`. Assign the result to save quietly and inspect it later.
+
+``` r
+
+compare_tables(before, after, key_cols = "id", file = "comparison.txt")
+result <- compare_tables(before, after, key_cols = "id",
+                         file = "comparison-full.txt", show_n = Inf)
+```
+
+For large comparisons, `top_n = 5` keeps five changes per column while
+preserving the full counts. Set `max_pairs = 1e6` to stop before
+duplicate keys expand the comparison beyond one million matched row
+pairs.
 
 ## Installation
 

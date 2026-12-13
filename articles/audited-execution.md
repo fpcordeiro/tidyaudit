@@ -26,8 +26,8 @@ trail <- audit_record({
 
 trail
 #> 
-#> ── Audit Trail: "trail_20260627_130919" ────────────────────────────────────────
-#> Created: 2026-06-27 13:09:19
+#> ── Audit Trail: "trail_20261213_031030" ────────────────────────────────────────
+#> Created: 2026-12-13 03:10:30
 #> Snapshots: 4
 #> 
 #>   #  Label   Rows  Cols  NAs  Type
@@ -87,8 +87,8 @@ writeLines(c(
 strail <- audit_source(script)
 strail
 #> 
-#> ── Audit Trail: "file1c273284b1d5.R" ───────────────────────────────────────────
-#> Created: 2026-06-27 13:09:19
+#> ── Audit Trail: "file1f2252ce0639.R" ───────────────────────────────────────────
+#> Created: 2026-12-13 03:10:30
 #> Snapshots: 3
 #> 
 #>   #  Label  Rows  Cols  NAs  Type
@@ -96,6 +96,15 @@ strail
 #>   1  raw      32    11    0  tap 
 #>   2  clean    14    11    0  tap 
 #>   3  agg       1     2    0  tap
+```
+
+A larger sourceable example is installed with the package:
+
+``` r
+
+script <- system.file("examples", "audited-retail-wrangling.R",
+                      package = "tidyaudit")
+trail <- audit_source(script, name = "retail_wrangling")
 ```
 
 > **Note on
@@ -200,7 +209,7 @@ str(s$evidence)
 #>  $ level      : chr "column_hash"
 #>  $ sample     : chr "all rows and columns"
 #>  $ salt_policy: chr "per-run (clock + PID); not privacy-preserving"
-#>  $ hash       : chr "8b4333a501d8bcc000d6917ee066ae63"
+#>  $ hash       : chr "9b786d9f9addafac3a921c67f90ee2f5"
 ```
 
 Hashes use a per-run salt and are **not** a privacy guarantee — unsalted

@@ -2,7 +2,9 @@
 
 Creates a comprehensive summary of all columns in a data.frame,
 including type, missing values, descriptive statistics, and example
-values.
+values. See
+[`summarize_column()`](https://fpcordeiro.github.io/tidyaudit/reference/summarize_column.md)
+for the treatment of structured and empty columns.
 
 ## Usage
 
@@ -23,7 +25,11 @@ get_summary_table(.data, cols = NULL)
 
 ## Value
 
-A data.frame with one row per column containing summary statistics.
+A data.frame with a `variable` column and all the character fields
+returned by
+[`summarize_column()`](https://fpcordeiro.github.io/tidyaudit/reference/summarize_column.md).
+There is one row per selected column. With no columns the same fields
+are returned with zero rows.
 
 ## See also
 

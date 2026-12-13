@@ -3,7 +3,10 @@
 Audits a character vector for common data quality issues including
 missing values, empty strings, whitespace problems, non-ASCII
 characters, and case inconsistencies. Requires the stringi package (in
-Suggests).
+Suggests). Case comparisons use
+[`stringi::stri_trans_tolower()`](https://rdrr.io/pkg/stringi/man/stri_trans_casemap.html)
+with stringi's current locale. Whitespace is retained when comparing
+nonblank strings.
 
 ## Usage
 

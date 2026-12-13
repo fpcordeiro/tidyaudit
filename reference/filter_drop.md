@@ -2,7 +2,11 @@
 
 Filters a data.frame or tibble by DROPPING rows where the conditions are
 TRUE, while reporting statistics about dropped rows and optionally the
-sum of a statistic column that was dropped.
+sum of a statistic column that was dropped. With no conditions,
+including an empty spliced list, this returns the input unchanged. The
+underlying
+[`dplyr::filter_out()`](https://dplyr.tidyverse.org/reference/filter.html)
+drops all rows when called without conditions.
 
 ## Usage
 
@@ -10,7 +14,15 @@ sum of a statistic column that was dropped.
 filter_drop(.data, ...)
 
 # S3 method for class 'data.frame'
-filter_drop(.data, ..., .stat = NULL, .quiet = FALSE, .warn_threshold = NULL)
+filter_drop(
+  .data,
+  ...,
+  .by = NULL,
+  .preserve = FALSE,
+  .stat = NULL,
+  .quiet = FALSE,
+  .warn_threshold = NULL
+)
 ```
 
 ## Arguments
@@ -24,10 +36,25 @@ filter_drop(.data, ..., .stat = NULL, .quiet = FALSE, .warn_threshold = NULL)
   Filter conditions specifying rows to DROP, evaluated in the context of
   `.data` using tidy evaluation.
 
+- .by:
+
+  Optional tidy selection of columns to group by for this filter only,
+  as in
+  [`dplyr::filter()`](https://dplyr.tidyverse.org/reference/filter.html).
+
+- .preserve:
+
+  Keep existing groups even when a group has no rows left. Cannot be
+  `TRUE` with `.by`.
+
 - .stat:
 
-  An unquoted column or expression to total, e.g., `amount`,
-  `price * qty`. Reports the amount dropped and its share of the total.
+  An unquoted numeric column or expression giving each input row's
+  contribution, e.g., `amount` or `price * qty`. Evaluated once on the
+  original rows after the filter conditions, separately for each group
+  (including `.by`). Supply a numeric vector with one value per row or a
+  scalar to repeat within the group. Missing contributions are omitted.
+  A zero total gives an unavailable dropped percentage.
 
 - .quiet:
 

@@ -58,7 +58,7 @@ Print the trail to see the full timeline:
 print(trail)
 #> 
 #> ── Audit Trail: "order_pipeline" ───────────────────────────────────────────────
-#> Created: 2026-06-27 13:09:26
+#> Created: 2026-12-13 03:10:36
 #> Snapshots: 3
 #> 
 #>   #  Label          Rows  Cols  NAs  Type
@@ -114,7 +114,7 @@ result2 <- orders |>
 print(trail2)
 #> 
 #> ── Audit Trail: "join_pipeline" ────────────────────────────────────────────────
-#> Created: 2026-06-27 13:09:26
+#> Created: 2026-12-13 03:10:36
 #> Snapshots: 2
 #> 
 #>   #  Label        Rows  Cols  NAs  Type                                
@@ -166,7 +166,7 @@ result3 <- orders |>
 print(trail3)
 #> 
 #> ── Audit Trail: "filter_pipeline" ──────────────────────────────────────────────
-#> Created: 2026-06-27 13:09:26
+#> Created: 2026-12-13 03:10:37
 #> Snapshots: 3
 #> 
 #>   #  Label          Rows  Cols  NAs  Type                          
@@ -182,10 +182,11 @@ print(trail3)
 #>   complete_only  high_value       -8     =    =
 ```
 
-The `.stat` argument is the feature that makes filter taps indispensable
-for financial and business pipelines: it tracks how much of a numeric
-column was removed at each step. You can see not just that you dropped 4
-rows, but that those rows represented a specific dollar amount.
+The `.stat` argument tracks the amount associated with the rows removed
+at each step. The expression is evaluated once on the input to that
+step, once per group for grouped data or `.by`. A scalar contributes the
+same amount to every row in its group. Missing contributions are omitted
+from the sum.
 
 [`filter_out_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/filter_tap.md)
 works the same way but drops matching rows (the inverse).
@@ -230,11 +231,11 @@ prints the complete trail summary plus all consecutive diffs in one call
 
 audit_report(trail3)
 #> ── Audit Report: "filter_pipeline" ─────────────────────────────────────────────
-#> Created: 2026-06-27 13:09:26
+#> Created: 2026-12-13 03:10:37
 #> Total snapshots: 3
 #> 
 #> ── Audit Trail: "filter_pipeline" ──────────────────────────────────────────────
-#> Created: 2026-06-27 13:09:26
+#> Created: 2026-12-13 03:10:37
 #> Snapshots: 3
 #> 
 #>   #  Label          Rows  Cols  NAs  Type                          
@@ -335,7 +336,7 @@ row:
 print(trail4)
 #> 
 #> ── Audit Trail: "custom_example" ───────────────────────────────────────────────
-#> Created: 2026-06-27 13:09:26
+#> Created: 2026-12-13 03:10:37
 #> Snapshots: 2
 #> 
 #>   #  Label          Rows  Cols  NAs  Type
@@ -368,7 +369,7 @@ To suppress annotations and display only the main table:
 print(trail4, show_custom = FALSE)
 #> 
 #> ── Audit Trail: "custom_example" ───────────────────────────────────────────────
-#> Created: 2026-06-27 13:09:26
+#> Created: 2026-12-13 03:10:37
 #> Snapshots: 2
 #> 
 #>   #  Label          Rows  Cols  NAs  Type
@@ -411,7 +412,7 @@ wide_data |>
 print(trail_ctrl)
 #> 
 #> ── Audit Trail: "snapshot_controls" ────────────────────────────────────────────
-#> Created: 2026-06-27 13:09:27
+#> Created: 2026-12-13 03:10:37
 #> Snapshots: 2
 #> 
 #>   #  Label          Rows  Cols  NAs  Type
@@ -483,7 +484,7 @@ result_tab <- orders |>
 print(trail_tab)
 #> 
 #> ── Audit Trail: "tab_pipeline" ─────────────────────────────────────────────────
-#> Created: 2026-06-27 13:09:27
+#> Created: 2026-12-13 03:10:37
 #> Snapshots: 2
 #> 
 #>   #  Label          Rows  Cols  NAs  Type
@@ -499,10 +500,12 @@ print(trail_tab)
 #>   status_dist  customer_dist    -8     =    =
 ```
 
+Use `audit_report(trail_tab)` to print the stored tables. Click a step
+in the HTML report to inspect its tabulation and the upstream pipeline.
+
 ## Standalone mode
 
-All tap functions work without a trail. When `.trail = NULL` (the
-default):
+Join and filter taps support standalone use with `.trail = NULL`.
 
 - **No diagnostic args**: behaves like the plain dplyr function
 - **With `.stat` or `.warn_threshold`**: runs diagnostics and prints
@@ -539,7 +542,7 @@ trail_list <- trail_to_list(trail3)
 str(trail_list, max.level = 2)
 #> List of 6
 #>  $ name       : chr "filter_pipeline"
-#>  $ created_at : chr "2026-06-27T13:09:26Z"
+#>  $ created_at : chr "2026-12-13T03:10:37Z"
 #>  $ n_snapshots: int 3
 #>  $ snapshots  :List of 3
 #>   ..$ raw          :List of 26
@@ -552,9 +555,9 @@ str(trail_list, max.level = 2)
 trail_df <- trail_to_df(trail3)
 print(trail_df)
 #>   index         label   type           timestamp nrow ncol total_nas
-#> 1     1           raw    tap 2026-06-27 13:09:26   20    4         0
-#> 2     2 complete_only filter 2026-06-27 13:09:26   12    4         0
-#> 3     3    high_value filter 2026-06-27 13:09:26    4    4         0
+#> 1     1           raw    tap 2026-12-13 03:10:37   20    4         0
+#> 2     2 complete_only filter 2026-12-13 03:10:37   12    4         0
+#> 3     3    high_value filter 2026-12-13 03:10:37    4    4         0
 #>    all_columns       schema numeric_summary      changes  diagnostics custom
 #> 1 id, cust.... c("id", ....    c("id", ....                                 
 #> 2 id, cust.... c("id", ....    c("id", .... -8, 0, 0.... keep, st....       
@@ -581,7 +584,7 @@ restored <- read_trail(tmp_rds)
 print(restored)
 #> 
 #> ── Audit Trail: "filter_pipeline" ──────────────────────────────────────────────
-#> Created: 2026-06-27 13:09:26
+#> Created: 2026-12-13 03:10:37
 #> Snapshots: 3
 #> 
 #>   #  Label          Rows  Cols  NAs  Type                          
@@ -597,13 +600,33 @@ print(restored)
 #>   complete_only  high_value       -8     =    =
 ```
 
-JSON format is available for interoperability with other tools (requires
-jsonlite):
+Use JSON to exchange data with other tools. The JSON file and the HTML
+report use the same numeric precision. Missing numbers are written as
+`null`. Infinite values and NaN are written as `"Inf"`, `"-Inf"` and
+`"NaN"` so
+[`read_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/read_trail.md)
+can restore them. The jsonlite package is required.
 
 ``` r
 
 tmp_json <- tempfile(fileext = ".json")
 write_trail(trail3, tmp_json, format = "json")
+restored_json <- read_trail(tmp_json)
+```
+
+JSON also preserves the counts and labels needed to work with a saved
+tabulation. Use RDS for custom functions that return other R classes.
+
+``` r
+
+tab_file <- tempfile(fileext = ".json")
+write_trail(trail_tab, tab_file, format = "json")
+saved_tabs <- read_trail(tab_file)
+as.data.frame(saved_tabs$snapshots[[1]]$custom[["tab(status)"]])
+#>       Value Freq Percent Cum_Percent
+#> 1 cancelled    4      20          20
+#> 2  complete   12      60          80
+#> 3   pending    4      20         100
 ```
 
 ### HTML visualization

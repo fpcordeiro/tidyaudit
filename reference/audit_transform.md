@@ -1,8 +1,7 @@
 # Audit a Vector Transformation
 
 Applies a transformation function to a vector and reports what changed.
-Works with any vector type: character, numeric, Date/POSIXct, factor, or
-logical. Diagnostics are adapted to the detected input type.
+Diagnostics are adapted to the detected input type.
 
 ## Usage
 
@@ -22,14 +21,16 @@ print(x, ...)
 
 - x:
 
-  Vector to transform. Accepted types: character, numeric, Date,
-  POSIXct, factor, or logical.
+  A character, numeric, Date, POSIXct, factor, or logical vector without
+  dimensions.
 
 - clean_fn:
 
   A function applied to `x` that returns a vector of the same length,
   **or** a pre-computed vector of the same length (used directly as the
-  transformation result).
+  transformation result). The result must have the same type as `x`,
+  allowing conversions between integers and doubles and between factors
+  and character vectors.
 
 - name:
 
@@ -38,8 +39,9 @@ print(x, ...)
 
 - .tolerance:
 
-  Numeric tolerance used for the "changed beyond tolerance" diagnostic
-  (numeric type only). Defaults to `sqrt(.Machine$double.eps)`.
+  A single finite, nonnegative number used for the "changed beyond
+  tolerance" diagnostic (numeric type only). Defaults to
+  `sqrt(.Machine$double.eps)`.
 
 - ...:
 
@@ -98,6 +100,16 @@ An S3 object of class `audit_transform` containing:
 - cleaned:
 
   The transformed vector, retaining its type
+
+## Details
+
+Numeric `mean_abs_delta` averages absolute differences over changed
+pairs with both values present. It is zero for unchanged input and
+`NA_real_` when all changes are transitions to or from missing values.
+
+Factor comparisons use labels, including an explicit `NA` level, which
+is distinct from a missing code. The `is_missing` column of each level
+count table identifies the row for missing codes.
 
 ## See also
 

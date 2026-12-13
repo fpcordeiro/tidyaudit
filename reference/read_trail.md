@@ -30,7 +30,9 @@ read_trail(file, format = NULL)
 
 A reconstructed
 [`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md)
-object with all S3 classes restored.
+object. JSON restores built-in snapshots and tabulations, including
+older files with missing numbers encoded as strings. Use RDS for exact R
+classes in custom diagnostics.
 
 ## See also
 
@@ -53,7 +55,7 @@ restored <- read_trail(tmp)
 print(restored)
 #> 
 #> ── Audit Trail: "example" ──────────────────────────────────────────────────────
-#> Created: 2026-06-27 13:09:15
+#> Created: 2026-12-13 03:10:27
 #> Snapshots: 1
 #> 
 #>   #  Label  Rows  Cols  NAs  Type

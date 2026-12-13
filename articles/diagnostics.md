@@ -63,6 +63,12 @@ validate_join(orders, customers, by = "id")
 #> Duplicates: orders=yes customers=no
 ```
 
+By default, two missing keys match, as they do in dplyr. Set
+`na_matches = "never"` when a missing value in any key column should
+prevent a match. The join taps use the same setting for the join, match
+rates and matched statistics. Key checks and join diagnostics consider
+the whole table, even when the input is grouped.
+
 ### Different key names
 
 When the key columns have different names, use a named vector:
@@ -177,7 +183,7 @@ validate_primary_keys(df, "id")
 #> 
 #> Duplicate keys (showing up to 10):
 #>   id n
-#> 1  3 2
+#> 3  3 2
 
 # Composite key -- unique
 validate_primary_keys(df, c("id", "group"))
@@ -231,15 +237,17 @@ You have yesterday’s extract and today’s extract. Or the data before
 your transformation and after. What’s different?
 
 [`compare_tables()`](https://fpcordeiro.github.io/tidyaudit/reference/compare_tables.md)
-compares two data frames by examining columns, row counts, key overlap,
-and numeric discrepancies:
+checks columns, row counts, key overlap and changes in values. Pass a
+path to `file` to save a plain UTF-8 copy of the report displayed in the
+console.
 
 ``` r
 
 before <- data.frame(id = 1:5, value = c(10.0, 20.0, 30.0, 40.0, 50.0))
 after  <- data.frame(id = 1:5, value = c(10.0, 22.5, 30.0, 40.0, 55.0))
 
-compare_tables(before, after)
+report <- tempfile(fileext = ".txt")
+compare_tables(before, after, key_cols = "id", file = report)
 #> 
 #> ── Table Comparison: before vs after ───────────────────────────────────────────
 #> 1. Row counts
@@ -254,7 +262,7 @@ compare_tables(before, after)
 #> Type mismatches: 0
 #> 
 #> 3. Key columns
-#> Key columns: id (auto-detected)
+#> Key columns: id
 #> Distinct combos in before: 5
 #> Distinct combos in after: 5
 #> Primary key in before: yes
@@ -284,6 +292,84 @@ compare_tables(before, after)
 #> 6. Categorical discrepancies
 #> No categorical discrepancies found.
 ```
+
+Assigning the result writes the file quietly. The default replaces the
+file. Use `append = TRUE` to add a report to the end of an existing
+file.
+
+``` r
+
+comparison <- compare_tables(before, after, key_cols = "id",
+                             file = report, append = TRUE, show_n = Inf)
+```
+
+The result remembers the display limit. Printing it again leaves the
+original file untouched. You can override the limit or export the same
+comparison to another path without rerunning the comparison.
+
+``` r
+
+print(comparison, show_n = 1L)
+#> 
+#> ── Table Comparison: before vs after ───────────────────────────────────────────
+#> 1. Row counts
+#> before: 5 rows
+#> after: 5 rows
+#> Difference: =
+#> 
+#> 2. Column names
+#> Matching columns: 2
+#> Only in before: 0
+#> Only in after: 0
+#> Type mismatches: 0
+#> 
+#> 3. Key columns
+#> Key columns: id
+#> Distinct combos in before: 5
+#> Distinct combos in after: 5
+#> Primary key in before: yes
+#> Primary key in after: yes
+#> 
+#> 4. Row matching
+#> Only in before: 0
+#> Only in after: 0
+#> Matched, no discrepancies: 3 (60%)
+#> Matched, with discrepancies: 2 (40%)
+#> Total cell discrepancies: 2 (2 numeric, 0 categorical)
+#> 
+#> 5. Numeric discrepancies (absolute differences)
+#> Compared after merging on keys.
+#> Rows matched: 5
+#> 
+#>     Column  N  Min  Q25  Median  Q75  Max  >tol
+#>     ──────  ─  ───  ───  ──────  ───  ───  ────
+#>     value   5    0    0       0  2.5    5     2
+#> 
+#> Top discrepancies:
+#>     id  column  value_x  value_y  abs_diff  pct_diff
+#>     ──  ──────  ───────  ───────  ────────  ────────
+#>     5   value        50       55         5      9.1%
+#> ... and 1 more
+#> 
+#> 6. Categorical discrepancies
+#> No categorical discrepancies found.
+print(comparison, file = tempfile(fileext = ".txt"))
+```
+
+`show_n` controls the number of rows printed in each section. `Inf`
+shows everything retained by
+[`compare_tables()`](https://fpcordeiro.github.io/tidyaudit/reference/compare_tables.md).
+Its `top_n` argument limits the number of discrepancies stored per
+column and unmatched keys per side. Missing keys appear as `<NA>`. Use
+`as.data.frame(comparison)` for the stored discrepancies with typed key
+columns, even when there are zero rows. Keys that share a name with a
+result field receive a numeric suffix.
+
+To control the size of a comparison, set `max_pairs`. For example, a key
+that occurs 300 times in each table produces 90,000 matched row pairs.
+Setting `max_pairs = 50000` stops that comparison before expanding the
+matches or writing a report. The default is unlimited. A small `top_n`
+still lets you count all changes while keeping just a few details.
 
 ## Filter with visibility
 
@@ -316,6 +402,23 @@ result <- filter_keep(sales, amount > 100, .stat = amount)
 #> Dropped 220 of 7,670 for amount (2.87%).
 ```
 
+Each row contributes the value of `.stat` on the original input. For
+example, the cumulative costs below are 10, 30 and 85. Removing the
+first row drops 10 out of a total of 125. The remaining rows keep their
+original contributions.
+
+``` r
+
+costs <- data.frame(cost = c(10, 20, 55))
+filter_keep(costs, cost > 10, .stat = cumsum(cost))
+#> filter_keep(costs, cost > 10)
+#> Dropped 1 of 3 rows (33.33%).
+#> Dropped 10 of 125 for cumsum(cost) (8.00%).
+#>   cost
+#> 1   20
+#> 2   55
+```
+
 ### filter_drop
 
 Drops rows where the condition is `TRUE` (the inverse):
@@ -326,6 +429,25 @@ result2 <- filter_drop(sales, status == "suspect", .stat = amount)
 #> filter_drop(sales, status == "suspect")
 #> Dropped 5 of 10 rows (50.00%).
 #> Dropped 220 of 7,670 for amount (2.87%).
+```
+
+Use `.by` for a single grouped filter or `.preserve = TRUE` to retain
+empty groups on an already grouped input. The filter taps accept the
+same controls. With no conditions, all four functions keep every row.
+This differs from calling
+[`dplyr::filter_out()`](https://dplyr.tidyverse.org/reference/filter.html)
+without conditions, which removes every row.
+
+``` r
+
+filter_keep(sales, amount > mean(amount), .by = status)
+#> filter_keep(sales, amount > mean(amount))
+#> Dropped 6 of 10 rows (60.00%).
+#>   id amount  status
+#> 1  4     80 suspect
+#> 2  5   3000   valid
+#> 3  9   2000   valid
+#> 4 10     60 suspect
 ```
 
 ### Warning thresholds
@@ -425,6 +547,13 @@ get_summary_table(messy)
 #> 4        C
 ```
 
+For a matrix, array or nested data frame column, one missing component
+makes that row missing. A list column counts `NULL` and scalar `NA` or
+`NaN` elements as missing. Structured columns report their type, number
+of distinct nonmissing observations, missing count and share.
+Scalar-only metrics are left unavailable. An empty column has a missing
+share of zero.
+
 ## Frequency tables
 
 Base R’s [`table()`](https://rdrr.io/r/base/table.html) gives you raw
@@ -521,6 +650,17 @@ tab(mtcars, cyl, gear, .display = "row_pct")
 #>   Total     15     12      5     32
 ```
 
+With `.na = "include"`, a row still contributes to the table if either
+variable is missing. Use `.na = "only"` to inspect just those rows. A
+two-way cutoff ranks the nonmissing row categories using all retained
+observations and keeps the missing row separate. If a literal category
+such as `"Total"` collides with a generated label, the result’s
+`label_map` identifies the original values and the generated labels.
+
+The cutoff limits rows only. A crosstab with more than 50 column
+categories still warns and reports the number of cells it will allocate.
+Group the column categories first if you need a smaller table.
+
 ### Weighted tabulation
 
 ``` r
@@ -577,6 +717,9 @@ diagnose_strings(firms)
 #>  apple          3 Apple, APPLE, apple
 ```
 
+Case groups use the current stringi locale. Leading and trailing spaces
+remain significant when comparing nonblank strings.
+
 ## Audit your transformations
 
 You’re about to apply [`trimws()`](https://rdrr.io/r/base/trimws.html)
@@ -593,6 +736,13 @@ vector type and computes type-appropriate diagnostics:
 - **Factor**: level remapping (gained/lost levels)
 - **Logical**: TRUE/FALSE/NA balance shift
 - **Character**: string-level before/after comparison
+
+The output vector must have the same length and a compatible type.
+Integer and double vectors may be compared with each other, as may
+factors and character vectors. An explicit NA factor level is distinct
+from a missing code. Numeric tolerances must be finite and nonnegative.
+If all changes are transitions to or from missing values, the mean
+absolute change is unavailable.
 
 ### Character vectors
 
@@ -726,8 +876,7 @@ audit_transform(sizes, function(f) {
 })
 #> 
 #> ── Transformation Audit [factor]: sizes ────────────────────────────────────────
-#> Function: function(f) {, levels(f)[levels(f) %in% c("XL", "XXL")] <- "XL+", f,
-#> and }
+#> Function: function(f) { levels(f)[levels(f) %in% c("XL", "XXL")] <- "XL+" f }
 #> 
 #>   Metric                       Value
 #>   ──────────────  ──────────────────
@@ -744,13 +893,13 @@ audit_transform(sizes, function(f) {
 #> Level counts (before | after):
 #>   Level  Before  After
 #>   ─────  ──────  ─────
-#>   <NA>        0      0
 #>   L           1      1
 #>   M           2      2
 #>   S           2      2
 #>   XL          1      0
 #>   XL+         0      2
 #>   XXL         1      0
+#>   <NA>        0      0
 #> 
 #> Examples of changes (showing 2 of 2):
 #>  before after

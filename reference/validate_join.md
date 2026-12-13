@@ -4,12 +4,24 @@ Analyzes a potential join between two data.frames or tibbles without
 performing the full join. Reports relationship type (one-to-one,
 one-to-many, etc.), match rates, duplicate keys, and unmatched rows.
 Optionally tracks a numeric statistic column through the join to
-quantify impact.
+quantify impact. Diagnostics cover all rows in both tables regardless of
+grouping. Each input row contributes once to its table's matched or
+unmatched sum, even when the other table has duplicate keys. Missing
+statistic values are omitted. A zero total gives an unavailable match
+percentage.
 
 ## Usage
 
 ``` r
-validate_join(x, y, by = NULL, stat = NULL, stat_x = NULL, stat_y = NULL)
+validate_join(
+  x,
+  y,
+  by = NULL,
+  stat = NULL,
+  stat_x = NULL,
+  stat_y = NULL,
+  na_matches = c("na", "never")
+)
 
 # S3 method for class 'validate_join'
 print(x, ...)
@@ -47,6 +59,13 @@ summary(object, ...)
 
   Optional column name (string) for a numeric statistic in `y`.
 
+- na_matches:
+
+  How to match missing keys, as in
+  [`dplyr::left_join()`](https://dplyr.tidyverse.org/reference/mutate-joins.html).
+  The default `"na"` matches two `NA` values or two `NaN` values. With
+  `"never"`, rows missing any key component cannot match.
+
 - ...:
 
   Additional arguments (currently unused).
@@ -67,6 +86,10 @@ An S3 object of class `validate_join` containing:
 
   Key columns used for the join
 
+- na_matches:
+
+  The missing-key policy used for counts and statistics
+
 - counts:
 
   List with row counts, match rates, and overlap statistics
@@ -78,7 +101,9 @@ An S3 object of class `validate_join` containing:
 
 - duplicates:
 
-  List with duplicate key information for each table
+  List with duplicate key information for each table. Count columns use
+  `N`, `NN`, etc. to avoid overwriting keys, with suffixes `.x` and `.y`
+  in the unmatched key tables.
 
 - summary_table:
 

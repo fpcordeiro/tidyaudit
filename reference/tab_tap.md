@@ -62,13 +62,17 @@ tab_tap(
   values by frequency. A number in (0, 1) keeps values that cumulatively
   account for that proportion of the total. Remaining values are grouped
   under `"(Other)"`. For two-way tables, the cutoff applies to the row
-  variable only.
+  variable only. More than 50 column categories trigger a warning with
+  the number of cells in the crosstab, even when a row cutoff is
+  supplied.
 
 - .na:
 
   How to handle `NA` values. `"include"` (default) treats `NA` as a
   category, `"exclude"` drops `NA` rows before tabulation, `"only"`
-  shows only `NA` rows.
+  shows only `NA` rows. For two-way tables either variable can be
+  missing. Rows with a missing column category contribute to the row
+  cutoff. A missing row category stays separate from the cutoff.
 
 - .display:
 
@@ -115,7 +119,7 @@ result <- mtcars |>
 print(trail)
 #> 
 #> ── Audit Trail: "example" ──────────────────────────────────────────────────────
-#> Created: 2026-06-27 13:09:16
+#> Created: 2026-12-13 03:10:27
 #> Snapshots: 2
 #> 
 #>   #  Label            Rows  Cols  NAs  Type

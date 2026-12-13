@@ -80,7 +80,7 @@ result <- mtcars |>
 print(trail)
 #> 
 #> ── Audit Trail: "example" ──────────────────────────────────────────────────────
-#> Created: 2026-06-27 13:09:13
+#> Created: 2026-12-13 03:10:23
 #> Snapshots: 2
 #> 
 #>   #  Label     Rows  Cols  NAs  Type

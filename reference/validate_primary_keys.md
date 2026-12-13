@@ -1,7 +1,8 @@
 # Validate Primary Keys
 
 Tests whether a set of columns constitute primary keys of a data.frame,
-i.e., whether they uniquely identify every row in the table.
+i.e., whether they uniquely identify every row in the entire table,
+regardless of grouping.
 
 ## Usage
 
@@ -61,7 +62,8 @@ An S3 object of class `validate_pk` containing:
 
 - duplicate_keys:
 
-  A data.frame of duplicated key values with their counts
+  A data.frame of duplicated key values with a final count column named
+  `n`, `nn`, etc. to avoid overwriting a key.
 
 - has_numeric_keys:
 

@@ -151,7 +151,10 @@ expressions, the tap records a basic snapshot without match-rate
 diagnostics.
 
 All dplyr join features (`join_by`, `multiple`, `unmatched`, `suffix`,
-etc.) work unchanged via `...`.
+etc.) work unchanged via `...`. Enriched diagnostics respect
+`na_matches` and describe potential matches across both tables before
+any restriction by `multiple`. The returned join retains dplyr's
+grouping behavior.
 
 When `.trail` is `NULL`:
 
@@ -182,7 +185,7 @@ result <- orders |>
 print(trail)
 #> 
 #> ── Audit Trail: "join_example" ─────────────────────────────────────────────────
-#> Created: 2026-06-27 13:09:15
+#> Created: 2026-12-13 03:10:26
 #> Snapshots: 2
 #> 
 #>   #  Label   Rows  Cols  NAs  Type                               

@@ -15,11 +15,21 @@ compare_tables(
   top_n = Inf,
   compare_cols = NULL,
   exclude_cols = NULL,
-  on_non_unique = c("warn", "stop")
+  on_non_unique = c("warn", "stop"),
+  file = NULL,
+  append = FALSE,
+  show_n = 5L,
+  max_pairs = Inf
 )
 
 # S3 method for class 'compare_tbl'
-print(x, show_n = 5L, ...)
+print(
+  x,
+  show_n = attr(x, "show_n", exact = TRUE) %||% 5L,
+  ...,
+  file = NULL,
+  append = FALSE
+)
 
 # S3 method for class 'compare_tbl'
 as.data.frame(x, row.names = NULL, optional = FALSE, ...)
@@ -29,17 +39,19 @@ as.data.frame(x, row.names = NULL, optional = FALSE, ...)
 
 - x:
 
-  First data.frame or tibble to compare.
+  First data.frame or tibble to compare, with unique column names.
 
 - y:
 
-  Second data.frame or tibble to compare.
+  Second data.frame or tibble to compare, with unique column names.
 
 - key_cols:
 
   Character vector of column names to use as keys for matching rows. If
   `NULL` (default), automatically detects character, factor, and integer
-  columns as keys.
+  vectors as keys. Matrix columns cannot be keys. Supply `character(0)`
+  to compare by row index. Existing grouping is ignored for the
+  comparison.
 
 - tol:
 
@@ -53,12 +65,15 @@ as.data.frame(x, row.names = NULL, optional = FALSE, ...)
   Maximum number of row-level discrepancies to store **per column**
   (numeric and categorical), and maximum unmatched keys to store.
   Defaults to `Inf` (all). Unmatched keys are stored in arbitrary order.
+  Summaries and counts always cover all compared rows.
 
 - compare_cols:
 
   Character vector of column names to compare. If `NULL` (default), all
-  common non-key columns are compared. Mutually exclusive with
-  `exclude_cols`.
+  common non-key columns are compared. Matrix values are compared by
+  position within each matched row and must have the same width. Exclude
+  nested data frames and higher-dimensional arrays. Mutually exclusive
+  with `exclude_cols`.
 
 - exclude_cols:
 
@@ -74,10 +89,34 @@ as.data.frame(x, row.names = NULL, optional = FALSE, ...)
   comparisons will be inflated by cartesian row expansion at the merge.
   `"stop"` aborts with the same message.
 
+- file:
+
+  Optional path for a plain UTF-8 text report. With `NULL` (the
+  default), no file is written. A top-level call to `compare_tables()`
+  prints the report and writes it to `file`. Assigning the result saves
+  the report without printing it. Calling `print(result, file = path)`
+  writes only to the file and returns the comparison invisibly.
+
+- append:
+
+  If `TRUE`, add the report to the end of `file`. By default an existing
+  file is overwritten.
+
 - show_n:
 
-  Maximum number of rows to display for discrepancies and unmatched keys
-  in the printed output. Defaults to `5L`.
+  Maximum rows shown in each discrepancy or unmatched-key section. Use
+  `Inf` for all rows stored by `top_n`. Defaults to `5L`. The comparison
+  remembers this display limit for subsequent printing. Supply `show_n`
+  to [`print()`](https://rdrr.io/r/base/print.html) to override it for
+  one report.
+
+- max_pairs:
+
+  Maximum number of matched row pairs to compare. Use a non-negative
+  whole number or `Inf` (the default, unlimited). If this limit would be
+  exceeded, comparison stops before expanding duplicate keys or writing
+  a report. By position, the number of pairs is the smaller row count.
+  The limit applies only when comparing values.
 
 - ...:
 
@@ -150,6 +189,11 @@ An S3 object of class `compare_tbl` containing:
 
   Number of rows matched on keys
 
+- key_template:
+
+  Zero-row data.frame with the key names and types used in discrepancy
+  tables.
+
 - tol:
 
   The tolerance used
@@ -194,8 +238,14 @@ An S3 object of class `compare_tbl` containing:
   `pct_no_disc` (proportion, 0–1), `pct_with_disc` (proportion, 0–1)
 
 Use [`as.data.frame()`](https://rdrr.io/r/base/as.data.frame.html) to
-extract all discrepancies (numeric and categorical) as a single tidy
-data.frame.
+extract the stored numeric and categorical discrepancies as a single
+tidy data.frame, including key columns even when there are no
+discrepancies. Keys that conflict with `column`, `type`, `value_x`,
+`value_y`, `abs_diff`, or `pct_diff` receive a unique numeric suffix in
+discrepancy tables. Original names remain in `key_summary$keys`. POSIXct
+columns are compared as instants. Timestamps are displayed in UTC, with
+seconds since the epoch for sub-microsecond changes. Printed tables use
+`<NA>` for missing keys and quote the literal string `"<NA>"`.
 
 ## See also
 
@@ -299,12 +349,104 @@ compare_tables(x, y, tol = 0.15)
 #> 6. Categorical discrepancies
 #> No categorical discrepancies found.
 
+# Print and save, or assign the result to save quietly
+path <- tempfile(fileext = ".txt")
+compare_tables(x, y, key_cols = "id", file = path, show_n = Inf)
+#> 
+#> ── Table Comparison: x vs y ────────────────────────────────────────────────────
+#> 1. Row counts
+#> x: 3 rows
+#> y: 3 rows
+#> Difference: =
+#> 
+#> 2. Column names
+#> Matching columns: 2
+#> Only in x: 0
+#> Only in y: 0
+#> Type mismatches: 0
+#> 
+#> 3. Key columns
+#> Key columns: id
+#> Distinct combos in x: 3
+#> Distinct combos in y: 3
+#> Primary key in x: yes
+#> Primary key in y: yes
+#> 
+#> 4. Row matching
+#> Only in x: 0
+#> Only in y: 0
+#> Matched, no discrepancies: 1 (33.3%)
+#> Matched, with discrepancies: 2 (66.7%)
+#> Total cell discrepancies: 2 (2 numeric, 0 categorical)
+#> 
+#> 5. Numeric discrepancies (absolute differences)
+#> Compared after merging on keys.
+#> Rows matched: 3
+#> 
+#>     Column  N  Min   Q25  Median  Q75  Max  >tol
+#>     ──────  ─  ───  ────  ──────  ───  ───  ────
+#>     value   3    0  0.05     0.1  0.3  0.5     2
+#> 
+#> Top discrepancies:
+#>     id  column  value_x  value_y  abs_diff  pct_diff
+#>     ──  ──────  ───────  ───────  ────────  ────────
+#>     3   value        30     30.5       0.5      1.6%
+#>     1   value        10     10.1       0.1      1.0%
+#> 
+#> 6. Categorical discrepancies
+#> No categorical discrepancies found.
+result <- compare_tables(x, y, key_cols = "id", file = path, append = TRUE)
+print(result, show_n = 1L)
+#> 
+#> ── Table Comparison: x vs y ────────────────────────────────────────────────────
+#> 1. Row counts
+#> x: 3 rows
+#> y: 3 rows
+#> Difference: =
+#> 
+#> 2. Column names
+#> Matching columns: 2
+#> Only in x: 0
+#> Only in y: 0
+#> Type mismatches: 0
+#> 
+#> 3. Key columns
+#> Key columns: id
+#> Distinct combos in x: 3
+#> Distinct combos in y: 3
+#> Primary key in x: yes
+#> Primary key in y: yes
+#> 
+#> 4. Row matching
+#> Only in x: 0
+#> Only in y: 0
+#> Matched, no discrepancies: 1 (33.3%)
+#> Matched, with discrepancies: 2 (66.7%)
+#> Total cell discrepancies: 2 (2 numeric, 0 categorical)
+#> 
+#> 5. Numeric discrepancies (absolute differences)
+#> Compared after merging on keys.
+#> Rows matched: 3
+#> 
+#>     Column  N  Min   Q25  Median  Q75  Max  >tol
+#>     ──────  ─  ───  ────  ──────  ───  ───  ────
+#>     value   3    0  0.05     0.1  0.3  0.5     2
+#> 
+#> Top discrepancies:
+#>     id  column  value_x  value_y  abs_diff  pct_diff
+#>     ──  ──────  ───────  ───────  ────────  ────────
+#>     3   value        30     30.5       0.5      1.6%
+#> ... and 1 more
+#> 
+#> 6. Categorical discrepancies
+#> No categorical discrepancies found.
+
 # Categorical columns are also compared
 a <- data.frame(id = 1:3, status = c("ok", "warn", "fail"),
                  stringsAsFactors = FALSE)
 b <- data.frame(id = 1:3, status = c("ok", "warn", "error"),
                  stringsAsFactors = FALSE)
-compare_tables(a, b)
+compare_tables(a, b, key_cols = "id")
 #> 
 #> ── Table Comparison: a vs b ────────────────────────────────────────────────────
 #> 1. Row counts
@@ -319,31 +461,31 @@ compare_tables(a, b)
 #> Type mismatches: 0
 #> 
 #> 3. Key columns
-#> Key columns: id and status (auto-detected)
+#> Key columns: id
 #> Distinct combos in a: 3
 #> Distinct combos in b: 3
 #> Primary key in a: yes
 #> Primary key in b: yes
 #> 
 #> 4. Row matching
-#> Only in a: 1
-#> Only in b: 1
-#> Matched, no discrepancies: 2 (100%)
-#> Matched, with discrepancies: 0 (0%)
-#> 
-#> Unmatched keys in a:
-#>     id  status
-#>     ──  ──────
-#>     3   fail  
-#> 
-#> Unmatched keys in b:
-#>     id  status
-#>     ──  ──────
-#>     3   error 
+#> Only in a: 0
+#> Only in b: 0
+#> Matched, no discrepancies: 2 (66.7%)
+#> Matched, with discrepancies: 1 (33.3%)
+#> Total cell discrepancies: 1 (0 numeric, 1 categorical)
 #> 
 #> 5. Numeric discrepancies (absolute differences)
-#> No common numeric columns found.
+#> Compared after merging on keys.
+#> Rows matched: 3
 #> 
 #> 6. Categorical discrepancies
-#> No value columns compared.
+#> 
+#>     Column  N  Mismatched  %Mismatch  NA mismatch
+#>     ──────  ─  ──────────  ─────────  ───────────
+#>     status  3           1      33.3%            0
+#> 
+#> Top discrepancies:
+#>     id  column  value_x  value_y
+#>     ──  ──────  ───────  ───────
+#>     3   status  fail     error  
 ```

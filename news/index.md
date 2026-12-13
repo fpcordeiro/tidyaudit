@@ -36,6 +36,67 @@
   renders audited trails as a tabular report (run summary, step
   timeline, objects & versions, warnings & errors) plus a per-object
   lineage graph. Classic tap trails still render the linear flow.
+- `compare_tables(x, y, file = "comparison.txt")` prints and saves a
+  plain UTF-8 report. Assign the result to save quietly. Use
+  `print(comparison, file = "comparison.txt")` to export an existing
+  result. Both calls accept `append = TRUE` and `show_n = Inf`.
+- [`compare_tables()`](https://fpcordeiro.github.io/tidyaudit/reference/compare_tables.md)
+  accepts `max_pairs` to stop before expanding a large set of matches.
+  It defaults to `Inf`. Comparisons now process one column at a time and
+  build details only for changes retained by `top_n`.
+- Two-way
+  [`tab()`](https://fpcordeiro.github.io/tidyaudit/reference/tab.md)
+  formats cells in batches. It reports the cell count in size warnings
+  and warns about more than 50 columns even with a row cutoff.
+- [`validate_join()`](https://fpcordeiro.github.io/tidyaudit/reference/validate_join.md)
+  accepts `na_matches`. Join taps honor that setting when computing
+  match rates and statistics.
+- Filter diagnostics and taps support `.by` and `.preserve`.
+
+#### Bug fixes
+
+- Two-way
+  [`tab()`](https://fpcordeiro.github.io/tidyaudit/reference/tab.md)
+  results retain counts and weights when either variable is missing,
+  including after a cutoff. Literal categories that collide with
+  generated labels remain distinct in printed and extracted tables.
+  Scientific notation for cell indices no longer causes lost weights.
+- Key and relationship checks cover the entire input regardless of
+  grouping. Keys named `n`, `N` or like a suffixed count column retain
+  their values. Relationship checks accept ordered factors.
+- [`compare_tables()`](https://fpcordeiro.github.io/tidyaudit/reference/compare_tables.md)
+  aligns the right values even with existing `.x` and `.y` column names.
+  It compares timestamps by instant and preserves typed keys in empty
+  results. Reports display missing, factor and date keys correctly and
+  identify storage limits.
+- [`compare_tables()`](https://fpcordeiro.github.io/tidyaudit/reference/compare_tables.md)
+  and
+  [`audit_transform()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_transform.md)
+  handle integer differences larger than the signed integer range.
+- Filter taps evaluate conditions once and account for grouping and
+  scalar recycling in missing counts. All filter helpers keep the input
+  unchanged when called without conditions.
+- Filter statistics now use contributions from the original input rows.
+  Filter and join diagnostics sum dropped and unmatched values directly,
+  preserving small amounts alongside large totals.
+- [`tab_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/tab_tap.md)
+  retains the upstream pipeline.
+  [`audit_report()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_report.md)
+  and the HTML viewer display the stored tables. JSON restores their
+  counts and labels.
+- JSON and HTML preserve small numeric shifts, missing rates and
+  non-finite diagnostics.
+  [`read_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/read_trail.md)
+  also handles earlier JSON encodings.
+- [`audit_transform()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_transform.md)
+  validates vector types, dimensions and tolerance. Factor diagnostics
+  distinguish missing codes from explicit NA levels.
+- Summaries and snapshots count missing observations by row for
+  structured columns. Empty summaries keep their schema.
+  [`compare_tables()`](https://fpcordeiro.github.io/tidyaudit/reference/compare_tables.md)
+  rejects unsupported dimensions before matching values.
+- Column and string labels such as `deparse.level` no longer interfere
+  with summaries or case-variant grouping.
 
 ## tidyaudit 0.2.1
 

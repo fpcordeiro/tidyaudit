@@ -43,6 +43,14 @@ print(x, show_custom = TRUE, ...)
 
 An `audit_trail` object (S3 class wrapping an environment).
 
+## Details
+
+Snapshot NA counts follow
+[`diagnose_nas()`](https://fpcordeiro.github.io/tidyaudit/reference/diagnose_nas.md).
+Each column counts at most one missing observation per row, including
+for matrix columns. The snapshot total includes every column, even when
+the stored schema is filtered.
+
 ## See also
 
 Other audit trail:
@@ -58,7 +66,7 @@ trail <- audit_trail("my_analysis")
 print(trail)
 #> 
 #> ── Audit Trail: "my_analysis" ──────────────────────────────────────────────────
-#> Created: 2026-06-27 13:09:13
+#> Created: 2026-12-13 03:10:23
 #> Snapshots: 0
 #> 
 #> ℹ No snapshots recorded yet. Use `audit_tap()` in a pipe to add snapshots.

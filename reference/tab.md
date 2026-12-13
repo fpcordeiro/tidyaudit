@@ -52,13 +52,17 @@ as.data.frame(x, row.names = NULL, optional = FALSE, ...)
   values by frequency. A number in (0, 1) keeps values that cumulatively
   account for that proportion of the total. Remaining values are grouped
   under `"(Other)"`. For two-way tables, the cutoff applies to the row
-  variable only.
+  variable only. More than 50 column categories trigger a warning with
+  the number of cells in the crosstab, even when a row cutoff is
+  supplied.
 
 - .na:
 
   How to handle `NA` values. `"include"` (default) treats `NA` as a
   category, `"exclude"` drops `NA` rows before tabulation, `"only"`
-  shows only `NA` rows.
+  shows only `NA` rows. For two-way tables either variable can be
+  missing. Rows with a missing column category contribute to the row
+  cutoff. A missing row category stays separate from the cutoff.
 
 - .display:
 
@@ -86,7 +90,12 @@ as.data.frame(x, row.names = NULL, optional = FALSE, ...)
 
 An S3 object of class `tidyaudit_tab`. Use
 [`as.data.frame()`](https://rdrr.io/r/base/as.data.frame.html) to
-extract the underlying table.
+extract the underlying table without the margins. In a two-way table,
+`counts` holds the unformatted cell counts. If labels collide, numeric
+suffixes distinguish them. Empty column names become `"(empty)"`. When
+labels need repair, `label_map$rows` or `label_map$columns` records each
+output label, original value and kind (`"value"`, `"missing"`, `"other"`
+or `"total"`) for the affected axis.
 
 ## See also
 

@@ -1,7 +1,13 @@
 # Diagnose Missing Values
 
 Reports NA counts and percentages for each column in a data.frame,
-sorted by missing percentage in descending order.
+sorted by missing percentage in descending order. Each column
+contributes at most one missing value per row. A matrix, array or nested
+data frame row is missing if any component is missing. In list columns,
+`NULL` and scalar `NA` or `NaN` elements are missing. Empty columns have
+zero percent missing. See
+[`summarize_column()`](https://fpcordeiro.github.io/tidyaudit/reference/summarize_column.md)
+for details.
 
 ## Usage
 

@@ -38,7 +38,12 @@ write_trail(.trail, file, format = c("rds", "json"))
 
 ## Note
 
-Custom diagnostic results (the `custom` field, populated via `.fns` in
+JSON and HTML use 17 significant digits for numeric diagnostics. Missing
+numbers are `null`, and non-finite numbers use the strings `"Inf"`,
+`"-Inf"` and `"NaN"`.
+[`tab_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/tab_tap.md)
+tables retain their labels and numeric counts. Other custom results (the
+`custom` field, populated via `.fns` in
 [`audit_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_tap.md))
 are serialised on a best-effort basis for JSON output. Complex R objects
 such as environments or functions cannot be represented in JSON and will

@@ -11,6 +11,8 @@ trail. `filter_tap()` keeps matching rows (like
 filter_tap(
   .data,
   ...,
+  .by = NULL,
+  .preserve = FALSE,
   .trail = NULL,
   .label = NULL,
   .stat = NULL,
@@ -24,6 +26,8 @@ filter_tap(
 filter_out_tap(
   .data,
   ...,
+  .by = NULL,
+  .preserve = FALSE,
   .trail = NULL,
   .label = NULL,
   .stat = NULL,
@@ -47,6 +51,17 @@ filter_out_tap(
   evaluation (same as
   [`dplyr::filter()`](https://dplyr.tidyverse.org/reference/filter.html)).
 
+- .by:
+
+  Optional tidy selection of columns to group by for this filter only,
+  as in
+  [`dplyr::filter()`](https://dplyr.tidyverse.org/reference/filter.html).
+
+- .preserve:
+
+  Keep existing groups even when a group has no rows left. Cannot be
+  `TRUE` with `.by`.
+
 - .trail:
 
   An
@@ -67,9 +82,12 @@ filter_out_tap(
 
 - .stat:
 
-  An unquoted column or expression to total, e.g., `amount`,
-  `price * qty`. Reports the stat amount dropped and its share of the
-  total.
+  An unquoted numeric column or expression giving each input row's
+  contribution, e.g., `amount` or `price * qty`. Evaluated once on the
+  original rows after the filter conditions, separately for each group
+  (including `.by`). Supply a numeric vector with one value per row or a
+  scalar to repeat within the group. Missing contributions are omitted.
+  A zero total gives an unavailable dropped percentage.
 
 - .quiet:
 
@@ -101,6 +119,21 @@ filter_out_tap(
 The filtered data.frame or tibble.
 
 ## Details
+
+With no filter conditions, both taps return the input unchanged,
+including when an empty list of conditions is spliced into `...`. A
+supplied trail still records a snapshot. This differs from
+[`dplyr::filter_out()`](https://dplyr.tidyverse.org/reference/filter.html)
+which drops all rows when called without conditions.
+
+The snapshot's `n_na_in_filter` counts rows where the combined condition
+is missing, taking grouping and scalar recycling into account. The count
+is `NA` for conditions that cannot be observed safely, including
+top-level
+[`dplyr::if_any()`](https://dplyr.tidyverse.org/reference/across.html)
+and
+[`dplyr::if_all()`](https://dplyr.tidyverse.org/reference/across.html).
+No condition is rerun for auditing.
 
 When `.trail` is `NULL`:
 
@@ -137,7 +170,7 @@ result <- df |>
 print(trail)
 #> 
 #> ── Audit Trail: "filter_example" ───────────────────────────────────────────────
-#> Created: 2026-06-27 13:09:14
+#> Created: 2026-12-13 03:10:26
 #> Snapshots: 2
 #> 
 #>   #  Label     Rows  Cols  NAs  Type                        
@@ -160,7 +193,7 @@ result2 <- df |>
 print(trail2)
 #> 
 #> ── Audit Trail: "filter_out_example" ───────────────────────────────────────────
-#> Created: 2026-06-27 13:09:15
+#> Created: 2026-12-13 03:10:26
 #> Snapshots: 2
 #> 
 #>   #  Label         Rows  Cols  NAs  Type                        

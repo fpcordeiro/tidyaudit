@@ -119,28 +119,56 @@ print.audit_trail <- function(x, show_custom = TRUE, ...) {
 #' @param right_align Character vector of column names to right-align. All other
 #'   columns are left-aligned.
 #' @param indent Number of leading spaces (default 2).
+#' @param row_annotations Optional list of lines to print below each row.
+#' @param footer Insert a separator above the last row.
+#' @param preformatted Keep tabulation labels and their existing padding rules.
 #'
 #' @noRd
-.cli_table <- function(tbl, right_align = character(), indent = 2L, row_annotations = NULL) {
+.cli_table <- function(tbl, right_align = character(), indent = 2L,
+                       row_annotations = NULL, footer = FALSE,
+                       preformatted = FALSE) {
   nms <- names(tbl)
 
   # Format each column while it still has its class. Widths must include
   # the actual displayed missing marker, even in an entirely missing column.
   columns <- lapply(seq_along(tbl), function(j) {
     column <- tbl[[j]]
-    values <- if (inherits(column, "POSIXct")) .format_instants(column) else as.character(column)
-    # Keep literal markers and control characters distinct from table layout.
-    quote <- which(values == "<NA>" | grepl("[\r\n\t]", values))
-    if (length(quote)) values[quote] <- encodeString(values[quote], quote = '"')
-    values[is.na(values)] <- "<NA>"
-    width <- max(cli::ansi_nchar(c(nms[j], values), type = "width"))
+    if (preformatted) {
+      # Tabulations already distinguish literal "<NA>" from generated labels.
+      values <- as.character(column)
+      width <- max(nchar(c(nms[j], values)), na.rm = TRUE)
+    } else {
+      values <- if (inherits(column, "POSIXct")) {
+        .format_instants(column)
+      } else {
+        as.character(column)
+      }
+      quote <- which(values == "<NA>" | grepl("[\r\n\t]", values))
+      if (length(quote)) {
+        values[quote] <- encodeString(values[quote], quote = '"')
+      }
+      values[is.na(values)] <- "<NA>"
+      width <- max(cli::ansi_nchar(c(nms[j], values), type = "width"))
+    }
+    cells <- c(nms[j], strrep("\u2500", width), values)
     align <- if (nms[j] %in% right_align) "right" else "left"
-    cli::ansi_align(c(nms[j], strrep("\u2500", width), values), width, align)
+    if (preformatted) {
+      # Padding each cell separately keeps a wide label from stretching
+      # the other rows in an already formatted tabulation.
+      vapply(cells, format.default, character(1L), width = width,
+             justify = align, USE.NAMES = FALSE)
+    } else {
+      cli::ansi_align(cells, width, align)
+    }
   })
-  lines <- paste0(strrep(" ", indent), do.call(paste, c(columns, list(sep = "  "))))
-  if (!is.null(row_annotations)) {
-    rows <- lapply(seq_len(nrow(tbl)), function(i) c(lines[i + 2L], row_annotations[[i]]))
-    lines <- c(lines[1:2], unlist(rows, use.names = FALSE))
+  rows <- do.call(paste, c(columns, list(sep = "  ")))
+  lines <- paste0(strrep(" ", indent), rows)
+  for (i in which(lengths(row_annotations) > 0L)) {
+    row <- c(lines[i + 2L], row_annotations[[i]])
+    lines[i + 2L] <- paste(row, collapse = "\n")
+  }
+  if (footer && nrow(tbl) > 0L) {
+    lines <- append(lines, lines[2L], after = length(lines) - 1L)
   }
   cli::cli_verbatim(paste(lines, collapse = "\n"))
 }

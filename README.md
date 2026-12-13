@@ -197,6 +197,10 @@ result <- compare_tables(before, after, key_cols = "id",
                          file = "comparison-full.txt", show_n = Inf)
 ```
 
+For large comparisons, `top_n = 5` keeps five changes per column while
+preserving the full counts. Set `max_pairs = 1e6` to stop before duplicate
+keys expand the comparison beyond one million matched row pairs.
+
 ## Installation
 
 ```r

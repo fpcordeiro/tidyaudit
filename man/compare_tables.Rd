@@ -17,7 +17,8 @@ compare_tables(
   on_non_unique = c("warn", "stop"),
   file = NULL,
   append = FALSE,
-  show_n = 5L
+  show_n = 5L,
+  max_pairs = Inf
 )
 
 \method{print}{compare_tbl}(
@@ -47,7 +48,8 @@ less than or equal to \code{tol} are considered equal. Defaults to
 
 \item{top_n}{Maximum number of row-level discrepancies to store \strong{per
 column} (numeric and categorical), and maximum unmatched keys to store.
-Defaults to \code{Inf} (all). Unmatched keys are stored in arbitrary order.}
+Defaults to \code{Inf} (all). Unmatched keys are stored in arbitrary order.
+Summaries and counts always cover all compared rows.}
 
 \item{compare_cols}{Character vector of column names to compare. If \code{NULL}
 (default), all common non-key columns are compared. Matrix values are
@@ -78,6 +80,12 @@ an existing file is overwritten.}
 section. Use \code{Inf} for all rows stored by \code{top_n}. Defaults to \code{5L}.
 The comparison remembers this display limit for subsequent printing.
 Supply \code{show_n} to \code{print()} to override it for one report.}
+
+\item{max_pairs}{Maximum number of matched row pairs to compare. Use a
+non-negative whole number or \code{Inf} (the default, unlimited). If this
+limit would be exceeded, comparison stops before expanding duplicate
+keys or writing a report. By position, the number of pairs is the
+smaller row count. The limit applies only when comparing values.}
 
 \item{...}{Additional arguments (currently unused).}
 

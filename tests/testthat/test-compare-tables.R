@@ -201,6 +201,104 @@ test_that("top_n = Inf returns all discrepancies", {
   expect_equal(nrow(result$discrepancies), 5L)
 })
 
+test_that("max_pairs checks actual matches before expanding duplicate keys", {
+  keys <- c("n", ".row_x", ".row_y")
+  x <- data.frame(n = c(NA, NA, 2L, 3L, 3L), .row_x = 1L, .row_y = 2L, a = 0)
+  y <- data.frame(n = c(NA, NA, NA, 2L, 4L), .row_x = 1L, .row_y = 2L, a = 1)
+  # Six pairs for the missing key and one for 2. The two 3s are unmatched.
+  full <- suppressWarnings(compare_tables(x, y, keys, top_n = 1L))
+  capped <- suppressWarnings(compare_tables(x, y, keys, top_n = 1L, max_pairs = 7))
+  expect_identical(capped, full)
+  expect_equal(capped$rows_matched, 7L)
+  expect_equal(capped$total_discrepancies, 7L)
+  path <- tempfile(fileext = ".txt")
+  on.exit(unlink(path), add = TRUE)
+  writeLines("previous report", path)
+  expect_error(suppressWarnings(compare_tables(
+    x, y, keys, top_n = 1L, max_pairs = 6L, file = path
+  )), "max_pairs.*7 > 6")
+  expect_identical(readLines(path), "previous report")
+  expect_error(compare_tables(x, y, keys, on_non_unique = "stop", max_pairs = 0),
+               "primary key")
+})
+
+test_that("max_pairs detects expansion above the integer limit before joining", {
+  x <- data.frame(id = rep(1L, 50000L), value = 1)
+  expect_error(suppressWarnings(compare_tables(
+    x, x, "id", max_pairs = 10000L
+  )), "max_pairs.*2,500,000,000 > 10,000")
+})
+
+test_that("max_pairs accepts zero and checks keyed and positional value comparisons", {
+  x <- data.frame(id = 1:3, value = 1)
+  y <- data.frame(id = 2:3, value = 0)
+  for (key in list("id", character())) {
+    expect_identical(compare_tables(x, y, key, max_pairs = 2L),
+                     compare_tables(x, y, key))
+    expect_error(compare_tables(x, y, key, max_pairs = 1L), "max_pairs")
+    empty <- compare_tables(x, y[0, ], key, max_pairs = 0)
+    expect_equal(empty$total_discrepancies, 0)
+  }
+  only_keys <- compare_tables(x["id"], y["id"], "id", max_pairs = 0)
+  expect_equal(only_keys$key_summary$matches, 2L)
+  for (limit in list(-1, -Inf, 0.5, NA_real_, NaN, NULL, "5", TRUE, 1:2, matrix(1))) {
+    expect_error(compare_tables(x, y, "id", max_pairs = limit), "max_pairs")
+  }
+})
+
+test_that("per-column limits retain stable ties, missing transitions and full counts", {
+  x <- data.frame(id = 11:18, a = c(NA, rep(0, 7)), b = 1:8,
+                  status = rep("old", 8), absent = NA_real_)
+  y <- transform(x, a = c(1, 4, 7, NA, 7, Inf, 7, 0), b = -b, status = "new")
+  for (keys in list("id", character())) {
+    if (length(keys)) y <- y[8:1, ]
+    full <- compare_tables(x, y, keys)
+    offset <- if (length(keys)) 10L else 0L
+    expect_equal(full$discrepancies[[1]][1:7], offset + c(6, 3, 5, 7, 2, 1, 4))
+    for (limit in c(1L, 3L, 6L)) {
+      result <- compare_tables(x, y, keys, top_n = limit)
+      expect_identical(result$numeric_summary, full$numeric_summary)
+      expect_identical(result$categorical_summary, full$categorical_summary)
+      expect_identical(result$match_summary, full$match_summary)
+      expect_equal(result$total_discrepancies, 23L)
+      for (nm in c("a", "b")) {
+        first <- function(d) head(d[d$column == nm, ], limit)
+        actual <- first(result$discrepancies)
+        expected <- first(full$discrepancies)
+        row.names(actual) <- row.names(expected) <- NULL
+        expect_identical(actual, expected)
+      }
+      expect_identical(result$categorical_discrepancies,
+                       head(full$categorical_discrepancies, limit))
+    }
+    if (length(keys)) y <- y[8:1, ]
+  }
+})
+
+test_that("top_n caps retained details even when changes span different rows", {
+  x <- data.frame(id = 1:6, a = 0, b = NA_real_, note = "old")
+  y <- transform(x, a = c(1, 2, 0, 0, 0, 0), b = c(NA, NA, 1, 1, NA, NA),
+                 note = c(rep("old", 4), "new", "new"))
+  r <- compare_tables(x, y, "id", top_n = 1L)
+  expect_identical(r$discrepancies$id, c(2L, 3L))
+  expect_identical(r$categorical_discrepancies$id, 5L)
+  expect_identical(r$match_summary$matched_with_disc, 6L)
+  expect_equal(r$total_discrepancies, 6L)
+  expect_true(is.na(r$discrepancies$pct_diff[2L]))
+})
+
+test_that("ranking matrix changes preserves row keys across component boundaries", {
+  x <- data.frame(id = 11:13, amount = I(matrix(0, 3, 2)))
+  y <- x
+  y$amount[,] <- c(5, 3, 2, 1, 0, 6)
+  r <- compare_tables(x, y, "id", top_n = 2L)
+  expect_identical(r$discrepancies$id, c(13L, 11L))
+  expect_equal(r$discrepancies$abs_diff, c(6, 5))
+  expect_identical(r$discrepancies$pct_diff, c(1, 1))
+  expect_equal(r$total_discrepancies, 5L)
+  expect_equal(r$match_summary$matched_with_disc, 3L)
+})
+
 test_that("discrepancies data.frame has correct structure with keys", {
   x <- data.frame(id = c("a", "b", "c"), date = c("2024-01-01", "2024-01-02", "2024-01-03"),
                    value = c(10.0, 20.0, 30.0), stringsAsFactors = FALSE)

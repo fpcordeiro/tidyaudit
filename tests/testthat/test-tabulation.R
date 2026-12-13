@@ -198,6 +198,15 @@ test_that("two-way weighted works", {
   expect_equal(result$grand_total, sum(mtcars$mpg), tolerance = 0.1)
 })
 
+test_that("scientific notation cannot change weighted cell assignments", {
+  old <- options(scipen = -9)
+  on.exit(options(old), add = TRUE)
+  d <- data.frame(r = c("A", "B"), s = c("Y", "X"), w = c(7.5, 3))
+  result <- tab(d, r, s, .wt = w)
+  expect_equal(result$grand_total, sum(d$w))
+  expect_equal(unname(result$counts), matrix(c(0, 3, 7.5, 0), nrow = 2))
+})
+
 # -- as.data.frame ------------------------------------------------------------
 
 test_that("as.data.frame one-way returns data without Total", {

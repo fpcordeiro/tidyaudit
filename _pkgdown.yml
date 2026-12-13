@@ -19,6 +19,13 @@ reference:
       - audit_record
       - audit_start
 
+  - title: "Pipeline Audit (experimental)"
+    desc: "Audit unmodified scripts: pipeline graph, statistics at every step, red flags"
+    contents:
+      - audit_pipeline
+      - audit_on
+      - audit_last
+
   - title: "Operation-Aware Taps"
     desc: "Pipeline taps with enriched diagnostics"
     contents:

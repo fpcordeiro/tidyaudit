@@ -1,0 +1,287 @@
+# Pipeline audit: the result object, its console summary and the HTML report.
+#
+# PROTOTYPE. The tracer's working state is full of environments and object
+# addresses. .pl_result() turns it into plain lists that can be printed,
+# saved, serialised to JSON and rendered without the session that made them.
+
+.pl_result <- function(s) {
+  node_ids <- Filter(function(id) !is.null(s$nodes[[id]]),
+                     .pl_node_id(seq_len(s$node_seq)))
+  nodes <- lapply(node_ids, function(id) {
+    n <- s$nodes[[id]]
+    # Addresses mean nothing once the session is over.
+    n$addr <- NULL
+    n$col_addr <- NULL
+    n$col_guard <- NULL
+    n$seq <- NULL
+    n
+  })
+  names(nodes) <- node_ids
+
+  stmt_ids <- Filter(function(id) !is.null(s$stmts[[id]]),
+                     paste0("s", seq_len(s$stmt_seq)))
+  stmts <- lapply(stmt_ids, function(id) {
+    st <- s$stmts[[id]]
+    st$expr <- NULL
+    st$bound_before <- NULL
+    st$seq0 <- NULL
+    st$t0 <- NULL
+    # A statement keeps only the nodes that survived.
+    st$nodes <- intersect(st$nodes, node_ids)
+    st
+  })
+  names(stmts) <- stmt_ids
+
+  used <- unique(unlist(lapply(nodes, `[[`, "cols"), use.names = FALSE))
+  columns <- if (length(used)) {
+    mget(used, envir = s$colprof, ifnotfound = list(NULL))
+  } else {
+    list()
+  }
+
+  files <- s$files
+  names(files) <- vapply(files, `[[`, character(1L), "id")
+  scripts <- lapply(s$scripts, function(sc) {
+    sc$t0 <- NULL
+    sc
+  })
+
+  result <- list(
+    name = s$name,
+    mode = s$mode,
+    created = s$started,
+    duration = .pl_now() - s$t0,
+    overhead = s$overhead,
+    scripts = scripts,
+    statements = stmts,
+    nodes = nodes,
+    columns = columns,
+    files = files,
+    io = s$io,
+    notes = s$notes,
+    values = isTRUE(s$opts$values),
+    keys = s$opts$keys,
+    failed = isTRUE(s$failed)
+  )
+  # Each stage is guarded on its own: a rule that fails must not cost the
+  # user the rest of the audit.
+  guard <- function(what, expr, otherwise = NULL) {
+    tryCatch(expr, error = function(e) {
+      result$notes <<- c(result$notes, paste0(what, " failed: ", conditionMessage(e)))
+      otherwise
+    })
+  }
+  if (!is.null(s$baseline)) {
+    result$drift <- guard("comparison with the earlier run", .pl_drift(result, s$baseline))
+  }
+  result$flags <- guard("flag rules", .pl_flags(result), list())
+  if (!is.null(result$drift)) {
+    marked <- guard("comparison of flags", .pl_mark_new(result$flags, s$baseline))
+    if (!is.null(marked)) {
+      result$flags <- marked$flags
+      result$drift$resolved <- marked$resolved
+    }
+    result$drift$flags <- NULL
+  }
+  result$outputs <- guard("output summary", .pl_outputs(result), list())
+  result$examined <- guard("area summary", .pl_examined(result), list())
+  result$coverage <- guard("coverage summary", .pl_coverage(result), list())
+  structure(result, class = "pipeline_audit")
+}
+
+# Human name of a node: the variable it is bound to, or its place in a chain.
+.pl_node_title <- function(x, id) {
+  n <- x$nodes[[id]]
+  if (is.null(n)) return(id)
+  if (!is.null(n$name)) {
+    return(if (isTRUE(n$version > 1L)) paste0(n$name, " (v", n$version, ")") else n$name)
+  }
+  # Walk down to the table this intermediate step ends up in.
+  owner <- .pl_owner_table(x, id)
+  if (!is.null(owner)) paste0(n$op, " \u2192 ", owner) else n$op
+}
+
+# The named table an intermediate step flows into, if there is exactly one path.
+.pl_owner_table <- function(x, id) {
+  kids <- x$children %||% .pl_children(x)
+  seen <- character()
+  repeat {
+    next_ids <- kids[[id]]
+    next_ids <- next_ids[vapply(next_ids, function(k) {
+      identical(x$nodes[[k]]$parents[[1L]], id)
+    }, logical(1L))]
+    if (length(next_ids) != 1L || next_ids %in% seen) return(NULL)
+    id <- next_ids[[1L]]
+    seen <- c(seen, id)
+    n <- x$nodes[[id]]
+    if (!is.null(n$name)) return(n$name)
+  }
+}
+
+.pl_children <- function(x) {
+  kids <- list()
+  for (n in x$nodes) {
+    for (p in n$parents) kids[[p]] <- c(kids[[p]], n$id)
+  }
+  kids
+}
+
+# Script and line of a step: the verb's own line when it could be placed,
+# otherwise the first line of its statement.
+.pl_where <- function(x, node) {
+  st <- x$statements[[node$stmt %||% ""]]
+  if (is.null(st)) return("")
+  sc <- x$scripts[[st$script %||% ""]]
+  file <- if (is.null(sc)) "" else sc$name
+  line <- node$line %||% st$line1
+  if (is.null(line) || is.na(line)) file else paste0(file, ":", line)
+}
+
+#' @rdname audit_pipeline
+#' @param x A `pipeline_audit` object.
+#' @param n Maximum number of flags to list.
+#' @export
+print.pipeline_audit <- function(x, n = 12L, ...) {
+  visible <- Filter(function(nd) is.null(nd$nested_in), x$nodes)
+  tables <- Filter(function(nd) !is.null(nd$name), visible)
+  n_read <- sum(vapply(x$io, function(io) identical(io$type, "read"), logical(1L)))
+  n_write <- sum(vapply(x$io, function(io) identical(io$type, "write"), logical(1L)))
+
+  cli::cli_h1("Pipeline audit: {.val {x$name}}")
+  parts <- c(
+    if (length(x$scripts) > 1L) paste(length(x$scripts), "scripts"),
+    paste(length(x$statements), "statements"),
+    paste(length(tables), "tables"),
+    paste(length(visible), "steps"),
+    if (n_read) paste(n_read, "files read"),
+    if (n_write) paste(n_write, "written")
+  )
+  cli::cli_text(paste(parts, collapse = " \u00b7 "))
+  ran <- .pl_fmt_secs(x$duration)
+  cost <- .pl_fmt_secs(x$overhead)
+  cli::cli_text("Ran in {ran} (audit overhead {cost})")
+  if (isTRUE(x$failed)) {
+    failed <- Filter(function(st) !is.null(st$error), x$statements)
+    if (length(failed)) {
+      st <- failed[[length(failed)]]
+      sc <- x$scripts[[st$script %||% ""]]
+      where <- paste0(if (is.null(sc)) "" else sc$name,
+                      if (is.na(st$line1)) "" else paste0(":", st$line1))
+      cli::cli_alert_danger("Stopped at {where}: {st$error}")
+    }
+  }
+
+  flags <- x$flags
+  cli::cli_text("")
+  if (!length(flags)) {
+    cli::cli_alert_success("No flags raised.")
+  } else {
+    sev <- vapply(flags, `[[`, character(1L), "severity")
+    counts <- c(high = sum(sev == "high"), medium = sum(sev == "medium"),
+                info = sum(sev == "info"))
+    cli::cli_text(
+      "{.strong Flags:} {.red {counts[['high']]} high} \u00b7 ",
+      "{.yellow {counts[['medium']]} medium} \u00b7 {counts[['info']]} info"
+    )
+    shown <- utils::head(flags, n)
+    for (f in shown) {
+      mark <- switch(f$severity, high = cli::col_red(cli::symbol$cross),
+                     medium = cli::col_yellow("!"), cli::col_blue(cli::symbol$info))
+      where <- if (nzchar(f$where %||% "")) paste0(f$where, "  ") else ""
+      cli::cli_text("{mark} {.emph {where}}{f$title}")
+    }
+    if (length(flags) > length(shown)) {
+      cli::cli_text("{.emph \u2026 and {length(flags) - length(shown)} more in the report.}")
+    }
+  }
+  gaps <- Filter(function(g) !g$kind %in% c("keys", "baseline"), x$coverage)
+  if (length(gaps)) {
+    cli::cli_text("")
+    cli::cli_alert_warning(
+      "Not everything could be checked ({length(gaps)} gap{?s} in coverage): see the report."
+    )
+  }
+  if (!is.null(x$report)) {
+    cli::cli_text("")
+    cli::cli_alert_info("Report: {.file {x$report}}")
+  }
+  if (length(x$notes)) {
+    cli::cli_text("")
+    cli::cli_alert_warning(
+      "{length(x$notes)} internal note{?s}; see {.code $notes}."
+    )
+  }
+  invisible(x)
+}
+
+.pl_fmt_secs <- function(x) {
+  if (is.null(x) || is.na(x)) return("?")
+  if (x < 1) sprintf("%.0f ms", x * 1000)
+  else if (x < 120) sprintf("%.1f s", x)
+  else sprintf("%.1f min", x / 60)
+}
+
+
+# -- HTML report --------------------------------------------------------------
+
+# The audit as the plain structure embedded in the report.
+.pl_report_data <- function(x) {
+  stamp <- function(t) format(t, "%Y-%m-%d %H:%M:%S")
+  list(
+    meta = list(
+      name = x$name, mode = x$mode, created = stamp(x$created),
+      duration = x$duration, overhead = x$overhead, failed = isTRUE(x$failed),
+      values = isTRUE(x$values),
+      version = as.character(utils::packageVersion("tidyaudit")),
+      r = R.version.string
+    ),
+    scripts = unname(x$scripts),
+    statements = unname(x$statements),
+    nodes = unname(x$nodes),
+    columns = x$columns,
+    files = unname(x$files),
+    io = x$io,
+    flags = unname(x$flags),
+    areas = lapply(.pl_areas, function(a) {
+      a$examined <- x$examined[[a$id]]
+      a
+    }),
+    coverage = x$coverage,
+    outputs = x$outputs,
+    drift = x$drift,
+    keys = x$keys,
+    notes = x$notes
+  )
+}
+
+.pl_export <- function(x, file = NULL, open = FALSE) {
+  rlang::check_installed("jsonlite", reason = "to write the audit report")
+  if (!is.null(file) &&
+      (!is.character(file) || length(file) != 1L || is.na(file))) {
+    cli::cli_abort("{.arg file} must be a single file path or {.val NULL}.")
+  }
+  template <- system.file("templates", "pipeline_report.html", package = "tidyaudit")
+  if (!nzchar(template)) {
+    cli::cli_abort("Report template not found. Is the package installed correctly?")
+  }
+  json <- jsonlite::toJSON(.pl_report_data(x), auto_unbox = TRUE, null = "null",
+                           na = "null", digits = NA, force = TRUE)
+  # Data values may contain a closing script tag in any letter case.
+  json <- gsub("<", "\\u003c", json, fixed = TRUE)
+  html <- paste(readLines(template, warn = FALSE, encoding = "UTF-8"), collapse = "\n")
+  html <- sub("/*__PIPELINE_DATA__*/null", json, html, fixed = TRUE)
+  html <- sub("__PIPELINE_TITLE__", .pl_html_escape(x$name), html, fixed = TRUE)
+
+  if (is.null(file)) file <- tempfile("pipeline-audit-", fileext = ".html")
+  con <- file(file, open = "w", encoding = "UTF-8")
+  on.exit(close(con), add = TRUE)
+  writeLines(enc2utf8(html), con = con, useBytes = TRUE)
+  if (isTRUE(open) && interactive()) utils::browseURL(file)
+  invisible(normalizePath(file, winslash = "/", mustWork = FALSE))
+}
+
+.pl_html_escape <- function(x) {
+  x <- gsub("&", "&amp;", x, fixed = TRUE)
+  x <- gsub("<", "&lt;", x, fixed = TRUE)
+  gsub(">", "&gt;", x, fixed = TRUE)
+}

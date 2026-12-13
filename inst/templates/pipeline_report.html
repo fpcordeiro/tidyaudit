@@ -1,0 +1,1110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pipeline audit: __PIPELINE_TITLE__</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #ffffff; --sunken: #f3f3f3;
+  --ink: #191919; --ink-2: #666666; --ink-3: #8f8f8f;
+  --line: #e7e7e7; --line-2: #c2c2c2; --ring: rgba(11,11,11,0.10);
+  --accent: #257de0; --accent-wash: rgba(37,125,224,0.10);
+  --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d;
+  --good-ink: #006c10; --critical-ink: #b3261e; --warning-ink: #7a5200;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600;
+  --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647; --s0: #9a9a9a;
+  --code: #f5f5f5;
+  --shadow: 0 1px 2px rgba(0,0,0,0.05), 0 2px 8px rgba(0,0,0,0.04);
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --sunken: #222222;
+    --ink: #efefef; --ink-2: #9c9c9c; --ink-3: #777777;
+    --line: #303030; --line-2: #474747; --ring: rgba(255,255,255,0.10);
+    --accent: #338ced; --accent-wash: rgba(51,140,237,0.16);
+    --good-ink: #53c556; --critical-ink: #f08a8a; --warning-ink: #fbb315;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+    --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263; --s0: #777777;
+    --code: #222222;
+    --shadow: 0 1px 2px rgba(0,0,0,0.4);
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0b0b0b; --surface: #191919; --sunken: #222222;
+  --ink: #efefef; --ink-2: #9c9c9c; --ink-3: #777777;
+  --line: #303030; --line-2: #474747; --ring: rgba(255,255,255,0.10);
+  --accent: #338ced; --accent-wash: rgba(51,140,237,0.16);
+  --good-ink: #53c556; --critical-ink: #f08a8a; --warning-ink: #fbb315;
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+  --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263; --s0: #777777;
+  --code: #222222;
+  --shadow: 0 1px 2px rgba(0,0,0,0.4);
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 13.5px; line-height: 1.45; color: var(--ink); background: var(--page);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+button { font: inherit; color: inherit; }
+h1, h2, h3 { margin: 0; font-weight: 600; }
+
+/* Header */
+.top { display: flex; align-items: center; gap: 20px; padding: 10px 20px; background: var(--surface); border-bottom: 1px solid var(--line); flex: none; }
+.brand { display: flex; flex-direction: column; min-width: 0; }
+.brand h1 { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.brand .sub { font-size: 12px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tabs { display: flex; gap: 2px; margin-left: 12px; }
+.tab { border: 0; background: none; padding: 7px 12px; border-radius: 6px; color: var(--ink-2); cursor: pointer; white-space: nowrap; }
+.tab:hover { background: var(--sunken); color: var(--ink); }
+.tab[aria-selected="true"] { background: var(--accent-wash); color: var(--ink); font-weight: 600; }
+.tab .n { font-weight: 400; color: var(--ink-2); margin-left: 4px; }
+.spacer { flex: 1; }
+.ghost { border: 1px solid var(--line); background: var(--surface); border-radius: 6px; padding: 5px 10px; cursor: pointer; color: var(--ink-2); }
+.ghost:hover { color: var(--ink); border-color: var(--line-2); }
+
+/* Layout */
+.body { flex: 1; display: flex; min-height: 0; }
+main { flex: 1; min-width: 0; overflow: auto; position: relative; }
+.page { display: none; padding: 20px; max-width: 1280px; margin: 0 auto; }
+.page.on { display: block; }
+#page-pipeline { padding: 0; max-width: none; height: 100%; }
+#page-pipeline.on { display: flex; flex-direction: column; }
+aside { width: 0; flex: none; background: var(--surface); border-left: 1px solid var(--line); overflow: hidden; display: flex; flex-direction: column; }
+aside.open { width: min(480px, 46vw); }
+.aside-head { display: flex; align-items: flex-start; gap: 10px; padding: 14px 16px 10px; border-bottom: 1px solid var(--line); }
+.aside-head h2 { font-size: 15px; word-break: break-word; }
+.aside-head .kind { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-2); }
+.aside-body { padding: 14px 16px 40px; overflow: auto; flex: 1; }
+.x { border: 0; background: none; font-size: 18px; line-height: 1; cursor: pointer; color: var(--ink-2); padding: 2px 6px; border-radius: 4px; }
+.x:hover { background: var(--sunken); color: var(--ink); }
+
+/* Cards and sections */
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
+.section { margin-bottom: 22px; }
+.section > h2 { font-size: 14px; margin-bottom: 10px; }
+.section > h2 .hint { font-weight: 400; color: var(--ink-2); font-size: 12.5px; margin-left: 8px; }
+.sec { margin-top: 18px; }
+.sec > h3 { font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-2); margin-bottom: 7px; font-weight: 600; }
+.muted { color: var(--ink-2); }
+.empty { color: var(--ink-2); padding: 18px; text-align: center; }
+
+/* Stat tiles */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 10px; }
+.tile { padding: 12px 14px; }
+.tile .v { font-size: 24px; font-weight: 600; line-height: 1.15; }
+.tile .l { color: var(--ink-2); font-size: 12px; margin-top: 2px; }
+.tile .d { color: var(--ink-2); font-size: 11.5px; margin-top: 4px; }
+
+/* Severity */
+.sev { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.dot { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; font-size: 10px; font-weight: 700; color: #fff; flex: none; line-height: 1; }
+.dot.high { background: var(--critical); }
+.dot.medium { background: var(--warning); color: #0b0b0b; }
+.dot.info { background: var(--s0); }
+.dot.ok { background: var(--good); }
+.sev.high { color: var(--critical-ink); } .sev.medium { color: var(--warning-ink); } .sev.info { color: var(--ink-2); }
+
+/* Flags */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.chip { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 3px 10px; cursor: pointer; font-size: 12px; color: var(--ink-2); display: inline-flex; align-items: center; gap: 6px; }
+.chip[aria-pressed="true"] { border-color: var(--accent); color: var(--ink); background: var(--accent-wash); }
+.flag { display: grid; grid-template-columns: 84px 1fr auto; gap: 4px 12px; padding: 10px 14px; border-top: 1px solid var(--line); cursor: pointer; align-items: start; }
+.flag:first-child { border-top: 0; }
+.flag:hover { background: var(--sunken); }
+.flag .t { font-weight: 600; }
+.flag .dt { grid-column: 2 / 3; color: var(--ink-2); white-space: pre-line; }
+.flag .wh { text-align: right; color: var(--ink-2); font-size: 12px; white-space: nowrap; }
+.flag-mini { display: flex; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; align-items: flex-start; }
+.flag-mini.high { border-color: color-mix(in srgb, var(--critical) 45%, var(--line)); }
+.flag-mini.medium { border-color: color-mix(in srgb, var(--warning) 55%, var(--line)); }
+.flag-mini .t { font-weight: 600; }
+.flag-mini .dt { color: var(--ink-2); margin-top: 2px; white-space: pre-line; }
+
+/* Check areas */
+.areas { display: grid; grid-template-columns: repeat(auto-fill, minmax(236px, 1fr)); gap: 10px; }
+.area { padding: 11px 13px; cursor: pointer; text-align: left; display: block; }
+.area:hover { border-color: var(--line-2); }
+.area[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-wash); }
+.area .at { font-weight: 600; font-size: 13px; display: block; }
+.area .ae { display: block; color: var(--ink-2); font-size: 12px; margin-top: 2px; }
+.area .as { margin-top: 7px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--ink-2); }
+.area.off { cursor: default; opacity: .75; }
+
+/* Findings grouped by step */
+.fgroup { border-top: 1px solid var(--line); padding: 11px 14px; }
+.fgroup:first-child { border-top: 0; }
+.fg-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; cursor: pointer; }
+.fg-head:hover .fg-name { text-decoration: underline; }
+.fg-name { font-weight: 600; }
+.fg-go { margin-left: auto; font-size: 12px; color: var(--accent); white-space: nowrap; }
+.fg-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.fg-list li { display: grid; grid-template-columns: 18px 1fr; gap: 8px; align-items: start; }
+.fg-list .t { font-weight: 600; }
+.fg-list .dt { color: var(--ink-2); white-space: pre-line; margin-top: 1px; }
+.atag { display: inline-block; font-size: 10.5px; padding: 0 6px; border-radius: 4px; background: var(--sunken); color: var(--ink-2); margin-left: 6px; font-weight: 400; vertical-align: 1px; white-space: nowrap; }
+.atag.new { background: var(--accent-wash); color: var(--ink); font-weight: 600; }
+.note { color: var(--ink-2); font-size: 12.5px; margin: 0 0 10px; max-width: 78ch; }
+.gap { padding: 10px 14px; border-top: 1px solid var(--line); }
+.gap:first-child { border-top: 0; }
+.gap ul { margin: 6px 0 0; padding-left: 18px; color: var(--ink-2); }
+
+/* Tables */
+table.t { width: 100%; border-collapse: collapse; }
+table.t th { text-align: left; font-weight: 600; font-size: 11.5px; color: var(--ink-2); padding: 7px 10px; border-bottom: 1px solid var(--line-2); white-space: nowrap; position: sticky; top: 0; background: var(--surface); }
+table.t td { padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.t tr:last-child td { border-bottom: 0; }
+table.t .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+table.t tr.click { cursor: pointer; }
+table.t tr.click:hover td { background: var(--sunken); }
+table.t tr.hl td { background: var(--accent-wash); }
+.tag { display: inline-block; font-size: 10.5px; padding: 0 5px; border-radius: 4px; background: var(--sunken); color: var(--ink-2); margin-left: 5px; vertical-align: 1px; }
+.tag.new { background: var(--accent-wash); color: var(--ink); }
+.pill { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--ink-2); }
+.sw { width: 9px; height: 9px; border-radius: 2px; flex: none; display: inline-block; }
+pre.code { background: var(--code); border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; margin: 0; overflow: auto; max-height: 260px; font-size: 12px; white-space: pre; }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; }
+.kv dt { color: var(--ink-2); } .kv dd { margin: 0; word-break: break-word; }
+.shape { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.shape > div { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.shape .l { font-size: 11.5px; color: var(--ink-2); }
+.shape .v { font-size: 15px; font-weight: 600; }
+.shape .d { font-size: 12px; color: var(--ink-2); }
+
+/* Meters and bars */
+.meter { height: 6px; border-radius: 3px; background: var(--sunken); overflow: hidden; }
+.meter > i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+.bars { display: grid; grid-template-columns: minmax(60px, max-content) 1fr max-content; gap: 3px 8px; align-items: center; }
+.bars .bl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 190px; }
+.bars .bb { height: 6px; background: var(--accent); border-radius: 0 3px 3px 0; min-width: 1px; }
+.bars .bv { text-align: right; font-variant-numeric: tabular-nums; color: var(--ink-2); font-size: 12px; }
+.range { position: relative; height: 12px; min-width: 90px; }
+.range .tr { position: absolute; left: 0; right: 0; top: 5px; height: 2px; background: var(--line-2); border-radius: 1px; }
+.range .bx { position: absolute; top: 2px; height: 8px; background: var(--accent); opacity: .35; border-radius: 2px; }
+.range .md { position: absolute; top: 0; width: 2px; height: 12px; background: var(--accent); border-radius: 1px; }
+
+/* Pipeline graph */
+.toolbar { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--surface); flex: none; flex-wrap: wrap; }
+.toolbar select { border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 6px; padding: 4px 6px; font: inherit; max-width: 190px; }
+.toolbar input[type="search"] { border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 6px; padding: 5px 9px; width: 190px; font: inherit; }
+.legend { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--ink-2); }
+.legend button { border: 0; background: none; padding: 2px 4px; border-radius: 4px; cursor: pointer; color: var(--ink-2); display: inline-flex; gap: 6px; align-items: center; }
+.legend button[aria-pressed="true"] { color: var(--ink); background: var(--accent-wash); }
+.viewport { flex: 1; overflow: hidden; position: relative; cursor: grab; background: var(--page); min-height: 300px; }
+.viewport.drag { cursor: grabbing; }
+.stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.stage svg { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.edge { fill: none; stroke: var(--line-2); stroke-width: 1.5; }
+.edge.side { stroke-width: 1.5; }
+.edge.ref { stroke-dasharray: 3 4; stroke-width: 1; }
+.edge.on { stroke: var(--accent); stroke-width: 2; }
+.edge-end { fill: var(--line-2); } .edge-end.on { fill: var(--accent); }
+.box { position: absolute; background: var(--surface); border: 1px solid var(--line-2); border-radius: 9px; box-shadow: var(--shadow); overflow: hidden; cursor: default; }
+.box.dim { opacity: .28; }
+.box.sel { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.box-head { height: 46px; padding: 6px 10px 0 15px; position: relative; cursor: pointer; }
+.box-head:hover, .step:hover { background: var(--sunken); }
+.stripe { position: absolute; left: 0; top: 0; bottom: 0; width: 5px; }
+.box-title { display: flex; align-items: baseline; gap: 6px; font-weight: 600; white-space: nowrap; }
+.box-title .nm { overflow: hidden; text-overflow: ellipsis; }
+.box-title .anon { font-weight: 400; color: var(--ink-2); font-style: italic; }
+.box-sub { font-size: 11.5px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.box .badges { position: absolute; right: 8px; top: 7px; display: flex; gap: 4px; }
+.step { height: 24px; display: flex; align-items: center; gap: 7px; padding: 0 9px 0 15px; border-top: 1px solid var(--line); font-size: 12px; cursor: pointer; white-space: nowrap; }
+.step.sel { background: var(--accent-wash); }
+.step .verb { font-weight: 600; flex: none; }
+.step.soft .verb { font-weight: 400; font-style: italic; color: var(--ink-2); }
+.step .args { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; }
+.step .rows { font-variant-numeric: tabular-nums; color: var(--ink-2); flex: none; font-size: 11.5px; }
+.step .rows.chg { color: var(--ink); font-weight: 600; }
+.box.file { border-style: dashed; border-radius: 16px; box-shadow: none; background: var(--surface); }
+.box.file .box-head { height: 38px; padding: 5px 12px; }
+.box.file.bad { border-color: var(--critical); border-style: solid; }
+.zoom { position: absolute; right: 14px; bottom: 14px; display: flex; gap: 4px; }
+.zoom button { width: 30px; height: 30px; border: 1px solid var(--line); background: var(--surface); border-radius: 6px; cursor: pointer; font-size: 15px; color: var(--ink-2); }
+.zoom button:hover { color: var(--ink); }
+.zoom button.wide { width: auto; padding: 0 10px; font-size: 12px; }
+.banner { padding: 10px 14px; border-radius: 8px; border: 1px solid var(--critical); margin-bottom: 16px; display: flex; gap: 10px; align-items: flex-start; }
+details.fold > summary { cursor: pointer; color: var(--ink-2); font-size: 12px; margin: 6px 0; }
+.colrow-detail { background: var(--sunken); }
+@media print { body { overflow: visible; display: block; } .top .tabs, .ghost, aside { display: none; } .page { display: block !important; } #page-pipeline { display: none !important; } }
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="brand">
+    <h1 id="title">Pipeline audit</h1>
+    <div class="sub" id="subtitle"></div>
+  </div>
+  <div class="tabs" role="tablist" id="tabs"></div>
+  <div class="spacer"></div>
+  <button class="ghost" id="theme" title="Switch between light and dark">Theme</button>
+</div>
+<div class="body">
+  <main id="main">
+    <div class="page" id="page-overview"></div>
+    <div class="page" id="page-pipeline">
+      <div class="toolbar">
+        <input type="search" id="find" placeholder="Find a table&hellip;" aria-label="Find a table">
+        <div class="legend" id="legend"></div>
+        <div class="spacer"></div>
+        <label class="pill" title="Show the total of one numeric column after every step, to see where it changes">Track total of <select id="track"></select></label>
+        <label class="pill" title="When a table is selected, fade everything that is not upstream or downstream of it"><input type="checkbox" id="trace" checked> trace lineage</label>
+        <label class="pill"><input type="checkbox" id="show-ref" checked> reference links</label>
+      </div>
+      <div class="viewport" id="viewport">
+        <div class="stage" id="stage"></div>
+        <div class="zoom">
+          <button class="wide" id="z-fit" title="Fit the whole pipeline">Fit</button>
+          <button id="z-out" title="Zoom out" aria-label="Zoom out">&minus;</button>
+          <button id="z-in" title="Zoom in" aria-label="Zoom in">+</button>
+        </div>
+      </div>
+    </div>
+    <div class="page" id="page-tables"></div>
+    <div class="page" id="page-steps"></div>
+  </main>
+  <aside id="aside" aria-label="Details">
+    <div class="aside-head">
+      <div style="flex:1;min-width:0"><div class="kind" id="a-kind"></div><h2 id="a-title"></h2><div class="muted" id="a-sub"></div></div>
+      <button class="x" id="a-close" aria-label="Close details">&times;</button>
+    </div>
+    <div class="aside-body" id="a-body"></div>
+  </aside>
+</div>
+<script type="application/json" id="pipeline-data">/*__PIPELINE_DATA__*/null</script>
+<script>
+(function () {
+'use strict';
+var D = JSON.parse(document.getElementById('pipeline-data').textContent) || {};
+function A(x) { return x == null ? [] : (Array.isArray(x) ? x : [x]); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function $(id) { return document.getElementById(id); }
+// Escaped text in which `backticked` names are set as code.
+function rich(s) { return esc(s).replace(/`([^`]+)`/g, '<code>$1</code>'); }
+
+var meta = D.meta || {};
+var N = {}, S = {}, P = {}, F = {}, C = D.columns || {};
+var nodes = A(D.nodes), stmts = A(D.statements), scripts = A(D.scripts), files = A(D.files), io = A(D.io), flags = A(D.flags);
+nodes.forEach(function (n) { n.cls = n['class']; n.parents = A(n.parents); n.roles = A(n.roles); n.cols = A(n.cols); n.col_names = A(n.col_names); N[n.id] = n; });
+stmts.forEach(function (s) { S[s.id] = s; });
+scripts.forEach(function (p, i) { p.slot = i < 8 ? i + 1 : 0; P[p.id] = p; });
+files.forEach(function (f) { F[f.id] = f; });
+var flagsByNode = {};
+flags.forEach(function (f) { if (f.node) { (flagsByNode[f.node] = flagsByNode[f.node] || []).push(f); } });
+var SEV = { high: { icon: '✕', label: 'High' }, medium: { icon: '!', label: 'Medium' }, info: { icon: 'i', label: 'Info' } };
+
+/* ---------- formatting ---------- */
+function fInt(n) { return (n == null || n === '' || isNaN(n)) ? '–' : Number(n).toLocaleString('en-US'); }
+function fNum(v) {
+  if (v == null) return '–';
+  if (typeof v !== 'number') return esc(v);
+  var a = Math.abs(v);
+  if (a !== 0 && (a >= 1e12 || a < 1e-3)) return v.toExponential(2);
+  if (Number.isInteger(v)) return v.toLocaleString('en-US');
+  return v.toLocaleString('en-US', { maximumFractionDigits: a >= 100 ? 1 : 3 });
+}
+function fPct(x, d) { return x == null || isNaN(x) ? '–' : (100 * x).toFixed(d == null ? 1 : d) + '%'; }
+function fDelta(d) { return d > 0 ? '+' + fInt(d) : d < 0 ? '−' + fInt(-d) : '±0'; }
+function fDur(s) { if (s == null || isNaN(s)) return '–'; if (s < 1) return Math.round(s * 1000) + ' ms'; if (s < 120) return s.toFixed(1) + ' s'; return (s / 60).toFixed(1) + ' min'; }
+function fBytes(b) { if (b == null || isNaN(b)) return ''; var u = ['B', 'KB', 'MB', 'GB']; var i = 0; while (b >= 1024 && i < 3) { b /= 1024; i++; } return (i ? b.toFixed(1) : b) + ' ' + u[i]; }
+function sevDot(sev, title) { return '<span class="dot ' + sev + '" title="' + esc(title || SEV[sev].label) + '">' + SEV[sev].icon + '</span>'; }
+function sevTag(sev) { return '<span class="sev ' + sev + '">' + sevDot(sev) + SEV[sev].label + '</span>'; }
+function scriptColor(pid) { var p = P[pid]; return 'var(--s' + (p ? p.slot : 0) + ')'; }
+function where(n) { var st = S[n.stmt]; if (!st) return ''; var sc = P[st.script], line = n.line || st.line1; return (sc ? sc.name : '') + (line ? ':' + line : ''); }
+var AREA = {};
+A(D.areas).forEach(function (a) { AREA[a.id] = a; });
+// Sum of a numeric column at a step, or null when the step does not have it.
+function total(n, col) {
+  var j = n.col_names.indexOf(col);
+  if (j < 0) return null;
+  var p = C[n.cols[j]];
+  return p && p.kind === 'num' && typeof p.sum === 'number' ? p.sum : null;
+}
+function nodeTitle(n) { return n.name ? n.name + (n.version > 1 ? ' v' + n.version : '') : n.op; }
+function worst(list) { return list.some(function (f) { return f.severity === 'high'; }) ? 'high' : list.some(function (f) { return f.severity === 'medium'; }) ? 'medium' : list.length ? 'info' : null; }
+
+/* ---------- graph model: tables as boxes, verbs as rows ---------- */
+var BOXW = 268, HEAD = 46, ROW = 24, FILEH = 38, COLGAP = 84, ROWGAP = 22;
+var G = buildGraph();
+
+function buildGraph() {
+  var vis = nodes.filter(function (n) { return !n.nested_in; });
+  var kids = {};
+  vis.forEach(function (n) { n.parents.forEach(function (p) { (kids[p] = kids[p] || []).push(n.id); }); });
+  // A state is folded into the box of its only consumer when it is an
+  // unnamed pipe stage, or an earlier version of the same variable.
+  function inner(n) {
+    if (n.terminal) return false;
+    var k = kids[n.id] || [];
+    if (k.length !== 1) return false;
+    var c = N[k[0]];
+    if (c.parents[0] !== n.id || c.roles[0] === 'ref') return false;
+    return !n.name || n.name === c.name;
+  }
+  var boxes = [], boxOf = {}, byId = {};
+  vis.forEach(function (n) {
+    if (inner(n)) return;
+    var steps = [n.id], cur = n;
+    while (cur.parents.length) {
+      var p = N[cur.parents[0]];
+      if (!p || p.nested_in || !inner(p)) break;
+      steps.unshift(p.id); cur = p;
+    }
+    var fl = [];
+    steps.forEach(function (id) { fl = fl.concat(flagsByNode[id] || []); });
+    var b = { id: 'b' + boxes.length, type: 'table', tail: n.id, steps: steps, script: n.script, flags: fl, w: BOXW, h: HEAD + steps.length * ROW };
+    boxes.push(b); byId[b.id] = b;
+    steps.forEach(function (id) { boxOf[id] = b.id; });
+  });
+  var edges = [];
+  boxes.forEach(function (b) {
+    b.steps.forEach(function (id, k) {
+      var n = N[id];
+      n.parents.forEach(function (p, j) {
+        var pb = boxOf[p];
+        if (!pb) return;
+        if (pb === b.id && k > 0 && b.steps[k - 1] === p) return;
+        edges.push({ from: pb, to: b.id, step: id, kind: n.roles[j] === 'ref' ? 'ref' : (j === 0 ? 'flow' : 'side') });
+      });
+    });
+  });
+  // Files. A file that is written after having been read gets a second box,
+  // which keeps the graph acyclic and makes the overwrite visible.
+  var cur = {};
+  io.forEach(function (e) {
+    var nb = boxOf[e.node];
+    if (!nb || !F[e.file]) return;
+    var c = cur[e.file];
+    if (!c || (e.type === 'write' && c.read)) {
+      c = { box: { id: 'b' + boxes.length, type: 'file', file: e.file, w: BOXW - 40, h: FILEH, flags: [], rewritten: !!(c && c.read), bad: !!e.overwrote_input }, read: false };
+      boxes.push(c.box); byId[c.box.id] = c.box; cur[e.file] = c;
+    }
+    if (e.type === 'read') { c.read = true; edges.push({ from: c.box.id, to: nb, step: e.node, kind: 'flow', io: e.op }); }
+    else { edges.push({ from: nb, to: c.box.id, step: null, kind: 'flow', io: e.op }); c.box.script = e.script; }
+  });
+  layout(boxes, edges, byId);
+  return { boxes: boxes, edges: edges, boxOf: boxOf, byId: byId, kids: kids };
+}
+
+function layout(boxes, edges, byId) {
+  // Every link orders the columns (a table sits to the right of whatever it
+  // was built from or refers to), but only data flow pulls boxes into line.
+  var preds = {}, succs = {}, before = {};
+  boxes.forEach(function (b) { preds[b.id] = []; succs[b.id] = []; before[b.id] = []; });
+  edges.forEach(function (e) {
+    if (e.from === e.to) return;
+    before[e.to].push(e.from);
+    if (e.kind !== 'ref') { preds[e.to].push(e.from); succs[e.from].push(e.to); }
+  });
+  var rank = {}, busy = {};
+  function rk(id) {
+    if (rank[id] != null) return rank[id];
+    if (busy[id]) return 0;
+    busy[id] = true;
+    var r = 0;
+    before[id].forEach(function (p) { r = Math.max(r, rk(p) + 1); });
+    busy[id] = false;
+    return (rank[id] = r);
+  }
+  boxes.forEach(function (b) { rk(b.id); });
+  // Inputs sit next to their first consumer rather than all at the far left.
+  boxes.forEach(function (b) {
+    if (!before[b.id].length && succs[b.id].length) {
+      rank[b.id] = Math.min.apply(null, succs[b.id].map(function (s) { return rank[s]; })) - 1;
+    }
+  });
+  var cols = [];
+  boxes.forEach(function (b) { var r = Math.max(0, rank[b.id]); b.rank = r; (cols[r] = cols[r] || []).push(b); });
+  for (var i = 0; i < cols.length; i++) cols[i] = cols[i] || [];
+  // Start with every column stacked and centred on a common line.
+  cols.forEach(function (col, r) {
+    var total = col.reduce(function (a, b) { return a + b.h + ROWGAP; }, -ROWGAP), y = -total / 2;
+    col.forEach(function (b) { b.x = 30 + r * (BOXW + COLGAP); b.y = y; y += b.h + ROWGAP; });
+  });
+  function mid(id) { var b = byId[id]; return b.y + b.h / 2; }
+  // Put the boxes of one column as close as possible to where they want to
+  // be without overlapping: overlapping neighbours merge into a block that
+  // sits at the mean of its members' wishes.
+  function place(col) {
+    var blocks = [];
+    col.forEach(function (b) {
+      blocks.push({ items: [b], top: b.want, h: b.h });
+      while (blocks.length > 1) {
+        var q = blocks[blocks.length - 1], p = blocks[blocks.length - 2];
+        if (p.top + p.h + ROWGAP <= q.top) break;
+        blocks.pop();
+        p.items = p.items.concat(q.items);
+        var off = 0, sum = 0;
+        p.items.forEach(function (it) { sum += it.want - off; off += it.h + ROWGAP; });
+        p.top = sum / p.items.length;
+        p.h = off - ROWGAP;
+      }
+    });
+    blocks.forEach(function (bl) {
+      var y = bl.top;
+      bl.items.forEach(function (it) { it.y = y; y += it.h + ROWGAP; });
+    });
+  }
+  for (var it = 0; it < 12; it++) {
+    var fwd = it % 2 === 0;
+    var order = cols.map(function (_, k) { return k; });
+    if (!fwd) order.reverse();
+    order.forEach(function (r) {
+      var col = cols[r];
+      col.forEach(function (b) {
+        var nb = (fwd ? preds : succs)[b.id];
+        if (!nb.length) nb = (fwd ? succs : preds)[b.id];
+        b.want = nb.length ? nb.reduce(function (a, id) { return a + mid(id); }, 0) / nb.length - b.h / 2 : b.y;
+      });
+      col.sort(function (a, b) { return a.want - b.want; });
+      place(col);
+    });
+  }
+  var minY = Math.min.apply(null, boxes.map(function (b) { return b.y; }).concat([Infinity]));
+  boxes.forEach(function (b) { b.y = Math.round(b.y - minY + 30); });
+}
+
+function outPt(b) { return [b.x + b.w, b.type === 'file' ? b.y + b.h / 2 : b.y + HEAD + (b.steps.length - 0.5) * ROW]; }
+function inPt(b, step) {
+  if (b.type === 'file') return [b.x, b.y + b.h / 2];
+  var k = Math.max(0, b.steps.indexOf(step));
+  return [b.x, b.y + HEAD + (k + 0.5) * ROW];
+}
+
+/* ---------- state ---------- */
+var state = { tab: 'overview', sel: null, zoom: 1, px: 0, py: 0, sev: null, area: null, script: null, fitted: false, track: '' };
+
+function boxTitleHtml(b) {
+  if (b.type === 'file') return esc(basename(F[b.file].display));
+  var n = N[b.tail];
+  if (n.name) return '<span class="nm">' + esc(n.name) + '</span>' + (n.version > 1 ? '<span class="tag">v' + n.version + '</span>' : '');
+  return '<span class="nm anon">' + (n.sink ? 'passed to ' + esc(n.sink) + '()' : n.terminal ? 'not assigned' : 'intermediate') + '</span>';
+}
+function basename(p) { return String(p).replace(/\\/g, '/').replace(/.*\//, ''); }
+function boxPlain(b) {
+  if (b.type === 'file') return basename(F[b.file].display);
+  var n = N[b.tail];
+  return n.name ? n.name + (n.version > 1 ? ' v' + n.version : '') : (n.sink ? 'passed to ' + n.sink + '()' : n.op + ' (not assigned)');
+}
+function stepParts(n) {
+  var lab = n.label || (n.op + '()');
+  var pre = n.op + '(';
+  if (lab.indexOf(pre) === 0 && lab.charAt(lab.length - 1) === ')') return { verb: n.op, args: lab.slice(pre.length, -1), soft: false };
+  var soft = n.cls === 'modify' || n.cls === 'untracked' || n.cls === 'source';
+  if (/\(\)$/.test(lab)) return { verb: lab.slice(0, -2), args: '', soft: soft };
+  return { verb: n.cls === 'modify' ? 'edit' : n.cls === 'source' ? 'new' : 'step', args: lab, soft: true };
+}
+function rowsCell(n) {
+  var p = n.parents.length ? N[n.parents[0]] : null;
+  if (state.track) {
+    var v = total(n, state.track), w = p ? total(p, state.track) : null;
+    if (v == null) return '<span class="rows">\u2013</span>';
+    var same = w == null || Math.abs(v - w) <= 1e-9 * Math.max(1, Math.abs(w));
+    if (same) return '<span class="rows">' + fNum(v) + '</span>';
+    return '<span class="rows chg" title="total of ' + esc(state.track) + ': ' + fNum(w) + ' \u2192 ' + fNum(v) + '">' + (v > w ? '\u25b4 ' : '\u25be ') + fNum(v) + '</span>';
+  }
+  if (!p || p.nrow === n.nrow) return '<span class="rows">' + fInt(n.nrow) + '</span>';
+  return '<span class="rows chg" title="' + fInt(p.nrow) + ' \u2192 ' + fInt(n.nrow) + ' rows">' + (n.nrow > p.nrow ? '\u25b4 ' : '\u25be ') + fInt(n.nrow) + '</span>';
+}
+// Boxes upstream and downstream of one box, following data flow.
+function lineage(id) {
+  var up = {}, down = {};
+  function walk(start, seen, from, to) {
+    var todo = [start];
+    while (todo.length) {
+      var cur = todo.pop();
+      G.edges.forEach(function (e) {
+        if (e.kind === 'ref' || e[from] !== cur || seen[e[to]]) return;
+        seen[e[to]] = true; todo.push(e[to]);
+      });
+    }
+  }
+  walk(id, up, 'to', 'from'); walk(id, down, 'from', 'to');
+  return { up: up, down: down };
+}
+
+/* ---------- pipeline rendering ---------- */
+function renderPipeline() {
+  var W = 0, H = 0;
+  G.boxes.forEach(function (b) { W = Math.max(W, b.x + b.w + 60); H = Math.max(H, b.y + b.h + 60); });
+  G.W = W; G.H = H;
+  var showRef = $('show-ref').checked;
+  var sel = state.sel, selBox = sel && sel.box ? sel.box : null;
+  var tracing = selBox && $('trace').checked, lin = tracing ? lineage(selBox) : null;
+  function related(id) { return !lin || id === selBox || lin.up[id] || lin.down[id]; }
+  var svg = '<svg width="' + W + '" height="' + H + '" xmlns="http://www.w3.org/2000/svg">';
+  G.edges.forEach(function (e) {
+    if (e.kind === 'ref' && !showRef) return;
+    var a = G.byId[e.from], b = G.byId[e.to];
+    var p1 = outPt(a), p2 = inPt(b, e.step);
+    var dx = Math.max(36, Math.abs(p2[0] - p1[0]) / 2);
+    var path = lin && e.kind !== 'ref' && (((e.to === selBox || lin.up[e.to]) && lin.up[e.from]) || ((e.from === selBox || lin.down[e.from]) && lin.down[e.to]));
+    var on = (lin ? path : selBox && (e.from === selBox || e.to === selBox)) ? ' on' : '';
+    svg += '<path class="edge ' + e.kind + on + '" d="M' + p1[0] + ' ' + p1[1] + ' C' + (p1[0] + dx) + ' ' + p1[1] + ',' + (p2[0] - dx) + ' ' + p2[1] + ',' + p2[0] + ' ' + p2[1] + '"/>';
+    if (e.kind !== 'ref') svg += '<circle class="edge-end' + on + '" cx="' + p2[0] + '" cy="' + p2[1] + '" r="3"/>';
+  });
+  svg += '</svg>';
+  var html = svg;
+  G.boxes.forEach(function (b) {
+    var dim = (state.script && b.script !== state.script) || !related(b.id) ? ' dim' : '';
+    var isSel = selBox === b.id ? ' sel' : '';
+    var style = 'left:' + b.x + 'px;top:' + b.y + 'px;width:' + b.w + 'px;height:' + b.h + 'px';
+    if (b.type === 'file') {
+      var f = F[b.file];
+      html += '<div class="box file' + (b.bad ? ' bad' : '') + dim + isSel + '" style="' + style + '" data-box="' + b.id + '">' +
+        '<div class="box-head" data-sel="file:' + b.id + '" tabindex="0" title="' + esc(f.display) + '">' +
+        '<div class="box-title"><span class="nm">' + esc(basename(f.display)) + '</span>' + (b.rewritten ? '<span class="tag">rewritten</span>' : '') + '</div>' +
+        '<div class="box-sub">' + (b.bad ? sevDot('high') + ' raw input overwritten' : 'file' + (f.size != null ? ' · ' + fBytes(f.size) : '')) + '</div></div></div>';
+      return;
+    }
+    var n = N[b.tail], w = worst(b.flags);
+    var counts = { high: 0, medium: 0, info: 0 };
+    b.flags.forEach(function (f) { counts[f.severity]++; });
+    var badge = '';
+    ['high', 'medium'].forEach(function (sv) { if (counts[sv]) badge += '<span class="sev ' + sv + '">' + sevDot(sv) + counts[sv] + '</span>'; });
+    var sc = P[n.script];
+    html += '<div class="box' + dim + isSel + '" style="' + style + '" data-box="' + b.id + '">' +
+      '<div class="box-head" data-sel="box:' + b.id + '" tabindex="0">' +
+      '<span class="stripe" style="background:' + scriptColor(n.script) + '"></span>' +
+      '<div class="box-title">' + boxTitleHtml(b) + '</div>' +
+      '<div class="box-sub">' + fInt(n.nrow) + ' \u00d7 ' + fInt(n.ncol) + (state.track && total(n, state.track) != null ? ' \u00b7 \u03a3 ' + fNum(total(n, state.track)) : (sc && scripts.length > 1 ? ' \u00b7 ' + esc(sc.name) : '')) + '</div>' +
+      (badge ? '<div class="badges">' + badge + '</div>' : '') + '</div>';
+    b.steps.forEach(function (id) {
+      var s = N[id], parts = stepParts(s), fl = flagsByNode[id] || [], sv = worst(fl);
+      var on = sel && sel.node === id ? ' sel' : '';
+      html += '<div class="step' + (parts.soft ? ' soft' : '') + on + '" data-sel="node:' + id + '" tabindex="0" title="' + esc(s.label || s.op) + '">' +
+        '<span class="verb">' + esc(parts.verb) + '</span><span class="args">' + esc(parts.args) + '</span>' +
+        rowsCell(s) + (sv && sv !== 'info' ? sevDot(sv, fl.length + ' flag' + (fl.length > 1 ? 's' : '')) : '') + '</div>';
+    });
+    html += '</div>';
+  });
+  $('stage').innerHTML = html;
+  $('stage').style.width = W + 'px'; $('stage').style.height = H + 'px';
+  applyView();
+}
+function applyView() { $('stage').style.transform = 'translate(' + state.px + 'px,' + state.py + 'px) scale(' + state.zoom + ')'; }
+// Show the whole pipeline. When that would make the text unreadable and
+// `readable` is set, start at the first tables instead.
+function fit(readable) {
+  var vp = $('viewport'), w = vp.clientWidth, h = vp.clientHeight;
+  if (!w || !h || !G.W) return;
+  var z = Math.min(w / G.W, h / G.H, 1);
+  if (readable === true && z < 0.6) {
+    z = 0.75;
+    var first = G.boxes.filter(function (b) { return b.rank === 0; });
+    var cy = first.length ? first.reduce(function (a, b) { return a + b.y + b.h / 2; }, 0) / first.length : G.H / 2;
+    state.zoom = z; state.px = 10; state.py = Math.min(10, h / 2 - cy * z);
+    if (G.H * z <= h) state.py = (h - G.H * z) / 2;
+    applyView();
+    return;
+  }
+  z = Math.max(z, 0.05);
+  state.zoom = z; state.px = Math.max(10, (w - G.W * z) / 2); state.py = Math.max(10, (h - G.H * z) / 2);
+  applyView();
+}
+// Keep the selected box in view when the details panel takes room.
+function reveal(id) {
+  var b = G.byId[id], vp = $('viewport');
+  if (!b || !vp.clientWidth) return;
+  var x1 = b.x * state.zoom + state.px, x2 = (b.x + b.w) * state.zoom + state.px;
+  var y1 = b.y * state.zoom + state.py, y2 = (b.y + b.h) * state.zoom + state.py;
+  if (x2 > vp.clientWidth - 20) state.px -= x2 - vp.clientWidth + 40;
+  if (x1 < 20) state.px += 40 - x1;
+  if (y2 > vp.clientHeight - 20) state.py -= y2 - vp.clientHeight + 40;
+  if (y1 < 20) state.py += 40 - y1;
+  applyView();
+}
+function zoomBy(f, cx, cy) {
+  var vp = $('viewport');
+  if (cx == null) { cx = vp.clientWidth / 2; cy = vp.clientHeight / 2; }
+  var z = Math.min(2, Math.max(0.15, state.zoom * f));
+  state.px = cx - (cx - state.px) * (z / state.zoom);
+  state.py = cy - (cy - state.py) * (z / state.zoom);
+  state.zoom = z; applyView();
+}
+function focusBox(id) {
+  var b = G.byId[id], vp = $('viewport');
+  if (!b || !vp.clientWidth) return;
+  if (state.zoom < 0.6) state.zoom = 0.85;
+  state.px = vp.clientWidth / 2 - (b.x + b.w / 2) * state.zoom;
+  state.py = vp.clientHeight / 2 - (b.y + b.h / 2) * state.zoom;
+  applyView();
+}
+
+/* ---------- selection and details ---------- */
+function select(kind, id, jump) {
+  if (kind === 'node') state.sel = { node: id, box: G.boxOf[id] };
+  else if (kind === 'box') state.sel = { box: id };
+  else if (kind === 'file') state.sel = { box: id, file: true };
+  else state.sel = null;
+  if (jump) setTab('pipeline');
+  renderPipeline();
+  renderAside();
+  if (!state.sel) return;
+  var box = state.sel.box;
+  setTimeout(function () { if (jump) focusBox(box); else reveal(box); }, 30);
+}
+function renderAside() {
+  var a = $('aside'), s = state.sel;
+  if (!s) { a.classList.remove('open'); return; }
+  a.classList.add('open');
+  if (s.node) asideNode(N[s.node]);
+  else if (s.file) asideFile(G.byId[s.box]);
+  else asideBox(G.byId[s.box]);
+  $('a-body').scrollTop = 0;
+}
+function setAside(kind, title, sub, body) { $('a-kind').textContent = kind; $('a-title').innerHTML = title; $('a-sub').innerHTML = sub || ''; $('a-body').innerHTML = body; }
+function flagMini(f) {
+  return '<div class="flag-mini ' + f.severity + '">' + sevDot(f.severity) + '<div><div class="t">' + rich(f.title) + ruleTag(f) + '</div>' +
+    (f.detail ? '<div class="dt">' + rich(f.detail) + '</div>' : '') + '</div></div>';
+}
+function ruleTag(f) { var a = AREA[f.area]; return (a ? '<span class="atag" title="' + esc(a.checks) + '">' + esc(a.title) + '</span>' : '') + (f['new'] ? '<span class="atag new" title="Not present in the earlier run">new</span>' : ''); }
+function codeBlock(n) {
+  var st = S[n.stmt];
+  if (!st || !st.code) return '';
+  return '<div class="sec"><h3>Code · ' + esc(where(n)) + '</h3><pre class="code">' + esc(st.code) + '</pre></div>';
+}
+function shapeHtml(n) {
+  var p = n.parents.length ? N[n.parents[0]] : null;
+  function cell(l, a, b) {
+    var d = (p && a != null && b != null) ? b - a : null;
+    return '<div><div class="l">' + l + '</div><div class="v">' + fInt(b) + '</div><div class="d">' + (d == null ? '&nbsp;' : (d === 0 ? 'unchanged' : fDelta(d) + ' from ' + fInt(a))) + '</div></div>';
+  }
+  return '<div class="shape">' + cell('Rows', p && p.nrow, n.nrow) + cell('Columns', p && p.ncol, n.ncol) + cell('Missing cells', p && p.n_na, n.n_na) + '</div>';
+}
+function kv(pairs) {
+  var h = '<dl class="kv">';
+  pairs.forEach(function (p) { if (p && p[1] != null && p[1] !== '') h += '<dt>' + p[0] + '</dt><dd>' + p[1] + '</dd>'; });
+  return h + '</dl>';
+}
+function meter(label, pct) { return '<div style="margin:6px 0"><div style="display:flex;justify-content:space-between"><span>' + label + '</span><span class="mono">' + (pct == null ? '–' : pct.toFixed(1) + '%') + '</span></div><div class="meter"><i style="width:' + Math.max(0, Math.min(100, pct || 0)) + '%"></i></div></div>'; }
+function codeList(xs) { return A(xs).map(function (x) { return '<code>' + esc(x) + '</code>'; }).join(', '); }
+
+function diagHtml(n) {
+  var d = n.diag, h = '';
+  if (!d) return '';
+  if (n.cls === 'join') {
+    var keys = A(d.by_x).map(function (k, i) { var ky = A(d.by_y)[i]; return '<code>' + esc(k) + '</code>' + (ky && ky !== k ? ' = <code>' + esc(ky) + '</code>' : ''); }).join(', ');
+    h += kv([['Type', esc(d.type)], ['Keys', keys || 'none'], ['Relationship', d.relation ? esc(d.relation) + (d.declared ? ' (declared ' + esc(d.declared) + ')' : '') : null],
+      ['Rows', fInt(d.n_x) + ' left · ' + fInt(d.n_y) + ' right → ' + fInt(d.n_out)],
+      ['Unmatched', d.n_only_x == null ? null : fInt(d.n_only_x) + ' left rows · ' + fInt(d.n_only_y) + ' right rows'],
+      ['Repeated keys', d.n_dup_keys_x == null ? null : fInt(d.n_dup_keys_x) + ' left · ' + fInt(d.n_dup_keys_y) + ' right'],
+      ['Columns added', A(d.from_y).length ? codeList(d.from_y) : null], ['Note', d.note ? esc(d.note) : null]]);
+    if (d.match_x != null) h += meter('Left rows with a match', d.match_x) + meter('Right rows with a match', d.match_y);
+    if (A(d.only_x).length) h += '<p class="muted">Left keys without a match: ' + A(d.only_x).map(esc).join(' · ') + '</p>';
+    if (A(d.only_y).length) h += '<p class="muted">Right keys without a match: ' + A(d.only_y).map(esc).join(' · ') + '</p>';
+    if (A(d.sums).length) {
+      h += '<table class="t"><tr><th>Total of</th><th class="num">Before</th><th class="num">After</th><th class="num">Change</th></tr>';
+      A(d.sums).forEach(function (s) { h += '<tr><td><code>' + esc(s.column) + '</code></td><td class="num">' + fNum(s.before) + '</td><td class="num">' + fNum(s.after) + '</td><td class="num">' + (s.rel > 0 ? '+' : '') + fPct(s.rel) + '</td></tr>'; });
+      h += '</table>';
+    }
+  } else if (d.n_in != null && n.cls !== 'summarise') {
+    h += kv([['Condition', d.condition ? '<code>' + esc(d.condition) + '</code>' : null],
+      ['Rows', fInt(d.n_in) + ' → ' + fInt(d.n_out)],
+      ['Dropped', fInt(d.dropped) + ' (' + fPct(d.n_in ? d.dropped / d.n_in : 0) + ')'],
+      ['Dropped because NA', d.na_dropped != null ? fInt(d.na_dropped) : null]]);
+    if (d.n_in) h += meter('Rows kept', 100 * d.n_out / d.n_in);
+  } else if (n.cls === 'summarise') {
+    h += kv([['Rows', fInt(d.n_in) + ' → ' + fInt(d.n_out) + ' group' + (d.n_out === 1 ? '' : 's')], ['Grouped by', A(d.keys).length ? codeList(d.keys) : 'nothing (one row)']]);
+  } else if (n.cls === 'read') {
+    h += kv([['Column types', d.types_declared === true ? 'declared in the call' : d.types_declared === false ? 'guessed by the parser' : null], ['Parsing problems', d.problems != null ? fInt(d.problems) : null]]);
+  } else if (n.cls === 'bind') {
+    h += kv([['Inputs', fInt(d.n_inputs) + ' tables (' + A(d.rows).map(fInt).join(' + ') + ' rows)']]);
+  }
+  if (A(d.exprs).length) {
+    h += '<table class="t" style="margin-top:8px"><tr><th>Column</th><th>Expression</th></tr>';
+    A(d.exprs).forEach(function (e) { h += '<tr><td><code>' + esc(e.column) + '</code></td><td><code>' + esc(e.expr) + '</code></td></tr>'; });
+    h += '</table>';
+  }
+  if (A(d.modified).length) {
+    h += '<table class="t" style="margin-top:8px"><tr><th>Changed column</th><th class="num">Values changed</th><th class="num">Became NA</th><th class="num">NA filled</th></tr>';
+    A(d.modified).forEach(function (m) { h += '<tr><td><code>' + esc(m.column) + '</code></td><td class="num">' + (m.n_changed == null ? '–' : fInt(m.n_changed)) + '</td><td class="num">' + fInt(m.na_new || 0) + '</td><td class="num">' + fInt(m.na_filled || 0) + '</td></tr>'; });
+    h += '</table>';
+  }
+  return h ? '<div class="sec"><h3>What this step did</h3>' + h + '</div>' : '';
+}
+function changesHtml(n) {
+  var c = n.changes;
+  if (!c) return '';
+  var rows = [];
+  if (A(c.added).length) rows.push(['Added', codeList(c.added)]);
+  if (A(c.removed).length) rows.push(['Removed', codeList(c.removed)]);
+  if (A(c.renamed).length) rows.push(['Renamed', A(c.renamed).map(function (r) { return '<code>' + esc(r.from) + '</code> → <code>' + esc(r.to) + '</code>'; }).join(', ')]);
+  if (A(c.types).length) rows.push(['Type changed', A(c.types).map(function (r) { return '<code>' + esc(r.column) + '</code> ' + esc(r.from) + ' → ' + esc(r.to); }).join(', ')]);
+  var nas = A(c.nas).filter(function (r) { return r.to > r.from; });
+  if (nas.length) rows.push(['More missing', nas.slice(0, 8).map(function (r) { return '<code>' + esc(r.column) + '</code> ' + fInt(r.from) + ' → ' + fInt(r.to); }).join(', ') + (nas.length > 8 ? ', …' : '')]);
+  return rows.length ? '<div class="sec"><h3>Columns</h3>' + kv(rows) + '</div>' : '';
+}
+
+function colSummary(p) {
+  if (!p) return '';
+  if (p.kind === 'num') {
+    if (p.min == null) return '<span class="muted">all missing</span>';
+    var span = p.max - p.min, bar = '';
+    if (typeof p.q25 === 'number' && span > 0) {
+      var a = 100 * (p.q25 - p.min) / span, b = 100 * (p.q75 - p.min) / span, m = 100 * (p.median - p.min) / span;
+      bar = '<div class="range" title="min ' + fNum(p.min) + ' · Q1 ' + fNum(p.q25) + ' · median ' + fNum(p.median) + ' · Q3 ' + fNum(p.q75) + ' · max ' + fNum(p.max) + '"><span class="tr"></span><span class="bx" style="left:' + a + '%;width:' + Math.max(1, b - a) + '%"></span><span class="md" style="left:calc(' + m + '% - 1px)"></span></div>';
+    }
+    return '<div>' + fNum(p.min) + ' – ' + fNum(p.max) + ' <span class="muted">· median ' + fNum(p.median) + '</span></div>' + bar;
+  }
+  if (p.kind === 'chr') {
+    var top = p.top ? A(p.top.values).slice(0, 3).map(function (v, i) { return esc(v === '' ? '(empty)' : v) + ' <span class="muted">' + fInt(A(p.top.counts)[i]) + '</span>'; }).join(' · ') : '';
+    return top || '<span class="muted">' + fInt(p.n_distinct) + ' distinct</span>';
+  }
+  if (p.kind === 'date') return esc(p.min) + ' → ' + esc(p.max);
+  if (p.kind === 'lgl') return 'TRUE ' + fInt(p.n_true);
+  if (p.kind === 'nested') return '<span class="muted">nested values</span>';
+  return '';
+}
+function colDetail(p, nrow) {
+  var h = '';
+  if (p.kind === 'num' && p.min != null) {
+    h += kv([['Min', fNum(p.min)], ['Q1', fNum(p.q25)], ['Median', fNum(p.median)], ['Mean', fNum(p.mean)], ['Q3', fNum(p.q75)], ['Max', fNum(p.max)], ['Sum', fNum(p.sum)], ['Zeros', fInt(p.n_zero)], ['Negative', fInt(p.n_neg)]]);
+  }
+  if (p.kind === 'chr') {
+    h += kv([['Distinct', fInt(p.n_distinct) + (p.approx ? ' (in sample)' : '')], ['Empty strings', fInt(p.n_empty)], ['Padded with spaces', fInt(p.n_padded)], ['Written more than one way', p.n_variant_groups ? fInt(p.n_variant_groups) + ' values' : null]]);
+    if (p.top) {
+      var mx = Math.max.apply(null, A(p.top.counts).concat([1]));
+      h += '<div class="bars" style="margin-top:8px">';
+      A(p.top.values).forEach(function (v, i) { var c = A(p.top.counts)[i]; h += '<span class="bl" title="' + esc(v) + '">' + esc(v === '' ? '(empty)' : v) + '</span><span><span class="bb" style="display:block;width:' + (100 * c / mx) + '%"></span></span><span class="bv">' + fInt(c) + '</span>'; });
+      h += '</div>';
+    }
+    A(p.variants).forEach(function (g) { h += '<p class="muted" style="margin:6px 0 0">Same value, written differently: ' + A(g.values).map(function (v, i) { return '<code>' + esc(JSON.stringify(v)) + '</code> ' + fInt(A(g.counts)[i]); }).join(' · ') + '</p>'; });
+  }
+  if (p.kind === 'date') h += kv([['Earliest', esc(p.min)], ['Latest', esc(p.max)], ['In the future', fInt(p.n_future)], ['Before 1900', fInt(p.n_ancient)], ['Distinct', fInt(p.n_distinct)]]);
+  if (p.kind === 'lgl') h += kv([['TRUE', fInt(p.n_true)], ['FALSE', fInt(nrow - (p.n_na || 0) - p.n_true)]]);
+  if (p.approx) h += '<p class="muted">Distribution figures come from an evenly spaced sample of rows.</p>';
+  return h || '<span class="muted">No further detail.</span>';
+}
+function columnsTable(n) {
+  var ch = n.changes || {}, added = A(ch.added), modified = A(ch.modified);
+  var h = '<table class="t"><tr><th>Column</th><th>Type</th><th class="num">Missing</th><th class="num">Distinct</th><th>Values</th></tr>';
+  n.cols.forEach(function (id, j) {
+    var p = C[id] || {}, name = n.col_names[j];
+    var tag = added.indexOf(name) >= 0 ? '<span class="tag new">new</span>' : (modified.indexOf(name) >= 0 && (n.cls === 'mutate' || n.cls === 'fill' || n.cls === 'modify') ? '<span class="tag new">changed</span>' : '');
+    var key = p.unique ? '<span class="tag" title="Every row has a different value and none is missing">unique</span>' : '';
+    h += '<tr class="click" data-col="' + n.id + ':' + j + '"><td><code>' + esc(name) + '</code>' + tag + key + '</td><td class="muted">' + esc(p.type || '') + '</td>' +
+      '<td class="num">' + (p.n_na ? fInt(p.n_na) + ' <span class="muted">(' + fPct(n.nrow ? p.n_na / n.nrow : 0, 0) + ')</span>' : '<span class="muted">0</span>') + '</td>' +
+      '<td class="num">' + (p.n_distinct == null ? '' : fInt(p.n_distinct) + (p.approx ? '~' : '')) + '</td><td>' + colSummary(p) + '</td></tr>';
+  });
+  return h + '</table>';
+}
+// Facts about a table state that are not about one column.
+function stateFacts(n) {
+  var rows = [], k = n.key, p = n.parents.length ? N[n.parents[0]] : null;
+  if (k) {
+    var why = A(k.absent).length ? 'column missing: ' + codeList(k.absent) : (k.valid ? 'identifies every row' : [k.duplicates ? fInt(k.duplicates) + ' repeated value' + (k.duplicates === 1 ? '' : 's') : '', A(k.missing).length ? 'missing values in ' + codeList(k.missing) : ''].filter(Boolean).join(', '));
+    rows.push(['Declared key', codeList(k.columns) + ' \u00b7 ' + (k.valid ? '<span class="sev" style="color:var(--good-ink)"><span class="dot ok">\u2713</span>' + why + '</span>' : '<span class="sev high">' + sevDot('high') + why + '</span>')]);
+  }
+  if (n.dup_rows != null) rows.push(['Repeated rows', n.dup_rows ? fInt(n.dup_rows) + ' (' + fPct(n.dup_rows / n.nrow) + ')' : 'none']);
+  if (state.track) {
+    var v = total(n, state.track), w = p ? total(p, state.track) : null;
+    if (v != null) rows.push(['Total of <code>' + esc(state.track) + '</code>', fNum(v) + (w != null && w !== v ? ' <span class="muted">(was ' + fNum(w) + ', ' + (v > w ? '+' : '\u2212') + fNum(Math.abs(v - w)) + ')</span>' : '')]);
+  }
+  return rows.length ? kv(rows) : '';
+}
+function asideNode(n) {
+  var fl = flagsByNode[n.id] || [], parts = stepParts(n), b = G.byId[G.boxOf[n.id]];
+  var body = '';
+  if (fl.length) body += '<div>' + fl.map(flagMini).join('') + '</div>';
+  body += '<div class="sec" style="margin-top:' + (fl.length ? 14 : 0) + 'px"><h3>Result of this step</h3>' + shapeHtml(n) + '<div style="margin-top:8px">' + stateFacts(n) + '</div></div>';
+  if (parts.soft) body += '<p class="muted">This change was not made by a tracked verb. It was detected by comparing data frames before and after the statement, so only its outcome is known.</p>';
+  body += diagHtml(n) + changesHtml(n);
+  if (A(n.warnings).length) body += '<div class="sec"><h3>Warnings</h3>' + A(n.warnings).map(function (w) { return '<p class="muted">' + esc(w) + '</p>'; }).join('') + '</div>';
+  var from = n.parents.map(function (p, j) { var pn = N[p]; return pn ? '<a href="#" data-sel="node:' + p + '">' + esc(nodeTitle(pn)) + '</a>' + (n.roles[j] === 'ref' ? ' <span class="muted">(referenced)</span>' : '') : ''; }).filter(Boolean);
+  if (from.length) body += '<div class="sec"><h3>Built from</h3>' + from.join(' · ') + '</div>';
+  body += codeBlock(n);
+  body += '<div class="sec"><h3>Columns after this step <span class="muted" style="text-transform:none;letter-spacing:0">· click a row for detail</span></h3>' + columnsTable(n) + '</div>';
+  setAside('Step', '<code style="font-size:14px">' + esc(parts.verb) + '</code> ' + (b ? '<span class="muted" style="font-weight:400">in ' + esc(boxPlain(b)) + '</span>' : ''), esc(where(n)) + (n.duration ? ' · ' + fDur(n.duration) : ''), body);
+}
+function asideBox(b) {
+  var n = N[b.tail], body = '';
+  if (b.flags.length) body += '<div>' + b.flags.map(flagMini).join('') + '</div>';
+  body += '<div class="sec" style="margin-top:' + (b.flags.length ? 14 : 0) + 'px"><h3>Table</h3>' + kv([['Rows', fInt(n.nrow)], ['Columns', fInt(n.ncol)], ['Missing cells', fInt(n.n_na)], ['Grouped by', A(n.groups).length ? codeList(n.groups) : null], ['Also known as', A(n.aliases).length ? codeList(n.aliases) : null], ['Class', esc(n.tbl_class || '')]]) + stateFacts(n) + '</div>';
+  body += '<div class="sec"><h3>How it was built</h3><table class="t"><tr><th>Step</th><th class="num">Rows</th><th class="num">Cols</th><th></th></tr>';
+  b.steps.forEach(function (id) {
+    var s = N[id], parts = stepParts(s), sv = worst(flagsByNode[id] || []);
+    body += '<tr class="click" data-sel="node:' + id + '"><td><code>' + esc(parts.verb) + '</code> <span class="muted mono">' + esc(parts.args.length > 46 ? parts.args.slice(0, 45) + '…' : parts.args) + '</span></td><td class="num">' + fInt(s.nrow) + '</td><td class="num">' + fInt(s.ncol) + '</td><td>' + (sv ? sevDot(sv) : '') + '</td></tr>';
+  });
+  body += '</table></div>';
+  var ins = [], outs = [];
+  G.edges.forEach(function (e) { if (e.to === b.id && e.from !== b.id) ins.push(e); if (e.from === b.id && e.to !== b.id) outs.push(e); });
+  function link(e, id) { var o = G.byId[id]; return '<a href="#" data-sel="' + (o.type === 'file' ? 'file:' : 'box:') + id + '">' + esc(boxPlain(o)) + '</a>' + (e.kind === 'ref' ? ' <span class="muted">(referenced)</span>' : ''); }
+  if (ins.length) body += '<div class="sec"><h3>Comes from</h3>' + ins.map(function (e) { return link(e, e.from); }).join(' · ') + '</div>';
+  if (outs.length) body += '<div class="sec"><h3>Used by</h3>' + outs.map(function (e) { return link(e, e.to); }).join(' · ') + '</div>';
+  body += codeBlock(n);
+  body += '<div class="sec"><h3>Columns <span class="muted" style="text-transform:none;letter-spacing:0">· click a row for detail</span></h3>' + columnsTable(n) + '</div>';
+  setAside(n.name ? 'Table' : 'Result', boxTitleHtml(b), esc(where(n)), body);
+}
+function asideFile(b) {
+  var f = F[b.file], body = '';
+  if (b.bad) body += '<div class="flag-mini high">' + sevDot('high') + '<div><div class="t">This file was read as input and then overwritten</div><div class="dt">The original contents are gone, so the pipeline cannot be re-run from the same raw data.</div></div></div>';
+  body += kv([['Path', '<code>' + esc(f.display) + '</code>'], ['Size', fBytes(f.size)], ['Last modified', esc(f.mtime || '')]]);
+  var rd = io.filter(function (e) { return e.file === f.id && e.type === 'read'; }), wr = io.filter(function (e) { return e.file === f.id && e.type === 'write'; });
+  function line(e) { var n = N[e.node]; return '<li><code>' + esc(e.op) + '()</code> ' + (n ? '<a href="#" data-sel="node:' + e.node + '">' + esc(nodeTitle(n)) + '</a> ' : '') + '<span class="muted">' + fInt(e.nrow) + ' × ' + fInt(e.ncol) + (n ? ' · ' + esc(where(n)) : '') + '</span></li>'; }
+  if (rd.length) body += '<div class="sec"><h3>Read by</h3><ul style="margin:0;padding-left:18px">' + rd.map(line).join('') + '</ul></div>';
+  if (wr.length) body += '<div class="sec"><h3>Written by</h3><ul style="margin:0;padding-left:18px">' + wr.map(line).join('') + '</ul></div>';
+  setAside('File', esc(basename(f.display)), '', body);
+}
+
+/* ---------- overview ---------- */
+function tile(v, l, d) { return '<div class="card tile"><div class="v">' + v + '</div><div class="l">' + l + '</div>' + (d ? '<div class="d">' + d + '</div>' : '') + '</div>'; }
+function sevCounts(list) {
+  var k = { high: 0, medium: 0, info: 0 };
+  list.forEach(function (f) { k[f.severity]++; });
+  return k;
+}
+function sevChips(k, words) {
+  return ['high', 'medium', 'info'].filter(function (s) { return k[s]; }).map(function (s) {
+    return '<span class="sev ' + s + '">' + sevDot(s) + k[s] + (words ? ' ' + SEV[s].label.toLowerCase() : '') + '</span>';
+  }).join(' ');
+}
+function renderOverview() {
+  var vis = nodes.filter(function (n) { return !n.nested_in; });
+  var tables = vis.filter(function (n) { return n.name; });
+  var nr = io.filter(function (e) { return e.type === 'read'; }).length, nw = io.filter(function (e) { return e.type === 'write'; }).length;
+  var cnt = sevCounts(flags);
+  var h = '';
+  if (meta.failed) {
+    var bad = stmts.filter(function (s) { return s.error; }).pop();
+    h += '<div class="banner card">' + sevDot('high') + '<div><b>The pipeline stopped with an error.</b> Everything up to that point is shown.' + (bad ? '<div class="mono" style="margin-top:4px">' + esc(bad.error) + '</div>' : '') + '</div></div>';
+  }
+  h += '<div class="section"><div class="tiles">' +
+    tile(fInt(scripts.length), scripts.length === 1 ? 'script' : 'scripts', fInt(stmts.length) + ' statements') +
+    tile(fInt(tables.length), 'tables', 'named data frames') +
+    tile(fInt(vis.length), 'steps', 'recorded transformations') +
+    tile(fInt(nr) + ' / ' + fInt(nw), 'files read / written') +
+    tile('<span class="sev high">' + sevDot('high') + '</span> ' + fInt(cnt.high), 'high') +
+    tile('<span class="sev medium">' + sevDot('medium') + '</span> ' + fInt(cnt.medium), 'medium', fInt(cnt.info) + ' informational') +
+    tile(fDur(meta.duration), 'run time', 'audit overhead ' + fDur(meta.overhead)) +
+    '</div></div>';
+
+  // Findings, one entry per step, worst first.
+  var shown = flags.filter(function (f) { return (!state.sev || f.severity === state.sev) && (!state.area || f.area === state.area); });
+  var groups = [], byKey = {};
+  shown.forEach(function (f) {
+    var key = f.node || 'w:' + (f.where || '');
+    if (!byKey[key]) { byKey[key] = { key: key, node: f.node, where: f.where, table: f.table, items: [] }; groups.push(byKey[key]); }
+    byKey[key].items.push(f);
+  });
+  var rank = { high: 0, medium: 1, info: 2 };
+  groups.forEach(function (g, i) { g.worst = worst(g.items); g.i = i; });
+  groups.sort(function (a, b) { return rank[a.worst] - rank[b.worst] || a.i - b.i; });
+  h += '<div class="section"><h2>Findings <span class="hint">' + shown.length + (shown.length === flags.length ? '' : ' of ' + flags.length) + ' in ' + groups.length + ' place' + (groups.length === 1 ? '' : 's') + ' · worst first</span></h2>' +
+    '<p class="note">A finding is a prompt to look, not a verdict: many are legitimate. Select one to see the step, its inputs and the evidence in the pipeline.</p><div class="chips">';
+  [[null, 'All'], ['high', 'High'], ['medium', 'Medium'], ['info', 'Info']].forEach(function (o) {
+    h += '<button class="chip" data-sev="' + (o[0] || '') + '" aria-pressed="' + (state.sev === o[0]) + '">' + (o[0] ? sevDot(o[0]) : '') + o[1] + ' <span class="muted">' + (o[0] ? cnt[o[0]] : flags.length) + '</span></button>';
+  });
+  if (state.area) h += '<button class="chip" data-area-clear="1" aria-pressed="true">' + esc(AREA[state.area].title) + ' ✕</button>';
+  h += '</div><div class="card">';
+  if (!groups.length) h += '<div class="empty">' + (flags.length ? 'Nothing matches this filter.' : 'Nothing was flagged. See below for what could not be checked.') + '</div>';
+  groups.forEach(function (g) {
+    var n = g.node ? N[g.node] : null;
+    h += '<div class="fgroup"><div class="fg-head" data-flag="' + esc(g.items[0].id) + '" tabindex="0">' + sevTag(g.worst) +
+      '<span class="fg-name">' + esc(g.table || 'Script') + '</span>' + (n ? '<code>' + esc(stepParts(n).verb) + '</code>' : '') +
+      '<span class="mono muted">' + esc(g.where || '') + '</span><span class="fg-go">' + (n ? 'Show in pipeline →' : 'Show code →') + '</span></div><ul class="fg-list">';
+    g.items.forEach(function (f) {
+      h += '<li>' + sevDot(f.severity) + '<div><div class="t">' + rich(f.title) + ruleTag(f) + '</div>' + (f.detail ? '<div class="dt">' + rich(f.detail) + '</div>' : '') + '</div></li>';
+    });
+    h += '</ul></div>';
+  });
+  h += '</div></div>';
+
+  // What was checked, by area.
+  h += '<div class="section"><h2>What was checked <span class="hint">select an area to filter the findings</span></h2><div class="areas">';
+  A(D.areas).forEach(function (a) {
+    var fl = flags.filter(function (f) { return f.area === a.id; });
+    var off = a.id === 'drift' && !D.drift;
+    var status = off ? 'not compared' : (fl.length ? sevChips(sevCounts(fl), true) : '<span class="sev" style="color:var(--good-ink)"><span class="dot ok">✓</span>nothing flagged</span>');
+    h += '<button class="card area' + (off ? ' off' : '') + '"' + (off ? '' : ' data-area="' + a.id + '"') + ' aria-pressed="' + (state.area === a.id) + '" title="' + esc(a.checks) + '"><span class="at">' + esc(a.title) + '</span><span class="ae">' + esc(a.examined || '') + '</span><span class="as">' + status + '</span></button>';
+  });
+  h += '</div></div>';
+
+  // What leaves the pipeline.
+  var outs = A(D.outputs);
+  if (outs.length) {
+    h += '<div class="section"><h2>What leaves the pipeline <span class="hint">files written and tables nothing else uses, with the unresolved findings upstream of each</span></h2><div class="card"><table class="t"><tr><th>Output</th><th>Kind</th><th class="num">Rows</th><th class="num">Cols</th><th>Findings upstream</th><th>Where</th></tr>';
+    outs.forEach(function (o) {
+      var up = o.high || o.medium ? sevChips({ high: o.high, medium: o.medium, info: 0 }, true) : '<span class="muted">none</span>';
+      h += '<tr class="click" data-sel="node:' + esc(o.node) + '"><td><code title="' + esc(o.label) + '">' + esc(o.label) + '</code></td><td>' + (o.kind === 'file' ? 'file' : 'table') + '</td><td class="num">' + fInt(o.nrow) + '</td><td class="num">' + fInt(o.ncol) + '</td><td>' + up + '</td><td class="mono muted">' + esc(o.where || '') + '</td></tr>';
+    });
+    h += '</table></div></div>';
+  }
+
+  // Compared with an earlier run.
+  if (D.drift) {
+    h += '<div class="section"><h2>Since the earlier run <span class="hint">compared with ' + esc(D.drift.against) + '</span></h2><div class="card"><table class="t"><tr><th>Table</th><th class="num">Rows then</th><th class="num">Rows now</th><th>Columns</th><th>Categories</th><th>Missing</th></tr>';
+    var unchanged = 0;
+    A(D.drift.tables).forEach(function (t) {
+      var r0 = A(t.rows)[0], r1 = A(t.rows)[1];
+      if (t.status === 'compared' && r0 === r1 && !A(t.added).length && !A(t.removed).length && !A(t.retyped).length && !t.reordered && !A(t.categories).length && !A(t.missing).length) { unchanged++; return; }
+      if (t.status !== 'compared') {
+        h += '<tr><td><b>' + esc(t.name) + '</b></td><td colspan="5" class="muted">' + (t.status === 'new' ? 'new in this run' : 'no longer produced') + '</td></tr>';
+        return;
+      }
+      var cols = [];
+      if (A(t.added).length) cols.push('added ' + codeList(t.added));
+      if (A(t.removed).length) cols.push('removed ' + codeList(t.removed));
+      A(t.retyped).forEach(function (r) { cols.push('<code>' + esc(r.column) + '</code> ' + esc(r.from) + ' → ' + esc(r.to)); });
+      if (t.reordered) cols.push('reordered');
+      var cats = A(t.categories).map(function (c) { return '<code>' + esc(c.column) + '</code>' + (c.n_appeared ? ' +' + c.n_appeared : '') + (c.n_vanished ? ' −' + c.n_vanished : ''); });
+      var miss = A(t.missing).map(function (m) { return '<code>' + esc(m.column) + '</code> ' + fPct(m.from) + ' → ' + fPct(m.to); });
+      h += '<tr class="click" data-sel="node:' + esc(t.node) + '"><td><b>' + esc(t.name) + '</b>' + (t.point !== 'only' ? '<span class="tag">' + (t.point === 'first' ? 'as first assigned' : 'final') + '</span>' : '') + '</td><td class="num">' + fInt(r0) + '</td><td class="num">' + fInt(r1) + (r0 && r1 !== r0 ? ' <span class="muted">(' + (r1 > r0 ? '+' : '') + fPct((r1 - r0) / r0) + ')</span>' : '') + '</td><td>' + (cols.join('; ') || '<span class="muted">same</span>') + '</td><td>' + (cats.join(', ') || '<span class="muted">same</span>') + '</td><td>' + (miss.join(', ') || '<span class="muted">same</span>') + '</td></tr>';
+    });
+    if (unchanged) h += '<tr><td colspan="6" class="muted">' + unchanged + ' other table state' + (unchanged === 1 ? '' : 's') + ' compared: same rows, columns, categories and missing rates.</td></tr>';
+    h += '</table></div>';
+    var gone = A(D.drift.resolved);
+    if (gone.length) h += '<details class="fold"><summary>' + gone.length + ' finding' + (gone.length === 1 ? '' : 's') + ' from the earlier run no longer appear' + (gone.length === 1 ? 's' : '') + '</summary><div class="card">' + gone.map(function (f) { return '<div class="gap">' + sevDot(f.severity) + ' ' + rich(f.title) + ' <span class="mono muted">' + esc(f.where || '') + '</span></div>'; }).join('') + '</div></details>';
+    h += '</div>';
+  }
+
+  // What could not be checked.
+  var gaps = A(D.coverage);
+  if (gaps.length) {
+    h += '<div class="section"><h2>What the audit could not see <span class="hint">no finding is not the same as no problem</span></h2><div class="card">';
+    gaps.forEach(function (g) {
+      h += '<div class="gap">' + esc(g.text) + (A(g.items).length ? '<ul>' + A(g.items).map(function (i) { return '<li class="mono">' + esc(i) + '</li>'; }).join('') + (g.n > A(g.items).length ? '<li>… and ' + (g.n - A(g.items).length) + ' more</li>' : '') + '</ul>' : '') + '</div>';
+    });
+    h += '</div></div>';
+  }
+
+  if (files.length) {
+    h += '<div class="section"><h2>Files <span class="hint">every read and write, in order</span></h2><div class="card"><table class="t"><tr><th>File</th><th>Direction</th><th>Function</th><th>Table</th><th class="num">Rows</th><th class="num">Cols</th><th>Where</th></tr>';
+    io.forEach(function (e) {
+      var f = F[e.file], n = N[e.node];
+      if (!f) return;
+      h += '<tr class="click" data-sel="node:' + e.node + '"><td><code title="' + esc(f.display) + '">' + esc(f.display) + '</code>' + (e.overwrote_input ? ' ' + sevDot('high', 'Overwrote an input file') : '') + '</td><td>' + (e.type === 'read' ? 'read' : 'written') + '</td><td><code>' + esc(e.op) + '</code></td><td>' + (n ? esc(nodeTitle(n)) : '') + '</td><td class="num">' + fInt(e.nrow) + '</td><td class="num">' + fInt(e.ncol) + '</td><td class="mono muted">' + (n ? esc(where(n)) : '') + '</td></tr>';
+    });
+    h += '</table></div></div>';
+  }
+  $('page-overview').innerHTML = h;
+}
+
+/* ---------- tables and steps ---------- */
+function renderTables() {
+  var tb = G.boxes.filter(function (b) { return b.type === 'table' && N[b.tail].name; });
+  var h = '<div class="section"><h2>Tables <span class="hint">every named data frame, in the order it was created</span></h2><div class="card"><table class="t"><tr><th>Table</th><th>Built by</th><th class="num">Rows</th><th class="num">Cols</th><th class="num">Missing cells</th><th>Flags</th><th>Where</th></tr>';
+  tb.forEach(function (b) {
+    var n = N[b.tail], k = { high: 0, medium: 0, info: 0 };
+    b.flags.forEach(function (f) { k[f.severity]++; });
+    var verbs = b.steps.map(function (id) { return stepParts(N[id]).verb; });
+    h += '<tr class="click" data-sel="box:' + b.id + '"><td><span class="sw" style="background:' + scriptColor(n.script) + '"></span> <b>' + esc(n.name) + '</b>' + (n.version > 1 ? '<span class="tag">v' + n.version + '</span>' : '') + '</td><td class="muted mono">' + esc(verbs.slice(0, 5).join(' → ')) + (verbs.length > 5 ? ' → …' : '') + '</td><td class="num">' + fInt(n.nrow) + '</td><td class="num">' + fInt(n.ncol) + '</td><td class="num">' + fInt(n.n_na) + '</td><td>' +
+      ['high', 'medium', 'info'].filter(function (s) { return k[s]; }).map(function (s) { return '<span class="sev ' + s + '" style="margin-right:8px">' + sevDot(s) + k[s] + '</span>'; }).join('') + '</td><td class="mono muted">' + esc(where(n)) + '</td></tr>';
+  });
+  h += '</table></div></div>';
+  $('page-tables').innerHTML = h;
+}
+function renderSteps() {
+  var h = '';
+  scripts.forEach(function (sc) {
+    var ss = stmts.filter(function (s) { return s.script === sc.id; });
+    h += '<div class="section"><h2><span class="sw" style="background:' + scriptColor(sc.id) + '"></span> ' + esc(sc.name) + ' <span class="hint">' + ss.length + ' statements · ' + fDur(sc.duration) + (sc.status === 'failed' ? ' · failed' : '') + '</span></h2><div class="card"><table class="t"><tr><th class="num">Line</th><th>Statement</th><th>Result</th><th>Steps</th><th class="num">Time</th><th></th></tr>';
+    ss.forEach(function (s) {
+      var ns = A(s.nodes).map(function (id) { return N[id]; }).filter(Boolean);
+      var first = String(s.code || '').split('\n')[0];
+      var more = String(s.code || '').indexOf('\n') >= 0;
+      var res = A(s.assigned).map(function (a) { return '<code>' + esc(a) + '</code>'; }).join(', ');
+      var ops = ns.filter(function (n) { return !n.nested_in; }).map(function (n) { return stepParts(n).verb; });
+      var mark = s.error ? sevDot('high', s.error) : (A(s.warnings).length ? sevDot('info', A(s.warnings).join('\n')) : '');
+      var tgt = ns.length ? ' class="click" data-sel="node:' + ns[ns.length - 1].id + '"' : '';
+      h += '<tr' + tgt + '><td class="num muted">' + (s.line1 || '') + '</td><td><code title="' + esc(s.code) + '">' + esc(first.length > 76 ? first.slice(0, 75) + '…' : first) + (more ? ' <span class="muted">…</span>' : '') + '</code>' + (s.error ? '<div class="sev high" style="margin-top:3px">' + esc(s.error) + '</div>' : '') + '</td><td>' + res + '</td><td class="muted mono">' + esc(ops.slice(0, 6).join(' → ')) + (ops.length > 6 ? ' …' : '') + '</td><td class="num muted">' + fDur(s.duration) + '</td><td>' + mark + '</td></tr>';
+    });
+    h += '</table></div></div>';
+  });
+  $('page-steps').innerHTML = h || '<div class="empty">No statements were recorded.</div>';
+}
+
+/* ---------- chrome ---------- */
+function setTab(t) {
+  state.tab = t;
+  ['overview', 'pipeline', 'tables', 'steps'].forEach(function (k) { $('page-' + k).classList.toggle('on', k === t); });
+  Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) { b.setAttribute('aria-selected', b.dataset.tab === t); });
+  if (t === 'pipeline' && !state.fitted) { state.fitted = true; fit(true); }
+}
+function init() {
+  $('title').textContent = 'Pipeline audit: ' + (meta.name || '');
+  $('subtitle').textContent = (meta.created || '') + ' · tidyaudit ' + (meta.version || '') + (meta.failed ? ' · stopped with an error' : '');
+  var nt = nodes.filter(function (n) { return n.name && !n.nested_in; }).length;
+  $('tabs').innerHTML = [['overview', 'Overview', flags.length ? flags.length + ' flags' : ''], ['pipeline', 'Pipeline', ''], ['tables', 'Tables', nt], ['steps', 'Code', stmts.length]].map(function (t) {
+    return '<button class="tab" role="tab" data-tab="' + t[0] + '">' + t[1] + (t[2] !== '' ? '<span class="n">' + t[2] + '</span>' : '') + '</button>';
+  }).join('');
+  var lg = scripts.length > 1 ? scripts.map(function (p) { return '<button data-script="' + p.id + '" aria-pressed="false" title="Highlight this script"><span class="sw" style="background:' + scriptColor(p.id) + '"></span>' + esc(p.name) + '</button>'; }).join('') : '';
+  lg += '<span class="pill"><span class="dot high">✕</span>high</span><span class="pill"><span class="dot medium">!</span>medium</span><span class="pill">\u25be \u25b4 value changed</span><span class="pill"><i>italic</i> = untracked step</span>';
+  // Numeric columns that exist at several steps can be followed through the graph.
+  var seenCols = {};
+  nodes.forEach(function (n) { if (n.nested_in) return; n.col_names.forEach(function (c) { if (total(n, c) != null) seenCols[c] = (seenCols[c] || 0) + 1; }); });
+  var trackable = Object.keys(seenCols).filter(function (c) { return seenCols[c] > 1; }).sort(function (a, b) { return seenCols[b] - seenCols[a] || a.localeCompare(b); });
+  $('track').innerHTML = '<option value="">rows (default)</option>' + trackable.map(function (c) { return '<option value="' + esc(c) + '">' + esc(c) + '</option>'; }).join('');
+  $('track').addEventListener('change', function () { state.track = this.value; renderPipeline(); renderAside(); });
+  $('trace').addEventListener('change', renderPipeline);
+  $('legend').innerHTML = lg;
+  renderOverview(); renderPipeline(); renderTables(); renderSteps();
+  setTab('overview');
+
+  document.addEventListener('click', function (ev) {
+    var t = ev.target.closest('[data-tab]'); if (t) { setTab(t.dataset.tab); return; }
+    t = ev.target.closest('[data-flag]');
+    if (t) { var f = flags.filter(function (x) { return x.id === t.dataset.flag; })[0]; if (f && f.node && G.boxOf[f.node]) select('node', f.node, true); else if (f) setTab('steps'); return; }
+    t = ev.target.closest('[data-col]');
+    if (t) {
+      var nx = t.nextElementSibling;
+      if (nx && nx.classList.contains('colrow-detail')) { nx.remove(); return; }
+      var parts = t.dataset.col.split(':'), n = N[parts[0]], p = C[n.cols[+parts[1]]] || {};
+      var tr = document.createElement('tr'); tr.className = 'colrow-detail';
+      tr.innerHTML = '<td colspan="5">' + colDetail(p, n.nrow) + '</td>';
+      t.parentNode.insertBefore(tr, t.nextSibling);
+      return;
+    }
+    t = ev.target.closest('[data-sel]');
+    if (t) { ev.preventDefault(); var s = t.dataset.sel.split(':'); select(s[0], s[1], state.tab !== 'pipeline'); return; }
+    t = ev.target.closest('[data-sev]'); if (t) { state.sev = t.dataset.sev || null; renderOverview(); return; }
+    t = ev.target.closest('[data-area-clear]'); if (t) { state.area = null; renderOverview(); return; }
+    t = ev.target.closest('[data-area]'); if (t) { var r = t.dataset.area; state.area = state.area === r ? null : r; renderOverview(); return; }
+    t = ev.target.closest('[data-script]');
+    if (t) { state.script = state.script === t.dataset.script ? null : t.dataset.script; Array.prototype.forEach.call(document.querySelectorAll('[data-script]'), function (b) { b.setAttribute('aria-pressed', b.dataset.script === state.script); }); renderPipeline(); return; }
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') { select(null); return; }
+    if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches && ev.target.matches('[data-sel],[data-flag]')) { ev.preventDefault(); ev.target.click(); }
+  });
+  $('a-close').addEventListener('click', function () { select(null); });
+  $('theme').addEventListener('click', function () {
+    var root = document.documentElement, dark = root.dataset.theme ? root.dataset.theme === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+    root.dataset.theme = dark ? 'light' : 'dark';
+  });
+  $('show-ref').addEventListener('change', renderPipeline);
+  $('z-fit').addEventListener('click', function () { fit(false); });
+  $('z-in').addEventListener('click', function () { zoomBy(1.25); });
+  $('z-out').addEventListener('click', function () { zoomBy(0.8); });
+  $('find').addEventListener('input', function () {
+    var q = this.value.trim().toLowerCase();
+    if (!q) return;
+    var hit = G.boxes.filter(function (b) { return boxPlain(b).toLowerCase().indexOf(q) >= 0; })[0];
+    if (hit) { state.sel = { box: hit.id, file: hit.type === 'file' }; renderPipeline(); renderAside(); focusBox(hit.id); }
+  });
+  var vp = $('viewport'), drag = null;
+  vp.addEventListener('wheel', function (ev) {
+    ev.preventDefault();
+    var r = vp.getBoundingClientRect();
+    if (ev.ctrlKey || ev.metaKey) zoomBy(ev.deltaY < 0 ? 1.12 : 0.89, ev.clientX - r.left, ev.clientY - r.top);
+    else { state.px -= ev.deltaX; state.py -= ev.deltaY; applyView(); }
+  }, { passive: false });
+  vp.addEventListener('mousedown', function (ev) {
+    if (ev.target.closest('.box') || ev.target.closest('.zoom')) return;
+    drag = { x: ev.clientX, y: ev.clientY, px: state.px, py: state.py }; vp.classList.add('drag');
+  });
+  window.addEventListener('mousemove', function (ev) { if (!drag) return; state.px = drag.px + ev.clientX - drag.x; state.py = drag.py + ev.clientY - drag.y; applyView(); });
+  window.addEventListener('mouseup', function () { drag = null; vp.classList.remove('drag'); });
+}
+init();
+})();
+</script>
+</body>
+</html>

@@ -458,39 +458,26 @@ print.tidyaudit_tab <- function(x, ...) {
   cli::cli_text("{format(x$n_obs, big.mark = ',')} observations{na_note}")
   cli::cli_text("")
 
-  # Build display table (without the Total row for .cli_table, add separator)
   tbl <- x$table
-  n_data <- nrow(tbl) - 1L  # exclude Total row
-
-  if (n_data == 0L) {
+  total <- nrow(tbl)
+  if (total == 1L) {
     cli::cli_alert_info("No values to tabulate.")
     return(invisible(NULL))
   }
 
-  data_rows <- tbl[seq_len(n_data), , drop = FALSE]
-  total_row <- tbl[nrow(tbl), , drop = FALSE]
-
-  # Format for display
+  # Format the total separately to preserve its own decimal precision.
   display_tbl <- data.frame(
-    Value   = c(data_rows$Value, total_row$Value),
-    Freq    = c(
-      .format_number(data_rows$Freq),
-      .format_number(total_row$Freq)
-    ),
-    Percent = c(
-      sprintf("%.1f%%", data_rows$Percent),
-      sprintf("%.1f%%", total_row$Percent)
-    ),
-    Cum.    = c(
-      sprintf("%.1f%%", data_rows$Cum_Percent),
-      ""
-    ),
+    Value   = tbl$Value,
+    Freq    = c(.format_number(tbl$Freq[-total]),
+                .format_number(tbl$Freq[total])),
+    Percent = sprintf("%.1f%%", tbl$Percent),
+    Cum.    = c(sprintf("%.1f%%", tbl$Cum_Percent[-total]), ""),
     stringsAsFactors = FALSE,
     check.names = FALSE
   )
 
-  .cli_table_with_footer(display_tbl, n_data,
-                          right_align = c("Freq", "Percent", "Cum."))
+  .cli_table(display_tbl, right_align = c("Freq", "Percent", "Cum."),
+             footer = TRUE, preformatted = TRUE)
 }
 
 #' Print two-way crosstabulation
@@ -530,68 +517,14 @@ print.tidyaudit_tab <- function(x, ...) {
   cli::cli_text("")
 
   mat <- x$matrix
-  n_data <- nrow(mat) - 1L  # exclude Total row
-
-  if (n_data == 0L) {
+  if (nrow(mat) == 1L) {
     cli::cli_alert_info("No values to tabulate.")
     return(invisible(NULL))
   }
 
   # All columns except the first (var1 name) are numeric-display
-  right_cols <- names(mat)[-1L]
-  .cli_table_with_footer(mat, n_data, right_align = right_cols)
-}
-
-#' Render a table with a separator before the last (Total) row
-#'
-#' @param tbl data.frame to display (last row is the footer/Total row).
-#' @param n_data Number of data rows (everything except Total).
-#' @param right_align Character vector of column names to right-align.
-#' @noRd
-.cli_table_with_footer <- function(tbl, n_data, right_align = character()) {
-  nms <- names(tbl)
-
-  # All values as character
-  for (j in seq_along(tbl)) {
-    tbl[[j]] <- as.character(tbl[[j]])
-  }
-
-  # Column widths. Seed with 0L so an all-NA column doesn't trip
-  # `max(numeric(0), na.rm = TRUE)` returning -Inf with a warning.
-  col_widths <- vapply(nms, function(nm) {
-    data_width <- if (nrow(tbl) > 0L) max(c(0L, nchar(tbl[[nm]])), na.rm = TRUE) else 0L
-    max(nchar(nm), data_width)
-  }, integer(1))
-
-  pad <- "  "
-  gap <- "  "
-
-  format_row <- function(values) {
-    cells <- vapply(seq_along(nms), function(j) {
-      w <- col_widths[j]
-      if (nms[j] %in% right_align) {
-        formatC(values[j], width = w)
-      } else {
-        formatC(values[j], width = w, flag = "-")
-      }
-    }, character(1))
-    paste0(pad, paste(cells, collapse = gap))
-  }
-
-  header_line <- format_row(nms)
-  sep_cells <- vapply(seq_along(nms), function(j) {
-    strrep("\u2500", col_widths[j])
-  }, character(1))
-  sep_line <- paste0(pad, paste(sep_cells, collapse = gap))
-
-  data_lines <- vapply(seq_len(n_data), function(i) {
-    format_row(as.character(tbl[i, ]))
-  }, character(1))
-
-  total_line <- format_row(as.character(tbl[nrow(tbl), ]))
-
-  all_lines <- c(header_line, sep_line, data_lines, sep_line, total_line)
-  cli::cli_verbatim(paste(all_lines, collapse = "\n"))
+  .cli_table(mat, right_align = names(mat)[-1L],
+             footer = TRUE, preformatted = TRUE)
 }
 
 # -- as.data.frame method ----------------------------------------------------

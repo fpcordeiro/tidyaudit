@@ -267,8 +267,14 @@ tab <- function(.data, ..., .wt = NULL,
 # Count by integer ID, preserving empty bins for unused levels and empty cells.
 .tab_counts <- function(id, size, wt) {
   if (is.null(wt)) return(tabulate(id, nbins = size))
-  groups <- factor(id, levels = seq_len(size))
-  as.numeric(tapply(wt, groups, sum, default = 0))
+  # Group occupied cells by numeric ID. Converting IDs to factor labels can
+  # lose weights when a double ID prints as "1e+05" but its level is "100000".
+  occupied <- unique(id)
+  groups <- structure(match(id, occupied), class = "factor",
+                      levels = as.character(seq_along(occupied)))
+  counts <- numeric(size)
+  counts[occupied] <- as.numeric(tapply(wt, groups, sum))
+  counts
 }
 
 # Encode one axis before formatting. Literal values, missing observations and

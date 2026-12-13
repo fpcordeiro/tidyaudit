@@ -38,6 +38,7 @@
 * Two-way `tab()` results retain counts and weights when either variable
   is missing, including after a cutoff. Literal categories that collide
   with generated labels remain distinct in printed and extracted tables.
+  Scientific notation for cell indices no longer causes lost weights.
 * Key and relationship checks cover the entire input regardless of grouping.
   Keys named `n`, `N` or like a suffixed count column retain their values.
   Relationship checks accept ordered factors.

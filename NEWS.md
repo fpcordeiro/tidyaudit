@@ -29,6 +29,8 @@
 * `compare_tables()` accepts `max_pairs` to stop before expanding a large
   set of matches. It defaults to `Inf`. Comparisons now process one column
   at a time and build details only for changes retained by `top_n`.
+* Two-way `tab()` formats cells in batches. It reports the cell count in
+  size warnings and warns about more than 50 columns even with a row cutoff.
 * `validate_join()` accepts `na_matches`. Join taps honor that setting
   when computing match rates and statistics.
 * Filter diagnostics and taps support `.by` and `.preserve`.

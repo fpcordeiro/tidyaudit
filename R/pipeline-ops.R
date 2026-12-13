@@ -1,0 +1,587 @@
+# Pipeline audit: operation diagnostics.
+#
+# PROTOTYPE. Computed at the exit of a tracked call, while its inputs and its
+# result are both still available. Everything here is evidence, not judgement:
+# counts, rates and examples are stored on the node, and the rules in
+# pipeline-flags.R decide later what deserves a flag.
+
+.pl_diagnose <- function(s, spec, node, inputs, value, frame, rec, orig) {
+  switch(
+    spec$class,
+    join      = .pl_diag_join(s, spec, node, inputs, value, frame, rec),
+    filter    = .pl_diag_filter(s, spec, node, inputs, value, frame),
+    slice     = ,
+    distinct  = ,
+    drop_na   = .pl_diag_rows(s, spec, node, inputs, value, frame),
+    mutate    = ,
+    fill      = .pl_diag_mutate(s, spec, node, inputs, value, frame),
+    summarise = .pl_diag_summarise(s, spec, node, inputs, value, frame),
+    bind      = .pl_diag_bind(s, spec, node, inputs, value),
+    read      = .pl_diag_read(s, spec, node, value, frame, rec, orig),
+    NULL
+  )
+}
+
+.pl_col_prof <- function(s, node, column) {
+  k <- match(column, node$col_names)
+  if (is.na(k)) return(NULL)
+  s$colprof[[node$cols[[k]]]]
+}
+
+.pl_key_values <- function(df, cols, n = 5L) {
+  if (is.null(df) || !nrow(df)) return(NULL)
+  df <- utils::head(df[cols], n)
+  rows <- vapply(seq_len(nrow(df)), function(i) {
+    paste(vapply(df[i, , drop = FALSE], function(v) {
+      if (is.na(v)) "NA" else encodeString(.pl_trunc(as.character(v), 30L),
+                                           quote = if (is.character(v) || is.factor(v)) '"' else "")
+    }, character(1L)), collapse = ", ")
+  }, character(1L))
+  rows
+}
+
+
+# -- Joins --------------------------------------------------------------------
+
+.pl_join_by <- function(spec, x, y, frame, dots) {
+  implicit <- FALSE
+  if (identical(spec$fn, "merge")) {
+    by_x <- dots$by.x %||% dots$by
+    by_y <- dots$by.y %||% dots$by
+    if (is.null(by_x) || is.null(by_y)) {
+      by_x <- by_y <- intersect(names(x), names(y))
+      implicit <- is.null(dots$by)
+    }
+    if (!is.character(by_x) || !is.character(by_y) ||
+        length(by_x) != length(by_y) || !length(by_x)) return(NULL)
+    return(list(x = by_x, y = by_y, implicit = implicit))
+  }
+  by <- .pl_frame_get(frame, "by")
+  if (is.null(by)) {
+    common <- intersect(names(x), names(y))
+    if (!length(common)) return(NULL)
+    return(list(x = common, y = common, implicit = TRUE))
+  }
+  by <- .normalize_by(by)
+  if (is.null(by)) return(NULL)
+  nms <- names(by)
+  by_x <- if (is.null(nms)) by else ifelse(nzchar(nms), nms, by)
+  list(x = unname(by_x), y = unname(by), implicit = FALSE)
+}
+
+.pl_diag_join <- function(s, spec, node, inputs, value, frame, rec) {
+  x <- inputs$x
+  y <- inputs$y
+  if (is.null(x) || is.null(y)) return(NULL)
+  px <- s$nodes[[node$parents[[1L]]]]
+  py <- s$nodes[[node$parents[[2L]]]]
+
+  diag <- list(
+    type = spec$fn,
+    n_x = nrow(x), n_y = nrow(y), n_out = nrow(value)
+  )
+  dots <- .pl_dots_values(rec)$values
+  if (identical(spec$fn, "merge")) {
+    all_x <- isTRUE(dots$all.x %||% dots$all)
+    all_y <- isTRUE(dots$all.y %||% dots$all)
+    diag$type <- if (all_x && all_y) "merge (full)" else if (all_x) "merge (left)"
+                 else if (all_y) "merge (right)" else "merge (inner)"
+  } else if (is.character(dots$relationship)) {
+    diag$declared <- dots$relationship[[1L]]
+  }
+  if (identical(spec$fn, "cross_join")) return(diag)
+
+  by <- .pl_join_by(spec, x, y, frame, dots)
+  if (is.null(by)) {
+    diag$note <- "Join condition is not a plain equality; match rates are not computed."
+    return(diag)
+  }
+  if (!all(by$x %in% names(x)) || !all(by$y %in% names(y))) return(diag)
+  diag$by_x <- by$x
+  diag$by_y <- by$y
+  diag$implicit_by <- by$implicit
+
+  # Columns the join had to rename because both sides had them.
+  diag$suffixed <- setdiff(names(value), union(names(x), names(y)))
+  diag$from_y <- setdiff(intersect(names(value), names(y)), names(x))
+
+  key_info <- function(node, cols) {
+    lapply(cols, function(col) {
+      p <- .pl_col_prof(s, node, col)
+      list(column = col, type = p$type %||% NA_character_,
+           n_na = p$n_na %||% NA_integer_,
+           float = identical(p$kind, "num") && identical(p$type, "numeric") &&
+             identical(p$whole, FALSE))
+    })
+  }
+  diag$keys_x <- key_info(px, by$x)
+  diag$keys_y <- key_info(py, by$y)
+
+  if (!isTRUE(s$opts$join_checks)) return(diag)
+
+  na_matches <- dots$na_matches %||% "na"
+  if (!is.character(na_matches) || !na_matches[[1L]] %in% c("na", "never")) {
+    na_matches <- "na"
+  }
+  vj <- tryCatch(
+    suppressWarnings(validate_join(x, y, by = stats::setNames(by$y, by$x),
+                                   na_matches = na_matches[[1L]])),
+    error = function(e) NULL
+  )
+  if (is.null(vj)) return(diag)
+
+  # Relationship among the keys that actually match. Keys repeated only among
+  # unmatched rows cannot multiply anything, so they do not count.
+  pairs <- vj$counts$n_matched_pairs
+  matched_x <- vj$counts$x_rows - vj$counts$n_only_x
+  matched_y <- vj$counts$y_rows - vj$counts$n_only_y
+  diag$relation <- if (pairs == 0) {
+    "no matches"
+  } else {
+    paste0(if (pairs > matched_y) "many" else "one", "-to-",
+           if (pairs > matched_x) "many" else "one")
+  }
+  # Rows the join type yields when every match is unique. Comparing the
+  # result with this, rather than with the input, still shows repeated
+  # matches when dropped rows happen to cancel them out.
+  kind <- diag$type
+  diag$expected <- if (grepl("inner", kind)) matched_x
+    else if (grepl("full", kind)) vj$counts$x_rows + vj$counts$n_only_y
+    else if (grepl("right", kind)) vj$counts$y_rows
+    else if (grepl("left", kind)) vj$counts$x_rows
+    else NULL
+  if (!is.null(diag$expected)) diag$extra <- diag$n_out - diag$expected
+  diag$match_x   <- vj$counts$match_rate_x
+  diag$match_y   <- vj$counts$match_rate_y
+  diag$n_only_x  <- vj$counts$n_only_x
+  diag$n_only_y  <- vj$counts$n_only_y
+  diag$x_dups    <- vj$duplicates$x_has_dups
+  diag$y_dups    <- vj$duplicates$y_has_dups
+  diag$n_dup_keys_x <- nrow(vj$duplicates$x_dupe_keys)
+  diag$n_dup_keys_y <- nrow(vj$duplicates$y_dupe_keys)
+
+  if (isTRUE(s$opts$values)) {
+    diag$only_x <- .pl_key_values(vj$keys_only_in_x, by$x)
+    diag$only_y <- .pl_key_values(vj$keys_only_in_y, by$x)
+    if (diag$n_dup_keys_y > 0L) {
+      diag$dup_y <- .pl_key_values(vj$duplicates$y_dupe_keys, by$y, 3L)
+    }
+  }
+
+  diag$recoverable <- tryCatch(
+    .pl_join_recoverable(s, vj, x, y, by),
+    error = function(e) NULL
+  )
+
+  # Totals that moved because rows were duplicated or dropped by the join.
+  if (!identical(diag$n_out, diag$n_x)) {
+    sums <- list()
+    for (col in intersect(px$col_names, node$col_names)) {
+      # A total only means something for a measure, not for an identifier.
+      if (col %in% by$x || grepl(.pl_id_like, tolower(col), perl = TRUE)) next
+      a <- .pl_col_prof(s, px, col)
+      b <- .pl_col_prof(s, node, col)
+      if (!identical(a$kind, "num") || !identical(b$kind, "num") || isTRUE(a$unique)) next
+      if (is.null(a$sum) || is.null(b$sum) || !is.finite(a$sum) || a$sum == 0) next
+      rel <- (b$sum - a$sum) / abs(a$sum)
+      if (abs(rel) > 1e-9) {
+        sums[[length(sums) + 1L]] <- list(column = col, before = a$sum,
+                                          after = b$sum, rel = rel)
+      }
+    }
+    if (length(sums)) {
+      ord <- order(-abs(vapply(sums, `[[`, numeric(1L), "rel")))
+      diag$sums <- sums[utils::head(ord, 4L)]
+    }
+  }
+  diag
+}
+
+# Unmatched keys that would match once case and surrounding whitespace are
+# ignored: the most common reason a join silently loses rows.
+.pl_join_recoverable <- function(s, vj, x, y, by) {
+  only_x <- vj$keys_only_in_x
+  if (is.null(only_x) || !nrow(only_x)) return(NULL)
+  is_text <- function(col) is.character(col) || is.factor(col)
+  text_x <- vapply(by$x, function(k) is_text(x[[k]]), logical(1L))
+  text_y <- vapply(by$y, function(k) is_text(y[[k]]), logical(1L))
+  if (!any(text_x & text_y)) return(NULL)
+
+  keys_y <- dplyr::distinct(dplyr::ungroup(y)[by$y])
+  if (nrow(keys_y) > 2000000L) return(NULL)
+  names(keys_y) <- by$x
+  norm <- function(d) {
+    for (k in by$x[text_x & text_y]) d[[k]] <- .pl_normalize(d[[k]])
+    d
+  }
+  count_col <- setdiff(names(only_x), c(by$x, by$y))
+  count_col <- count_col[grepl("\\.x$", count_col)]
+  rows <- if (length(count_col)) only_x[[count_col[[1L]]]] else rep(1L, nrow(only_x))
+
+  left <- norm(as.data.frame(only_x[by$x], stringsAsFactors = FALSE))
+  left$.pl_row <- seq_len(nrow(left))
+  right <- norm(as.data.frame(keys_y, stringsAsFactors = FALSE))
+  right$.pl_orig <- seq_len(nrow(right))
+  right <- right[!duplicated(right[by$x]), , drop = FALSE]
+  hit <- tryCatch(
+    dplyr::inner_join(left, right, by = by$x, na_matches = "never"),
+    error = function(e) NULL
+  )
+  if (is.null(hit) || !nrow(hit)) return(NULL)
+
+  out <- list(n_keys = nrow(hit), n_rows = sum(rows[hit$.pl_row], na.rm = TRUE))
+  if (isTRUE(s$opts$values)) {
+    k <- by$x[text_x & text_y][[1L]]
+    show <- utils::head(seq_len(nrow(hit)), 3L)
+    out$examples <- lapply(show, function(i) {
+      list(
+        x = encodeString(.pl_trunc(as.character(only_x[[k]][hit$.pl_row[[i]]]), 30L),
+                         quote = '"'),
+        y = encodeString(.pl_trunc(as.character(keys_y[[k]][hit$.pl_orig[[i]]]), 30L),
+                         quote = '"')
+      )
+    })
+  }
+  out
+}
+
+
+# -- Filters and other row-removing verbs -------------------------------------
+
+.pl_diag_filter <- function(s, spec, node, inputs, value, frame) {
+  x <- inputs[[1L]]
+  if (is.null(x)) return(NULL)
+  n_in <- nrow(x)
+  n_out <- nrow(value)
+  diag <- list(n_in = n_in, n_out = n_out, dropped = n_in - n_out)
+  exprs <- .pl_dots_exprs(frame)
+  if (length(exprs)) {
+    diag$condition <- paste(vapply(exprs, .pl_deparse, character(1L), max = 200L),
+                            collapse = " & ")
+  }
+
+  # Rows whose condition is NA are dropped without a word. Count them by
+  # evaluating the conditions once more on the input.
+  if (!identical(spec$fn, "filter") || diag$dropped <= 0L ||
+      n_in > s$opts$filter_na_rows || !length(exprs)) {
+    return(diag)
+  }
+  by_expr <- tryCatch(substitute(.by, frame), error = function(e) NULL)
+  if (!is.null(by_expr) && !identical(by_expr, quote(.by))) return(diag)
+  # User code is never run a second time unless it is known to be free of
+  # side effects: comparisons, arithmetic and a short list of pure helpers.
+  other <- setdiff(unlist(lapply(exprs, all.names, functions = TRUE, unique = TRUE)),
+                   c(unlist(lapply(exprs, all.vars)), .pl_pure_fns))
+  if (length(other)) {
+    diag$na_unchecked <- other[[1L]]
+    return(diag)
+  }
+
+  quos <- tryCatch(eval(quote(rlang::enquos(...)), frame), error = function(e) NULL)
+  if (is.null(quos) || any(nzchar(names(quos)))) return(diag)
+  names(quos) <- paste0(".pl_p", seq_along(quos))
+  res <- tryCatch(
+    suppressWarnings(suppressMessages(dplyr::transmute(x, !!!quos))),
+    error = function(e) NULL
+  )
+  if (is.null(res)) return(diag)
+  preds <- lapply(names(quos), function(nm) res[[nm]])
+  ok <- vapply(preds, function(p) is.logical(p) && length(p) == n_in, logical(1L))
+  if (!all(ok)) return(diag)
+
+  any_false <- Reduce(`|`, lapply(preds, function(p) !is.na(p) & !p))
+  any_na <- Reduce(`|`, lapply(preds, is.na))
+  diag$na_dropped <- sum(any_na & !any_false)
+  if (diag$na_dropped > 0L) {
+    px <- s$nodes[[node$parents[[1L]]]]
+    vars <- unique(unlist(lapply(seq_along(exprs), function(i) {
+      if (anyNA(preds[[i]])) all.vars(exprs[[i]]) else character()
+    })))
+    vars <- intersect(vars, px$col_names)
+    diag$na_columns <- Filter(Negate(is.null), lapply(vars, function(v) {
+      n <- .pl_col_prof(s, px, v)$n_na
+      if (isTRUE(n > 0)) list(column = v, n_na = n) else NULL
+    }))
+  }
+  diag
+}
+
+# Functions a filter condition may call and still be evaluated a second time.
+.pl_pure_fns <- c(
+  "(", "!", "&", "|", "&&", "||", "==", "!=", "<", ">", "<=", ">=", "+", "-",
+  "*", "/", "^", "%%", "%/%", "%in%", ":", "$", "[", "[[", "c", "is.na",
+  "is.null", "is.finite", "is.nan", "isTRUE", "isFALSE", "abs", "sqrt", "log",
+  "log10", "exp", "round", "floor", "ceiling", "nchar", "toupper", "tolower",
+  "trimws", "substr", "startsWith", "endsWith", "grepl", "paste", "paste0",
+  "as.numeric", "as.integer", "as.character", "as.Date", "as.logical",
+  "min", "max", "mean", "median", "sum", "length", "rev", "any", "all",
+  "between", "near", "if_else", "ifelse", "coalesce", "case_when", "n",
+  "row_number", "lag", "lead", "desc", "first", "last", "n_distinct",
+  "str_detect", "str_starts", "str_ends", "str_length", "str_trim",
+  "str_to_lower", "str_to_upper", "year", "month", "day", "today", "Sys.Date",
+  "ymd", "dmy", "mdy", "::", "dplyr", "stringr", "lubridate", "base"
+)
+
+.pl_diag_rows <- function(s, spec, node, inputs, value, frame = NULL) {
+  x <- inputs[[1L]]
+  if (is.null(x)) return(NULL)
+  diag <- list(n_in = nrow(x), n_out = nrow(value),
+               dropped = nrow(x) - nrow(value))
+  if (identical(spec$class, "distinct") && diag$dropped > 0L) {
+    # Keeping whole rows for a subset of columns picks one row per key by
+    # position; unless the rows were sorted first, that choice is arbitrary.
+    cols <- .pl_dots_exprs(frame)
+    diag$by <- vapply(cols, .pl_deparse, character(1L), max = 60L)
+    diag$keep_all <- isTRUE(.pl_frame_get(frame, ".keep_all")) && length(cols) > 0L
+    parent <- s$nodes[[node$parents[[1L]]]]
+    diag$sorted <- identical(parent$class, "arrange")
+    # Dropping an exact copy loses nothing. Only rows that differ from the
+    # one kept make the choice matter.
+    if (diag$keep_all && as.double(nrow(x)) * ncol(x) <= s$opts$dup_cells) {
+      exact <- tryCatch(nrow(x) - nrow(dplyr::distinct(dplyr::ungroup(x))),
+                        error = function(e) NULL)
+      if (!is.null(exact)) diag$conflicting <- max(0L, diag$dropped - exact)
+    }
+  }
+  if (identical(spec$class, "drop_na") && diag$dropped > 0L) {
+    px <- s$nodes[[node$parents[[1L]]]]
+    nas <- lapply(px$col_names, function(col) {
+      n <- .pl_col_prof(s, px, col)$n_na
+      if (isTRUE(n > 0)) list(column = col, n_na = n) else NULL
+    })
+    nas <- Filter(Negate(is.null), nas)
+    ord <- order(-vapply(nas, `[[`, numeric(1L), "n_na"))
+    diag$na_columns <- nas[utils::head(ord, 6L)]
+  }
+  diag
+}
+
+
+# -- Column-changing verbs ----------------------------------------------------
+
+.pl_diag_mutate <- function(s, spec, node, inputs, value, frame) {
+  x <- inputs[[1L]]
+  if (is.null(x)) return(NULL)
+  diag <- list()
+  exprs <- .pl_dots_exprs(frame)
+  if (length(exprs) && !is.null(names(exprs))) {
+    named <- nzchar(names(exprs))
+    diag$exprs <- lapply(which(named), function(i) {
+      list(column = names(exprs)[[i]], expr = .pl_deparse(exprs[[i]], 160L))
+    })
+  }
+  ch <- node$changes
+  if (is.null(ch) || !length(ch$modified) || nrow(x) != nrow(value) ||
+      nrow(x) > 5000000L) {
+    return(if (length(diag)) diag else NULL)
+  }
+
+  diag$modified <- lapply(ch$modified, function(col) {
+    a <- x[[col]]
+    b <- value[[col]]
+    out <- list(column = col)
+    if (!is.atomic(a) || !is.atomic(b) || length(a) != length(b)) return(out)
+    na_a <- is.na(a)
+    na_b <- is.na(b)
+    out$na_new <- sum(!na_a & na_b)
+    out$na_filled <- sum(na_a & !na_b)
+    same_type <- identical(class(a), class(b))
+    if (same_type || (is.numeric(a) && is.numeric(b))) {
+      if (is.factor(a)) {
+        a <- as.character(a)
+        b <- as.character(b)
+      }
+      eq <- suppressWarnings(a == b)
+      out$n_changed <- sum(!(eq %in% TRUE) & !(na_a & na_b))
+    }
+    # Values that existed and are now missing: the fingerprint of a failed
+    # conversion such as as.numeric("N/A").
+    if (out$na_new > 0L && isTRUE(s$opts$values)) {
+      lost <- unique(a[!na_a & na_b])
+      out$lost <- .pl_trunc(utils::head(as.character(lost), 5L), 30L)
+      out$n_lost_distinct <- length(lost)
+    }
+    out
+  })
+  diag
+}
+
+# Columns reduced with `na.rm = TRUE` while they still contained NAs.
+.pl_na_rm_calls <- function(expr, cols) {
+  found <- list()
+  walk <- function(e) {
+    if (!is.call(e)) return(invisible(NULL))
+    args <- as.list(e)[-1L]
+    nms <- names(args) %||% rep("", length(args))
+    if ("na.rm" %in% nms) {
+      flag <- args[[match("na.rm", nms)]]
+      if (isTRUE(flag) || identical(flag, quote(T))) {
+        fn <- .audit_call_name(e[[1L]])
+        vars <- intersect(unlist(lapply(args[nms != "na.rm"], all.vars)), cols)
+        for (v in vars) found[[length(found) + 1L]] <<- list(column = v, fn = fn)
+      }
+    }
+    for (a in args) if (!missing(a)) walk(a)
+    invisible(NULL)
+  }
+  walk(expr)
+  found
+}
+
+.pl_diag_summarise <- function(s, spec, node, inputs, value, frame) {
+  x <- inputs[[1L]]
+  if (is.null(x)) return(NULL)
+  px <- s$nodes[[node$parents[[1L]]]]
+  keys <- intersect(names(value), names(x))
+  diag <- list(n_in = nrow(x), n_out = nrow(value), keys = keys)
+
+  exprs <- if (spec$fn %in% c("summarise", "summarize", "reframe")) {
+    .pl_dots_exprs(frame)
+  } else {
+    list()
+  }
+  hidden <- list()
+  for (e in exprs) {
+    for (hit in .pl_na_rm_calls(e, px$col_names)) {
+      n <- .pl_col_prof(s, px, hit$column)$n_na
+      if (isTRUE(n > 0)) {
+        hit$n_na <- n
+        hidden[[paste(hit$column, hit$fn)]] <- hit
+      }
+    }
+  }
+  if (length(hidden)) diag$na_rm <- unname(hidden)
+
+  na_keys <- list()
+  na_results <- list()
+  for (col in names(value)) {
+    n <- .pl_col_prof(s, node, col)$n_na
+    if (!isTRUE(n > 0)) next
+    item <- list(column = col, n_na = n)
+    if (col %in% keys) na_keys[[length(na_keys) + 1L]] <- item
+    else na_results[[length(na_results) + 1L]] <- item
+  }
+  if (length(na_keys)) diag$na_keys <- na_keys
+  if (length(na_results)) diag$na_results <- na_results
+  diag
+}
+
+.pl_diag_bind <- function(s, spec, node, inputs, value) {
+  if (length(inputs) < 2L) return(NULL)
+  diag <- list(n_inputs = length(inputs),
+               rows = vapply(inputs, nrow, integer(1L), USE.NAMES = FALSE))
+  if (identical(spec$fn, "bind_rows")) {
+    all_cols <- unique(unlist(lapply(inputs, names)))
+    lacking <- vapply(all_cols, function(col) {
+      sum(!vapply(inputs, function(d) col %in% names(d), logical(1L)))
+    }, integer(1L))
+    partial <- lacking[lacking > 0L]
+    if (length(partial)) {
+      diag$partial <- lapply(names(partial), function(col) {
+        list(column = col, missing_from = partial[[col]])
+      })
+    }
+  }
+  diag
+}
+
+
+# -- Reading files ------------------------------------------------------------
+
+# Arguments a finished call actually used. Unused ones are left out, which
+# makes a repeated call fall back to the same defaults.
+.pl_frame_args <- function(frame, fn) {
+  out <- list()
+  for (nm in setdiff(names(formals(fn)), "...")) {
+    if (!exists(nm, envir = frame, inherits = FALSE) || !.pl_readable(frame, nm)) next
+    val <- tryCatch(get(nm, envir = frame, inherits = FALSE),
+                    error = function(e) .pl_missing)
+    if (inherits(val, "tidyaudit_missing")) next
+    out[nm] <- list(val)
+  }
+  out
+}
+
+.pl_diag_read <- function(s, spec, node, value, frame, rec, orig) {
+  path <- .pl_io_path(rec, spec, frame, orig)
+  diag <- list()
+  if (identical(spec$pkg, "readr") && !identical(spec$fn, "read_rds")) {
+    diag$types_declared <- !is.null(.pl_frame_get(frame, "col_types"))
+    diag$problems <- tryCatch({
+      probs <- attr(value, "problems")
+      if (is.null(probs)) 0L else nrow(get("problems", asNamespace("readr"))(value))
+    }, error = function(e) 0L)
+  } else if (identical(spec$pkg, "utils")) {
+    diag$types_declared <- !is.null(.pl_frame_get(frame, "colClasses")) &&
+      !all(is.na(.pl_frame_get(frame, "colClasses")))
+  }
+  text_reader <- (identical(spec$pkg, "readr") &&
+                    spec$fn %in% c("read_csv", "read_csv2", "read_tsv", "read_delim")) ||
+    identical(spec$pkg, "utils")
+  if (text_reader && is.character(path) && length(path) == 1L &&
+      file.exists(path) && !isTRUE(diag$types_declared)) {
+    raw <- tryCatch(
+      suppressWarnings(suppressMessages(.pl_peek_text(spec, frame, rec, orig))),
+      error = function(e) NULL
+    )
+    if (is.data.frame(raw)) {
+      found <- .pl_compare_raw(s, node, raw)
+      diag <- c(diag, found)
+    }
+  }
+  if (length(diag)) diag else NULL
+}
+
+# The first rows of a delimited file exactly as written, read with the same
+# options but with every column kept as text.
+.pl_peek_text <- function(spec, frame, rec, orig) {
+  args <- .pl_frame_args(frame, orig)
+  if (identical(spec$pkg, "readr")) {
+    ns <- asNamespace("readr")
+    args$col_types <- get("cols", ns)(.default = get("col_character", ns)())
+    args$n_max <- 2000
+    args$col_select <- NULL
+    args$show_col_types <- FALSE
+    args$progress <- FALSE
+    args$lazy <- FALSE
+    args <- args[intersect(names(args), names(formals(orig)))]
+  } else {
+    args$colClasses <- "character"
+    args$nrows <- 2000
+    extra <- .pl_dots_values(rec)$values
+    args <- c(args, extra[nzchar(names(extra))])
+    args <- args[!duplicated(names(args))]
+  }
+  do.call(orig, args)
+}
+
+# What type guessing cost: leading zeros and digits beyond double precision.
+.pl_compare_raw <- function(s, node, raw) {
+  zeros <- list()
+  big <- list()
+  for (col in intersect(names(raw), node$col_names)) {
+    p <- .pl_col_prof(s, node, col)
+    if (!identical(p$kind, "num")) next
+    txt <- raw[[col]]
+    txt <- txt[!is.na(txt)]
+    if (!length(txt)) next
+    lead <- grepl("^0[0-9]+$", txt)
+    if (any(lead)) {
+      zeros[[length(zeros) + 1L]] <- list(
+        column = col, share = mean(lead),
+        examples = if (isTRUE(s$opts$values)) utils::head(unique(txt[lead]), 3L)
+      )
+    }
+    long <- grepl("^[0-9]{16,}$", txt)
+    if (any(long)) {
+      big[[length(big) + 1L]] <- list(
+        column = col, share = mean(long),
+        examples = if (isTRUE(s$opts$values)) utils::head(unique(txt[long]), 2L)
+      )
+    }
+  }
+  out <- list()
+  if (length(zeros)) out$lost_zeros <- zeros
+  if (length(big)) out$big_ints <- big
+  out
+}

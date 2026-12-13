@@ -509,7 +509,8 @@ read_trail <- function(file, format = NULL) {
 #'   \item Collapsible JSON export panel.
 #' }
 #'
-#' @param .trail An [audit_trail()] object.
+#' @param .trail An [audit_trail()] object, or the `pipeline_audit` returned
+#'   by [audit_pipeline()], which is written as a pipeline report instead.
 #' @param file   Path to the output \code{.html} file. If \code{NULL}
 #'   (the default), writes to a temporary file and opens it in the default
 #'   browser via [utils::browseURL()].
@@ -528,6 +529,10 @@ read_trail <- function(file, format = NULL) {
 #' @seealso [trail_to_list()], [write_trail()]
 #' @export
 audit_export <- function(.trail, file = NULL) {
+  # A pipeline audit has its own report; see audit_pipeline().
+  if (inherits(.trail, "pipeline_audit")) {
+    return(invisible(.pl_export(.trail, file, open = is.null(file))))
+  }
   if (!inherits(.trail, "audit_trail")) {
     cli::cli_abort("{.arg .trail} must be an {.cls audit_trail} object.")
   }

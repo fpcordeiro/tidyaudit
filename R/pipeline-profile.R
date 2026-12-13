@@ -1,0 +1,314 @@
+# Pipeline audit: table and column profiles.
+#
+# PROTOTYPE. Every node carries a profile of its table: one summary per column.
+# Column summaries live in a pool and are shared between nodes. A verb that
+# leaves a column untouched returns the very same vector, so a column whose
+# address matches one of the input's columns reuses the input's summary rather
+# than being recomputed. That makes the common verbs (mutate, select, rename,
+# group_by) nearly free to profile, and keeps the report small.
+
+.pl_default_opts <- function() {
+  list(
+    # Above this many rows, distribution statistics (quantiles, distinct
+    # counts, top values, string checks) use an evenly spaced sample. Row
+    # counts, missing counts, ranges, sums and means stay exact.
+    sample_above   = 200000L,
+    sample_size    = 100000L,
+    top_n          = 8L,
+    # Record data values (top categories, example keys) in the report. Set to
+    # FALSE for a metadata-only audit.
+    values         = TRUE,
+    max_stmt_nodes = 150L,
+    max_parents    = 12L,
+    max_variants   = 5000L,
+    filter_na_rows = 5000000L,
+    join_checks    = TRUE,
+    # Whole-row duplicate counts are taken for tables entering the pipeline,
+    # up to this many cells.
+    dup_cells      = 5000000L,
+    # Text columns with at most this many distinct values keep their full
+    # value set, so that a later run can tell which categories are new.
+    max_levels     = 30L
+  )
+}
+
+.pl_profile <- function(s, value, fp, parents) {
+  # Address -> pooled profile id, from the inputs of this step.
+  known <- character()
+  for (pid in parents) {
+    p <- s$nodes[[pid]]
+    if (is.null(p) || !identical(p$nrow, fp$nrow)) next
+    ids <- p$cols
+    names(ids) <- p$col_addr
+    known <- c(known, ids)
+  }
+
+  n <- length(fp$col_addr)
+  cols <- character(n)
+  n_na <- 0
+  for (j in seq_len(n)) {
+    a <- fp$col_addr[[j]]
+    id <- if (length(known)) known[a][[1L]] else NA_character_
+    if (is.na(id)) {
+      prof <- tryCatch(
+        .pl_profile_column(.subset2(value, j), s$opts),
+        error = function(e) {
+          list(type = class(.subset2(value, j))[[1L]], kind = "other",
+               n_na = NA_integer_)
+        }
+      )
+      s$col_seq <- s$col_seq + 1L
+      id <- paste0("c", s$col_seq)
+      assign(id, prof, envir = s$colprof)
+    }
+    cols[[j]] <- id
+    k <- s$colprof[[id]]$n_na
+    if (!is.null(k) && !is.na(k)) n_na <- n_na + k
+  }
+
+  groups <- tryCatch(dplyr::group_vars(value), error = function(e) character())
+  list(
+    cols = cols,
+    n_na = n_na,
+    groups = if (length(groups)) groups else NULL,
+    tbl_class = class(value)[[1L]]
+  )
+}
+
+.pl_trunc <- function(x, n = 60L) {
+  x <- as.character(x)
+  long <- !is.na(x) & nchar(x) > n
+  x[long] <- paste0(substr(x[long], 1L, n - 1L), "\u2026")
+  x
+}
+
+# Text that analysts and export tools write where a value is missing.
+.pl_na_words <- c("na", "n/a", "#n/a", "n.a.", "nan", "null", "nil", "none",
+                  "missing", "unknown", "undefined", "?", "-", "--", ".")
+
+.pl_date_pattern <- paste0(
+  "^(\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}|\\d{1,2}[-/.]\\d{1,2}[-/.]\\d{2,4})",
+  "([ T]\\d{1,2}:\\d{2}(:\\d{2})?.*)?$"
+)
+
+# Normal form used to spot values that differ only by case or spacing.
+.pl_normalize <- function(x) {
+  tolower(trimws(gsub("[[:space:]]+", " ", as.character(x))))
+}
+
+.pl_profile_column <- function(x, opts) {
+  n <- NROW(x)
+  p <- list(type = class(x)[[1L]], kind = "other", n_na = 0L)
+
+  if (is.data.frame(x) || is.matrix(x) ||
+      (is.list(x) && !inherits(x, "POSIXlt"))) {
+    p$kind <- "nested"
+    p$n_na <- .column_na_count(x)
+    return(p)
+  }
+  if (inherits(x, "POSIXlt")) x <- as.POSIXct(x)
+
+  miss <- is.na(x)
+  n_na <- sum(miss)
+  p$n_na <- n_na
+  if (n == 0L || n_na == n) return(p)
+
+  sampled <- n > opts$sample_above
+  if (sampled) {
+    idx <- unique(round(seq(1, n, length.out = opts$sample_size)))
+    xs <- x[idx]
+    xs <- xs[!miss[idx]]
+    p$approx <- TRUE
+  } else {
+    xs <- if (n_na) x[!miss] else x
+  }
+
+  if (is.numeric(x) && !is.factor(x)) {
+    p$kind <- "num"
+    v <- if (n_na) x[!miss] else x
+    v <- as.numeric(v)
+    rng <- range(v)
+    p$min <- rng[[1L]]
+    p$max <- rng[[2L]]
+    p$mean <- mean(v)
+    p$sum <- p$mean * length(v)
+    p$n_zero <- sum(v == 0)
+    p$n_neg <- sum(v < 0)
+    p$n_inf <- sum(is.infinite(v))
+    # NaN counts as missing above; kept apart because it has a different
+    # cause (0/0, Inf - Inf) from a value that was never recorded.
+    p$n_nan <- if (is.double(x)) sum(is.nan(x)) else 0L
+    xs <- as.numeric(xs)
+    fin <- xs[is.finite(xs)]
+    if (length(fin)) {
+      qs <- stats::quantile(fin, c(0.25, 0.5, 0.75), names = FALSE)
+      p$q25 <- qs[[1L]]
+      p$median <- qs[[2L]]
+      p$q75 <- qs[[3L]]
+      p$whole <- all(fin == floor(fin))
+      # Whole numbers this large are identifiers that a double cannot hold.
+      p$inexact <- is.double(x) && p$whole && max(abs(fin)) > 2^53
+    }
+    p$n_distinct <- dplyr::n_distinct(xs)
+    if (!sampled) p$unique <- n_na == 0L && p$n_distinct == n
+    return(p)
+  }
+
+  if (is.character(x) || is.factor(x)) {
+    p$kind <- "chr"
+    if (is.factor(xs)) {
+      counts <- tabulate(xs, nbins = nlevels(xs))
+      vals <- levels(xs)
+      vals <- vals[counts > 0L]
+      counts <- counts[counts > 0L]
+    } else {
+      vals <- unique(xs)
+      counts <- tabulate(match(xs, vals), nbins = length(vals))
+    }
+    p$n_distinct <- length(vals)
+    if (!sampled) p$unique <- n_na == 0L && p$n_distinct == n
+    p$n_empty <- sum(counts[vals == ""])
+    padded <- grepl("^[[:space:]]|[[:space:]]$", vals, perl = TRUE)
+    p$n_padded <- sum(counts[padded])
+
+    blank <- vals != "" & !nzchar(trimws(vals))
+    p$n_blank <- sum(counts[blank])
+
+    # Numbers stored as text, usually because of a stray "N/A" or "-".
+    num <- suppressWarnings(as.numeric(vals))
+    is_num <- !is.na(num) | vals == ""
+    p$num_share <- sum(counts[is_num]) / sum(counts)
+
+    # Words that stand in for a missing value without being one.
+    stand_in <- .pl_normalize(vals) %in% .pl_na_words
+    if (any(stand_in)) {
+      p$n_na_like <- sum(counts[stand_in])
+      if (isTRUE(opts$values)) {
+        i <- which(stand_in)
+        i <- utils::head(i[order(-counts[i])], 4L)
+        p$na_like <- list(values = .pl_trunc(vals[i], 20L), counts = counts[i])
+      }
+    }
+    looks_date <- grepl(.pl_date_pattern, vals, perl = TRUE)
+    p$date_share <- sum(counts[looks_date]) / sum(counts)
+    if (isTRUE(opts$values) && length(vals) <= opts$max_levels) {
+      p$levels <- .pl_trunc(vals)
+    }
+
+    if (length(vals) <= opts$max_variants) {
+      norm <- .pl_normalize(vals)
+      keep <- nzchar(norm)
+      groups <- split(seq_along(vals)[keep], norm[keep])
+      groups <- groups[lengths(groups) > 1L]
+      p$n_variant_groups <- length(groups)
+      if (length(groups) && isTRUE(opts$values)) {
+        size <- vapply(groups, function(i) sum(counts[i]), numeric(1L))
+        groups <- groups[order(-size)]
+        p$variants <- lapply(utils::head(groups, 3L), function(i) {
+          i <- i[order(-counts[i])]
+          i <- utils::head(i, 4L)
+          list(values = .pl_trunc(vals[i], 40L), counts = counts[i])
+        })
+        names(p$variants) <- NULL
+      }
+    }
+    if (isTRUE(opts$values)) {
+      ord <- utils::head(order(-counts), opts$top_n)
+      p$top <- list(values = .pl_trunc(vals[ord]), counts = counts[ord])
+      if (p$num_share >= 0.9 && p$num_share < 1) {
+        bad <- order(-counts * !is_num)
+        bad <- bad[!is_num[bad]]
+        p$not_numeric <- .pl_trunc(utils::head(vals[bad], 4L), 30L)
+      }
+    }
+    return(p)
+  }
+
+  if (is.logical(x)) {
+    p$kind <- "lgl"
+    p$n_true <- sum(x, na.rm = TRUE)
+    p$n_distinct <- length(unique(xs))
+    return(p)
+  }
+
+  if (inherits(x, c("Date", "POSIXct"))) {
+    p$kind <- "date"
+    v <- if (n_na) x[!miss] else x
+    rng <- range(v)
+    fmt <- if (inherits(x, "Date")) "%Y-%m-%d" else "%Y-%m-%d %H:%M:%S"
+    p$min <- format(rng[[1L]], fmt)
+    p$max <- format(rng[[2L]], fmt)
+    now <- if (inherits(x, "Date")) Sys.Date() else Sys.time()
+    old <- if (inherits(x, "Date")) as.Date("1900-01-01") else
+      as.POSIXct("1900-01-01", tz = "UTC")
+    p$n_future <- sum(v > now)
+    p$n_ancient <- sum(v < old)
+    p$n_distinct <- dplyr::n_distinct(xs)
+    if (!sampled) p$unique <- n_na == 0L && p$n_distinct == n
+    return(p)
+  }
+
+  p
+}
+
+# What changed between a step's primary input and its output, from profiles
+# alone. Value-level detail (how many cells changed) is added by the operation
+# diagnostics, which still have the data.
+.pl_changes <- function(s, parent, node) {
+  if (is.null(parent)) return(NULL)
+  a_names <- parent$col_names
+  b_names <- node$col_names
+  added   <- setdiff(b_names, a_names)
+  removed <- setdiff(a_names, b_names)
+
+  # A column that vanished and one that appeared holding the same vector.
+  renamed <- list()
+  if (length(added) && length(removed) && identical(parent$nrow, node$nrow)) {
+    for (to in added) {
+      a <- node$col_addr[[match(to, b_names)]]
+      from <- removed[match(a, parent$col_addr[match(removed, a_names)])]
+      if (length(from) && !is.na(from[[1L]])) {
+        renamed[[length(renamed) + 1L]] <- list(from = from[[1L]], to = to)
+      }
+    }
+    if (length(renamed)) {
+      added <- setdiff(added, vapply(renamed, `[[`, character(1L), "to"))
+      removed <- setdiff(removed, vapply(renamed, `[[`, character(1L), "from"))
+    }
+  }
+
+  common <- intersect(a_names, b_names)
+  ia <- match(common, a_names)
+  ib <- match(common, b_names)
+  types <- list()
+  nas <- list()
+  modified <- character()
+  for (k in seq_along(common)) {
+    pa <- s$colprof[[parent$cols[[ia[[k]]]]]]
+    pb <- s$colprof[[node$cols[[ib[[k]]]]]]
+    if (!identical(pa$type, pb$type)) {
+      types[[length(types) + 1L]] <- list(column = common[[k]], from = pa$type,
+                                          to = pb$type)
+    }
+    if (!identical(pa$n_na, pb$n_na)) {
+      nas[[length(nas) + 1L]] <- list(column = common[[k]], from = pa$n_na,
+                                      to = pb$n_na)
+    }
+    if (!identical(parent$cols[[ia[[k]]]], node$cols[[ib[[k]]]])) {
+      modified <- c(modified, common[[k]])
+    }
+  }
+
+  list(
+    rows = c(parent$nrow, node$nrow),
+    cols = c(parent$ncol, node$ncol),
+    n_na = c(parent$n_na, node$n_na),
+    added = added,
+    removed = removed,
+    renamed = renamed,
+    types = types,
+    nas = nas,
+    # Only meaningful when rows line up; a filter replaces every vector.
+    modified = if (identical(parent$nrow, node$nrow)) modified else NULL
+  )
+}

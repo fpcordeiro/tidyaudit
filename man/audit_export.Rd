@@ -7,7 +7,8 @@
 audit_export(.trail, file = NULL)
 }
 \arguments{
-\item{.trail}{An \code{\link[=audit_trail]{audit_trail()}} object.}
+\item{.trail}{An \code{\link[=audit_trail]{audit_trail()}} object, or the \code{pipeline_audit} returned
+by \code{\link[=audit_pipeline]{audit_pipeline()}}, which is written as a pipeline report instead.}
 
 \item{file}{Path to the output \code{.html} file. If \code{NULL}
 (the default), writes to a temporary file and opens it in the default

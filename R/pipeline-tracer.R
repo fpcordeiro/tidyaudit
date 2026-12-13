@@ -1,0 +1,1024 @@
+# Pipeline audit: the tracer.
+#
+# PROTOTYPE. Turns intercepted calls into a graph. Every node is one table
+# state: the result of a verb, a file read, or a data frame that appeared or
+# changed outside the tracked functions. Edges run from the tables a state was
+# built from.
+#
+# Three layers cooperate:
+#   1. Hooks (.pl_hook_*) fire around every tracked call and record a node with
+#      its inputs, output, and operation diagnostics.
+#   2. Identity (.pl_fp, .pl_find, .pl_adopt) follows data frames between calls
+#      by object address rather than by name, so pipes, nested calls, helper
+#      functions and renamed variables all link up. Addresses can be reused
+#      after garbage collection, so every match is confirmed against column
+#      addresses and a small content guard.
+#   3. Reconciliation (.pl_scan) runs at the end of each top-level statement. It
+#      binds variable names to nodes and adopts anything the hooks did not see,
+#      which is what makes untracked code (base R, other packages) show up.
+
+.pl_now <- function() as.numeric(Sys.time())
+
+.pl_new_session <- function(name, mode, env, opts) {
+  s <- new.env(parent = emptyenv())
+  s$name       <- name
+  s$mode       <- mode
+  s$env        <- env
+  s$opts       <- opts
+  s$started    <- Sys.time()
+  s$t0         <- .pl_now()
+  s$nodes      <- new.env(hash = TRUE, parent = emptyenv())
+  s$node_seq   <- 0L
+  s$colprof    <- new.env(hash = TRUE, parent = emptyenv())
+  s$col_seq    <- 0L
+  s$addr       <- new.env(hash = TRUE, parent = emptyenv())
+  s$cols       <- new.env(hash = TRUE, parent = emptyenv())
+  s$consumed   <- new.env(hash = TRUE, parent = emptyenv())
+  s$bound      <- list()
+  s$versions   <- list()
+  s$seen       <- list()
+  s$stack      <- list()
+  s$stmts      <- new.env(hash = TRUE, parent = emptyenv())
+  s$stmt_seq   <- 0L
+  s$stmt       <- NULL
+  s$stmt_stack <- character()
+  s$scripts    <- list()
+  s$script     <- NULL
+  s$files      <- list()
+  s$io         <- list()
+  s$paused     <- FALSE
+  s$overhead   <- 0
+  s$notes      <- character()
+  s
+}
+
+# Record a problem inside the tracer itself. Auditing must never break the
+# pipeline it observes, so internal errors are collected, not raised.
+.pl_note <- function(s, msg) {
+  if (isTRUE(getOption("tidyaudit.debug"))) stop(msg, call. = FALSE)
+  if (length(s$notes) < 50L) s$notes <- c(s$notes, msg)
+  invisible(NULL)
+}
+
+.pl_node_id <- function(seq) paste0("n", seq)
+
+
+# -- Hooks --------------------------------------------------------------------
+
+# Entry: remember the open call. Arguments are not touched, so nothing is
+# forced early and evaluation order is unchanged.
+.pl_hook_enter <- function(key, frame, call, caller) {
+  s <- .pl$session
+  if (is.null(s) || s$paused) return(invisible(NULL))
+  s$stack[[length(s$stack) + 1L]] <- list(
+    key = key, match = frame, frame = frame, call = call, caller = caller,
+    seq0 = s$node_seq, t0 = .pl_now(), child = 0
+  )
+  invisible(NULL)
+}
+
+# For functions with an outer wrapper: the frame holding the arguments.
+.pl_hook_frame <- function(frame) {
+  s <- .pl$session
+  if (is.null(s) || s$paused) return(invisible(NULL))
+  n <- length(s$stack)
+  if (n > 0L) s$stack[[n]]$frame <- frame
+  invisible(NULL)
+}
+
+# Exit: the call has produced `value`; record it.
+.pl_hook_exit <- function(key, frame, value) {
+  s <- .pl$session
+  if (is.null(s) || s$paused) return(invisible(NULL))
+  i <- length(s$stack)
+  while (i >= 1L && !identical(s$stack[[i]]$match, frame)) i <- i - 1L
+  if (i < 1L) return(invisible(NULL))
+  rec <- s$stack[[i]]
+  # Anything above the matched record exited without its hook; drop it.
+  s$stack <- s$stack[seq_len(i - 1L)]
+  if (inherits(value, "tidyaudit_missing")) return(invisible(NULL))
+
+  s$paused <- TRUE
+  on.exit(s$paused <- FALSE, add = TRUE)
+  t1 <- .pl_now()
+  .pl_keep_seed(tryCatch(
+    .pl_record(s, rec, value, t1),
+    error = function(e) {
+      .pl_note(s, paste0("could not record ", key, ": ", conditionMessage(e)))
+    }
+  ))
+  t2 <- .pl_now()
+  s$overhead <- s$overhead + (t2 - t1)
+  if (i > 1L) {
+    s$stack[[i - 1L]]$child <- s$stack[[i - 1L]]$child + (t2 - rec$t0)
+  }
+  invisible(NULL)
+}
+
+# Evaluate tracer code without disturbing the random number stream, so that
+# an audited run draws exactly the numbers an unaudited run would.
+.pl_keep_seed <- function(expr) {
+  global <- globalenv()
+  had <- exists(".Random.seed", envir = global, inherits = FALSE)
+  old <- if (had) get(".Random.seed", envir = global, inherits = FALSE)
+  on.exit({
+    if (had) {
+      assign(".Random.seed", old, envir = global)
+    } else if (exists(".Random.seed", envir = global, inherits = FALSE)) {
+      rm(list = ".Random.seed", envir = global)
+    }
+  }, add = TRUE)
+  expr
+}
+
+# Deparse a call for display without ever printing inlined data.
+.pl_deparse <- function(expr, max = 400L) {
+  scrub <- function(e) {
+    if (is.call(e)) {
+      for (i in seq_along(e)) {
+        el <- e[[i]]
+        if (missing(el) || is.null(el)) next
+        e[[i]] <- scrub(el)
+      }
+      return(e)
+    }
+    if (is.symbol(e)) return(e)
+    if (is.function(e)) return(quote(`<function>`))
+    if (is.data.frame(e)) return(quote(`<data>`))
+    if (is.atomic(e) && length(e) <= 6L && is.null(attributes(e))) return(e)
+    if (is.atomic(e) || is.list(e)) return(quote(`<value>`))
+    quote(`<object>`)
+  }
+  txt <- tryCatch(
+    paste(deparse(scrub(expr), width.cutoff = 500L), collapse = " "),
+    error = function(e) "<call>"
+  )
+  txt <- gsub("\\s+", " ", txt)
+  if (nchar(txt) > max) txt <- paste0(substr(txt, 1L, max - 1L), "\u2026")
+  txt
+}
+
+.pl_match_call <- function(fn, call) {
+  if (!is.call(call)) return(NULL)
+  tryCatch(match.call(fn, call, expand.dots = TRUE), error = function(e) NULL)
+}
+
+# The call as written with the piped-in data argument dropped: `filter(x > 1)`.
+.pl_call_label <- function(rec, spec, fn) {
+  call <- rec$call
+  fallback <- paste0(spec$fn, "()")
+  if (!is.call(call)) return(fallback)
+  matched <- .pl_match_call(fn, call)
+  if (is.null(matched)) return(fallback)
+
+  drop <- if (isTRUE(spec$dots)) {
+    character()
+  } else if (spec$class %in% c("join", "setop", "write")) {
+    spec$data[[1L]]
+  } else {
+    spec$data %||% names(formals(fn))[[1L]]
+  }
+  # Keep arguments the user named; show the rest positionally, as written.
+  written <- names(call) %||% rep("", length(call))
+  nms <- names(matched) %||% rep("", length(matched))
+  keep <- !(nms %in% drop)
+  keep[[1L]] <- TRUE
+  matched <- matched[keep]
+  nms <- nms[keep]
+  nms[!(nms %in% written)] <- ""
+  names(matched) <- nms
+  matched[[1L]] <- as.name(spec$fn)
+  .pl_deparse(matched, 300L)
+}
+
+# Unevaluated expression supplied for a formal, or NULL.
+.pl_arg_expr <- function(rec, fn, arg) {
+  matched <- .pl_match_call(fn, rec$call)
+  if (is.null(matched) || !arg %in% names(matched)) return(NULL)
+  matched[[arg]]
+}
+
+# Reading arguments of a finished call must never evaluate anything. An
+# argument the function did not use is still an unevaluated promise, and
+# rlang-style dots are evaluated from their expressions without forcing the
+# promises at all, so a careless read would run user code a second time.
+
+# TRUE when `name` in `env` can be read without running code.
+.pl_readable <- function(env, name) {
+  tryCatch(
+    !rlang::env_binding_are_lazy(env, name)[[1L]] &&
+      !rlang::env_binding_are_active(env, name)[[1L]],
+    error = function(e) FALSE
+  )
+}
+
+# Value of a formal in a finished call's frame, or NULL if it was never used.
+.pl_frame_get <- function(frame, name) {
+  if (is.null(frame) || is.null(name)) return(NULL)
+  if (!exists(name, envir = frame, inherits = FALSE)) return(NULL)
+  if (!.pl_readable(frame, name)) return(NULL)
+  tryCatch(get(name, envir = frame, inherits = FALSE), error = function(e) NULL)
+}
+
+# Value of an argument expression when it can be had for free: a constant, a
+# variable that is already evaluated, or literals combined with c()/list().
+# Anything else returns the `tidyaudit_missing` marker.
+.pl_safe_value <- function(expr, env) {
+  if (missing(expr)) return(.pl_missing)
+  if (is.symbol(expr)) {
+    name <- as.character(expr)
+    if (!nzchar(name) || grepl("^\\.\\.[0-9.]", name) || !is.environment(env)) {
+      return(.pl_missing)
+    }
+    while (!identical(env, emptyenv())) {
+      if (exists(name, envir = env, inherits = FALSE)) {
+        if (!.pl_readable(env, name)) return(.pl_missing)
+        return(get(name, envir = env, inherits = FALSE))
+      }
+      env <- parent.env(env)
+    }
+    return(.pl_missing)
+  }
+  if (is.call(expr)) {
+    literal <- !length(all.vars(expr)) &&
+      all(all.names(expr) %in% c("c", "list", "-", ":"))
+    if (literal) {
+      return(tryCatch(eval(expr, baseenv()), error = function(e) .pl_missing))
+    }
+    return(.pl_missing)
+  }
+  expr
+}
+
+# TRUE for an expression that only assembles a file path from constants and
+# already-evaluated variables, so evaluating it again changes nothing.
+.pl_pure_path <- function(expr, env) {
+  if (is.character(expr) || is.numeric(expr) || is.logical(expr)) return(TRUE)
+  if (is.symbol(expr)) {
+    return(!inherits(.pl_safe_value(expr, env), "tidyaudit_missing"))
+  }
+  if (!is.call(expr)) return(FALSE)
+  builders <- c("file.path", "paste", "paste0", "sprintf", "c", "path.expand",
+                "normalizePath", "here", "path", "basename", "dirname")
+  if (!.audit_call_name(expr[[1L]]) %in% builders) return(FALSE)
+  all(vapply(as.list(expr)[-1L], .pl_pure_path, logical(1L), env = env))
+}
+
+# The file a reader or writer was pointed at. Several base functions replace
+# their `file` argument with a connection as they run, so when the frame no
+# longer holds a path it is recovered from the call as written.
+.pl_io_path <- function(rec, spec, frame, orig) {
+  path <- .pl_frame_get(frame, spec$path)
+  if (is.character(path) && length(path) == 1L) return(path)
+  expr <- .pl_arg_expr(rec, orig, spec$path)
+  if (is.null(expr) || !is.environment(rec$caller)) return(path)
+  val <- if (is.call(expr) && .pl_pure_path(expr, rec$caller)) {
+    tryCatch(eval(expr, rec$caller), error = function(e) NULL)
+  } else {
+    .pl_safe_value(expr, rec$caller)
+  }
+  if (is.character(val) && length(val) == 1L) val else path
+}
+
+# Unevaluated `...` of a finished call, as a list of expressions.
+.pl_dots_exprs <- function(frame) {
+  tryCatch(as.list(substitute(list(...), frame))[-1L], error = function(e) list())
+}
+
+# Values of `...` that can be read safely; `complete` says whether all could.
+.pl_dots_values <- function(rec) {
+  exprs <- .pl_dots_exprs(rec$frame)
+  values <- list()
+  complete <- TRUE
+  for (i in seq_along(exprs)) {
+    expr <- exprs[[i]]
+    # `!!!x` splices the elements of x; x itself can be read like any symbol.
+    splice <- is.call(expr) && identical(expr[[1L]], quote(`!`)) &&
+      is.call(expr[[2L]]) && identical(expr[[2L]][[1L]], quote(`!`)) &&
+      is.call(expr[[2L]][[2L]]) && identical(expr[[2L]][[2L]][[1L]], quote(`!`))
+    if (splice) expr <- expr[[2L]][[2L]][[2L]]
+    val <- .pl_safe_value(expr, rec$caller)
+    if (inherits(val, "tidyaudit_missing")) {
+      complete <- FALSE
+      next
+    }
+    nm <- names(exprs)[i]
+    values[[length(values) + 1L]] <- val
+    names(values)[length(values)] <- if (is.null(nm) || is.na(nm)) "" else nm
+  }
+  list(values = values, complete = complete)
+}
+
+# Data frames passed through `...`, flattening one level of lists.
+.pl_dots_data <- function(rec) {
+  dots <- .pl_dots_values(rec)
+  out <- list()
+  for (v in dots$values) {
+    if (is.data.frame(v)) {
+      out[[length(out) + 1L]] <- v
+    } else if (is.list(v)) {
+      for (el in v) if (is.data.frame(el)) out[[length(out) + 1L]] <- el
+    }
+  }
+  list(data = out, complete = dots$complete)
+}
+
+.pl_is_io <- function(key) .pl_specs[[key]]$class %in% c("read", "write")
+
+# Turn one completed tracked call into a node.
+.pl_record <- function(s, rec, value, t1) {
+  spec  <- .pl_specs[[rec$key]]
+  frame <- rec$frame
+  orig  <- .pl$shims[[rec$key]]$orig
+  if (is.null(s$stmt) || is.null(orig)) return(invisible(NULL))
+  stmt <- s$stmts[[s$stmt]]
+
+  # A reader or writer called by another one is an implementation detail.
+  if (.pl_is_io(rec$key)) {
+    for (open in s$stack) if (.pl_is_io(open$key)) return(invisible(NULL))
+  }
+
+  if (isTRUE(stmt$overflow)) {
+    .pl_count_op(s, spec$fn)
+    return(invisible(NULL))
+  }
+  if (length(stmt$nodes) >= s$opts$max_stmt_nodes) {
+    .pl_overflow(s)
+    .pl_count_op(s, spec$fn)
+    return(invisible(NULL))
+  }
+
+  if (identical(spec$class, "write")) {
+    return(.pl_record_write(s, rec, spec, frame, orig))
+  }
+  if (!is.data.frame(value)) return(invisible(NULL))
+
+  # Inputs: named formals, or every data frame in `...`.
+  inputs <- list()
+  exprs  <- list()
+  complete <- TRUE
+  if (isTRUE(spec$dots)) {
+    dots <- .pl_dots_data(rec)
+    inputs <- dots$data
+    complete <- dots$complete
+    if (length(inputs)) names(inputs) <- paste0("..", seq_along(inputs))
+  } else if (!identical(spec$class, "read")) {
+    args <- spec$data %||% names(formals(orig))[[1L]]
+    for (arg in args) {
+      val <- .pl_frame_get(frame, arg)
+      if (is.data.frame(val)) {
+        inputs[[arg]] <- val
+        exprs[[arg]] <- .pl_arg_expr(rec, orig, arg)
+      }
+    }
+  }
+
+  n_inputs <- length(inputs)
+  if (n_inputs > s$opts$max_parents) {
+    inputs <- inputs[seq_len(s$opts$max_parents)]
+  }
+  parents <- character()
+  roles   <- character()
+  for (i in seq_along(inputs)) {
+    role <- names(inputs)[[i]]
+    id <- .pl_resolve(s, inputs[[i]], rec = rec, hint = exprs[[role]])
+    parents <- c(parents, id)
+    roles <- c(roles, role)
+  }
+  # Inputs written as expressions (`bind_rows(a, read_csv(f))`) cannot be read
+  # back, but whatever tracked calls built them are still waiting to be used.
+  if (!complete) {
+    extra <- setdiff(.pl_dangling(s, rec$seq0), parents)
+    extra <- utils::head(extra, max(0L, s$opts$max_parents - length(parents)))
+    for (id in extra) assign(id, TRUE, envir = s$consumed)
+    parents <- c(parents, extra)
+    roles <- c(roles, rep("...", length(extra)))
+  }
+
+  node <- .pl_add_node(
+    s, value,
+    op = spec$fn, class = spec$class, pkg = spec$pkg,
+    parents = parents, roles = roles,
+    label = .pl_call_label(rec, spec, orig),
+    call = .pl_deparse(rec$call),
+    duration = max(0, t1 - rec$t0 - rec$child)
+  )
+  id <- node$id
+
+  # Calls recorded while this one ran, other than those that built its inputs,
+  # happened inside it (a lambda, a data-mask expression). They are kept, but
+  # out of the main flow.
+  .pl_mark_nested(s, rec$seq0, node$seq, parents, id)
+
+  if (identical(spec$class, "read")) {
+    path <- .pl_io_path(rec, spec, frame, orig)
+    f <- .pl_file(s, path)
+    f$read_by <- union(f$read_by, id)
+    s$files[[f$key]] <- f
+    node <- s$nodes[[id]]
+    node$file <- f$id
+    s$nodes[[id]] <- node
+    s$io[[length(s$io) + 1L]] <- list(
+      type = "read", op = spec$fn, node = id, file = f$id, stmt = s$stmt,
+      script = s$script, nrow = node$nrow, ncol = node$ncol
+    )
+  }
+
+  diag <- tryCatch(
+    .pl_diagnose(s, spec, s$nodes[[id]], inputs, value, frame, rec, orig),
+    error = function(e) {
+      .pl_note(s, paste0("diagnostics failed for ", spec$fn, "(): ",
+                         conditionMessage(e)))
+      NULL
+    }
+  )
+  node <- s$nodes[[id]]
+  if (!is.null(diag)) node$diag <- diag
+  if (length(rec$warnings)) node$warnings <- unique(rec$warnings)
+  if (n_inputs > length(inputs)) node$inputs_omitted <- n_inputs - length(inputs)
+  s$nodes[[id]] <- node
+  invisible(NULL)
+}
+
+.pl_count_op <- function(s, fn) {
+  stmt <- s$stmts[[s$stmt]]
+  stmt$op_counts[[fn]] <- (stmt$op_counts[[fn]] %||% 0L) + 1L
+  s$stmts[[s$stmt]] <- stmt
+  invisible(NULL)
+}
+
+# A statement that runs tracked verbs hundreds of times (a loop over files, a
+# map over groups) is recorded as counts instead of nodes; the statement-level
+# scan then describes its result as a single step.
+.pl_overflow <- function(s) {
+  stmt <- s$stmts[[s$stmt]]
+  for (id in stmt$nodes) {
+    node <- s$nodes[[id]]
+    if (is.null(node)) next
+    stmt$op_counts[[node$op]] <- (stmt$op_counts[[node$op]] %||% 0L) + 1L
+    if (identical(s$addr[[node$addr]], id)) rm(list = node$addr, envir = s$addr)
+    rm(list = id, envir = s$nodes)
+  }
+  stmt$nodes <- character()
+  stmt$overflow <- TRUE
+  s$stmts[[s$stmt]] <- stmt
+  invisible(NULL)
+}
+
+.pl_mark_nested <- function(s, seq0, seq1, parents, owner) {
+  if (seq1 - seq0 <= 1L) return(invisible(NULL))
+  # Ancestors of the inputs, restricted to nodes created during this call.
+  keep <- character()
+  todo <- parents
+  while (length(todo)) {
+    id <- todo[[1L]]
+    todo <- todo[-1L]
+    node <- s$nodes[[id]]
+    if (is.null(node) || node$seq <= seq0 || id %in% keep) next
+    keep <- c(keep, id)
+    todo <- c(todo, node$parents)
+  }
+  for (k in seq.int(seq0 + 1L, seq1 - 1L)) {
+    id <- .pl_node_id(k)
+    node <- s$nodes[[id]]
+    if (is.null(node) || id %in% keep || !is.null(node$nested_in)) next
+    node$nested_in <- owner
+    s$nodes[[id]] <- node
+  }
+  invisible(NULL)
+}
+
+
+# -- Identity -----------------------------------------------------------------
+
+.pl_col_addr <- function(df) {
+  n <- length(df)
+  out <- character(n)
+  for (j in seq_len(n)) out[[j]] <- rlang::obj_address(.subset2(df, j))
+  names(out) <- names(df)
+  out
+}
+
+# First and last value of each column: cheap evidence that an address still
+# refers to the data it referred to when it was registered.
+.pl_col_guard <- function(df, n) {
+  k <- length(df)
+  out <- character(k)
+  idx <- if (n > 1L) c(1L, n) else seq_len(n)
+  for (j in seq_len(k)) {
+    col <- .subset2(df, j)
+    out[[j]] <- tryCatch({
+      if (is.data.frame(col) || is.matrix(col) ||
+          (is.list(col) && !inherits(col, "POSIXlt"))) {
+        paste0(class(col)[[1L]], ":", NROW(col))
+      } else {
+        rlang::hash(list(length(col), col[idx]))
+      }
+    }, error = function(e) "?")
+  }
+  out
+}
+
+.pl_fp <- function(value) {
+  n <- nrow(value)
+  list(
+    addr      = rlang::obj_address(value),
+    nrow      = n,
+    col_addr  = .pl_col_addr(value),
+    col_guard = .pl_col_guard(value, n)
+  )
+}
+
+.pl_same <- function(node, fp) {
+  identical(node$nrow, fp$nrow) &&
+    identical(node$col_addr, fp$col_addr) &&
+    identical(node$col_guard, fp$col_guard)
+}
+
+# The node already registered for this exact object, or NULL.
+.pl_find <- function(s, fp) {
+  id <- s$addr[[fp$addr]]
+  if (is.null(id)) return(NULL)
+  node <- s$nodes[[id]]
+  if (is.null(node) || !.pl_same(node, fp)) return(NULL)
+  id
+}
+
+# The node for an input value, adopting the value if it has not been seen.
+.pl_resolve <- function(s, value, rec = NULL, hint = NULL) {
+  fp <- .pl_fp(value)
+  id <- .pl_find(s, fp)
+  if (is.null(id)) {
+    id <- .pl_adopt(s, value, fp, where = "input", rec = rec, hint = hint)
+  }
+  assign(id, TRUE, envir = s$consumed)
+  id
+}
+
+# Ordinary bindings only: promises and active bindings are never forced.
+.pl_env_names <- function(env) {
+  nms <- ls(env, all.names = FALSE)
+  if (!length(nms)) return(nms)
+  drop <- tryCatch(
+    rlang::env_binding_are_lazy(env, nms) | rlang::env_binding_are_active(env, nms),
+    error = function(e) rep(FALSE, length(nms))
+  )
+  nms[!drop]
+}
+
+# Top-level variable currently holding the object at `addr`, or NULL.
+.pl_env_name <- function(s, addr) {
+  env <- s$env
+  for (nm in .pl_env_names(env)) {
+    val <- get0(nm, envir = env, inherits = FALSE)
+    if (is.data.frame(val) && identical(rlang::obj_address(val), addr)) return(nm)
+  }
+  NULL
+}
+
+# The node sharing the most column vectors with this object. Verbs that keep
+# rows reuse the untouched columns, so a shared column is evidence of
+# derivation even when the change happened outside the tracked functions
+# (`df$x <- ...`, `names(df) <- ...`, `cbind()`, `as.data.frame()`).
+.pl_overlap <- function(s, fp, prefer = NULL) {
+  if (!length(fp$col_addr)) return(NULL)
+  counts <- list()
+  for (j in seq_along(fp$col_addr)) {
+    for (id in s$cols[[fp$col_addr[[j]]]]) {
+      node <- s$nodes[[id]]
+      if (is.null(node) || !identical(node$nrow, fp$nrow)) next
+      k <- match(fp$col_addr[[j]], node$col_addr)
+      if (is.na(k) || !identical(node$col_guard[[k]], fp$col_guard[[j]])) next
+      counts[[id]] <- (counts[[id]] %||% 0L) + 1L
+    }
+  }
+  if (!length(counts)) return(NULL)
+  n <- unlist(counts)
+  best <- names(n)[n == max(n)]
+  if (!is.null(prefer) && prefer %in% best) return(prefer)
+  # Closest in shape first, then the most recent.
+  width <- vapply(best, function(id) length(s$nodes[[id]]$col_addr), integer(1L))
+  best <- best[width == min(width)]
+  seqs <- vapply(best, function(id) s$nodes[[id]]$seq, integer(1L))
+  best[[which.max(seqs)]]
+}
+
+# Unbound, unconsumed nodes created after `seq0`: results still in flight.
+.pl_dangling <- function(s, seq0) {
+  out <- character()
+  if (s$node_seq <= seq0) return(out)
+  for (k in seq.int(seq0 + 1L, s$node_seq)) {
+    id <- .pl_node_id(k)
+    node <- s$nodes[[id]]
+    if (is.null(node) || !is.null(node$name) || !is.null(node$nested_in)) next
+    if (!exists(id, envir = s$consumed, inherits = FALSE)) out <- c(out, id)
+  }
+  out
+}
+
+# Name of the outermost meaningful function in an expression.
+.pl_head_name <- function(expr) {
+  while (is.call(expr)) {
+    nm <- .audit_call_name(expr[[1L]])
+    pipe <- nm %in% c("%>%", "|>", "%<>%", "%T>%")
+    # `f(x)$part` and `(f(x))` are about f, not about `$` or `(`.
+    through <- nm %in% c("(", "{", "invisible", "$", "[[", "[", "@")
+    if (nzchar(nm) && !pipe && !through) return(nm)
+    if (length(expr) < 2L) break
+    expr <- if (pipe && length(expr) >= 3L) expr[[3L]] else expr[[2L]]
+  }
+  NULL
+}
+
+# Create a node for a data frame the hooks did not produce.
+#   where = "input": met as the input of a tracked call
+#   where = "stmt" : found bound to `name` after a statement
+.pl_adopt <- function(s, value, fp, where, rec = NULL, hint = NULL,
+                      name = NULL, target = NULL, static = character()) {
+  if (is.null(name)) name <- .pl_env_name(s, fp$addr)
+  prev <- if (!is.null(name)) s$bound[[name]] else NULL
+  if (!is.null(prev) && is.null(s$nodes[[prev]])) prev <- NULL
+  seq0 <- if (identical(where, "input")) rec$seq0 else s$stmts[[s$stmt]]$seq0
+
+  parents <- character()
+  class <- "source"
+  over <- .pl_overlap(s, fp, prefer = prev)
+  if (!is.null(over)) {
+    parents <- over
+    class <- if (identical(over, prev)) "modify" else "untracked"
+  } else if (!is.null(prev)) {
+    parents <- prev
+    class <- "modify"
+  } else {
+    dangling <- .pl_dangling(s, seq0)
+    if (length(dangling)) {
+      parents <- dangling
+      class <- "untracked"
+    }
+  }
+  # Data frames named in the expression that produced this value. These are
+  # references rather than inputs: the value may only borrow a column or a key.
+  if (identical(where, "input") && is.call(hint)) {
+    syms <- .audit_value_symbols(hint)
+    static <- unlist(s$bound[intersect(syms, names(s$bound))], use.names = FALSE)
+  }
+  static <- setdiff(static, parents)
+  roles <- c(rep("x", length(parents)), rep("ref", length(static)))
+  if (length(static)) {
+    parents <- c(parents, static)
+    if (identical(class, "source")) class <- "untracked"
+  }
+
+  how <- NULL
+  label <- NULL
+  if (identical(where, "stmt") && !is.null(target)) {
+    how <- if (isTRUE(target$inplace)) "assign" else .pl_head_name(target$value)
+    label <- target$label
+  } else if (identical(where, "input") && is.call(hint)) {
+    how <- .pl_head_name(hint)
+  }
+  if (identical(class, "source")) {
+    op <- how %||% "source"
+    label <- label %||% (if (is.null(how)) "created outside tracked functions"
+                         else paste0(how, "()"))
+  } else {
+    op <- how %||% class
+    label <- label %||% (if (is.null(how)) "changed outside tracked functions"
+                         else paste0(how, "()"))
+  }
+
+  for (p in parents) assign(p, TRUE, envir = s$consumed)
+  node <- .pl_add_node(
+    s, value, fp = fp, op = op, class = class, pkg = NA_character_,
+    parents = parents, roles = roles,
+    label = label, call = label, duration = 0
+  )
+  if (!is.null(name) && identical(where, "input")) .pl_bind(s, name, node$id, value)
+  node$id
+}
+
+.pl_bind <- function(s, name, id, value = NULL) {
+  node <- s$nodes[[id]]
+  if (is.null(node)) return(invisible(NULL))
+  if (is.null(node$name)) {
+    v <- (s$versions[[name]] %||% 0L) + 1L
+    s$versions[[name]] <- v
+    node$name <- name
+    node$version <- v
+  } else if (!identical(node$name, name)) {
+    node$aliases <- union(node$aliases, name)
+  }
+  keys <- s$opts$keys[[name]]
+  if (!is.null(keys) && is.null(node$key) && is.data.frame(value)) {
+    node$key <- tryCatch(.pl_check_key(value, keys), error = function(e) NULL)
+  }
+  s$nodes[[id]] <- node
+  s$bound[[name]] <- id
+  invisible(NULL)
+}
+
+# Does the declared key identify every row of this table?
+.pl_check_key <- function(value, keys) {
+  out <- list(columns = keys)
+  absent <- setdiff(keys, names(value))
+  if (length(absent)) {
+    out$absent <- absent
+    out$valid <- FALSE
+    return(out)
+  }
+  profile <- .key_profile(value, keys)
+  out$valid <- isTRUE(profile$is_pk)
+  out$duplicates <- profile$n_dup_combos
+  out$dup_rows <- nrow(value) - nrow(profile$unique_keys)
+  out$missing <- names(profile$na_in_keys)[profile$na_in_keys]
+  out
+}
+
+# Append a node, profile its table, and register its identity.
+.pl_add_node <- function(s, value, op, class, pkg, parents, roles, label, call,
+                         duration, fp = NULL) {
+  if (is.null(fp)) fp <- .pl_fp(value)
+  s$node_seq <- s$node_seq + 1L
+  id <- .pl_node_id(s$node_seq)
+
+  prof <- .pl_profile(s, value, fp, parents)
+  node <- list(
+    id = id, seq = s$node_seq, op = op, class = class, pkg = pkg,
+    label = label, call = call,
+    parents = parents, roles = roles,
+    stmt = s$stmt, script = s$script,
+    name = NULL, version = NULL, aliases = NULL,
+    nrow = fp$nrow, ncol = length(fp$col_addr),
+    cols = prof$cols, col_names = names(fp$col_addr),
+    n_na = prof$n_na, groups = prof$groups, tbl_class = prof$tbl_class,
+    addr = fp$addr, col_addr = fp$col_addr, col_guard = fp$col_guard,
+    duration = duration, diag = NULL, nested_in = NULL, terminal = FALSE,
+    sink = NULL, file = NULL, changes = NULL
+  )
+  if (length(parents)) {
+    node$changes <- .pl_changes(s, s$nodes[[parents[[1L]]]], node)
+  }
+  # Tables that enter the pipeline are checked once for repeated rows.
+  if (class %in% c("read", "source", "collect") && node$nrow > 1L &&
+      as.double(node$nrow) * node$ncol <= s$opts$dup_cells) {
+    node$dup_rows <- tryCatch(
+      node$nrow - nrow(dplyr::distinct(dplyr::ungroup(value))),
+      error = function(e) NULL
+    )
+  }
+
+  # A verb that returns its input untouched must not take over the input's
+  # registration, or later uses of the variable would link to the wrong node.
+  if (is.null(.pl_find(s, fp))) assign(fp$addr, id, envir = s$addr)
+  s$nodes[[id]] <- node
+  for (a in unique(fp$col_addr)) {
+    assign(a, c(s$cols[[a]], id), envir = s$cols)
+  }
+
+  stmt <- s$stmts[[s$stmt]]
+  stmt$nodes <- c(stmt$nodes, id)
+  s$stmts[[s$stmt]] <- stmt
+  node
+}
+
+
+# -- Statements ---------------------------------------------------------------
+
+# Statements nest when a script sources another script, hence the stack.
+.pl_stmt_begin <- function(s, expr = NULL, code = NULL, line1 = NA_integer_,
+                           line2 = NA_integer_, calls = NULL) {
+  s$stmt_seq <- s$stmt_seq + 1L
+  id <- paste0("s", s$stmt_seq)
+  s$stmts[[id]] <- list(
+    id = id, seq = s$stmt_seq, script = s$script, expr = expr,
+    code = code %||% (if (is.null(expr)) NA_character_ else .pl_deparse(expr, 2000L)),
+    line1 = line1, line2 = line2,
+    seq0 = s$node_seq, nodes = character(), op_counts = list(),
+    overflow = FALSE, bound_before = s$bound,
+    t0 = .pl_now(), duration = NA_real_,
+    warnings = character(), messages = character(), error = NULL,
+    assigned = character(), calls = calls
+  )
+  s$stmt_stack <- c(s$stmt_stack, id)
+  s$stmt <- id
+  invisible(id)
+}
+
+.pl_stmt_end <- function(s, expr = NULL) {
+  id <- s$stmt
+  if (is.null(id)) return(invisible(NULL))
+  stmt <- s$stmts[[id]]
+  if (!is.null(expr) && is.null(stmt$expr)) {
+    stmt$expr <- expr
+    stmt$code <- .pl_deparse(expr, 2000L)
+  }
+  stmt$duration <- .pl_now() - stmt$t0
+  s$stmts[[id]] <- stmt
+
+  was_paused <- s$paused
+  s$paused <- TRUE
+  t1 <- .pl_now()
+  .pl_keep_seed(tryCatch(.pl_scan(s), error = function(e) {
+    .pl_note(s, paste0("statement scan failed: ", conditionMessage(e)))
+  }))
+  s$overhead <- s$overhead + (.pl_now() - t1)
+  s$paused <- was_paused
+
+  s$stmt_stack <- utils::head(s$stmt_stack, -1L)
+  s$stmt <- if (length(s$stmt_stack)) s$stmt_stack[[length(s$stmt_stack)]] else NULL
+  invisible(id)
+}
+
+# Bind variable names to nodes and adopt whatever the hooks did not see.
+.pl_scan <- function(s) {
+  sid  <- s$stmt
+  stmt <- s$stmts[[sid]]
+  env  <- s$env
+  expr <- stmt$expr
+  tg   <- if (is.null(expr)) NULL else .audit_assign_targets(expr)
+
+  static <- character()
+  if (!is.null(tg) && !is.null(tg$value)) {
+    syms <- .audit_value_symbols(tg$value)
+    before <- stmt$bound_before
+    static <- unique(unlist(before[intersect(syms, names(before))],
+                            use.names = FALSE))
+    static <- static[vapply(static, function(id) !is.null(s$nodes[[id]]),
+                            logical(1L))]
+  }
+
+  live <- character()
+  for (nm in .pl_env_names(env)) {
+    value <- get0(nm, envir = env, inherits = FALSE)
+    if (!is.data.frame(value)) next
+    live <- c(live, nm)
+    addr <- rlang::obj_address(value)
+    cur <- s$bound[[nm]]
+    # Present before auditing started and still the same object.
+    if (is.null(cur) && identical(s$seen[[nm]], addr)) next
+    fp <- .pl_fp(value)
+    if (!is.null(cur)) {
+      node <- s$nodes[[cur]]
+      if (!is.null(node) && identical(node$addr, addr) && .pl_same(node, fp)) next
+    }
+
+    # Prefer a node this statement produced for exactly this object.
+    id <- NULL
+    for (cand in rev(s$stmts[[sid]]$nodes)) {
+      node <- s$nodes[[cand]]
+      if (!is.null(node) && identical(node$addr, fp$addr) && .pl_same(node, fp)) {
+        id <- cand
+        break
+      }
+    }
+    if (is.null(id)) id <- .pl_find(s, fp)
+    if (is.null(id)) {
+      is_target <- !is.null(tg) && nm %in% tg$targets
+      target <- list(
+        inplace = is_target && isTRUE(tg$inplace),
+        value = if (is_target) tg$value else NULL,
+        label = .pl_stmt_label(expr, tg, is_target, s$stmts[[sid]])
+      )
+      id <- .pl_adopt(s, value, fp, where = "stmt", name = nm, target = target,
+                      static = if (is_target) static else character())
+    }
+    .pl_bind(s, nm, id, value)
+    stmt <- s$stmts[[sid]]
+    stmt$assigned <- union(stmt$assigned, nm)
+    s$stmts[[sid]] <- stmt
+  }
+
+  gone <- setdiff(names(s$bound), live)
+  if (length(gone)) s$bound[gone] <- NULL
+  s$seen <- s$seen[intersect(names(s$seen), live)]
+
+  .pl_locate_calls(s, sid)
+
+  # Results that were neither assigned nor passed on: printed, plotted,
+  # modelled, or simply discarded.
+  sink <- .pl_sink_name(expr)
+  for (id in s$stmts[[sid]]$nodes) {
+    node <- s$nodes[[id]]
+    if (is.null(node) || !is.null(node$name) || !is.null(node$nested_in)) next
+    if (!exists(id, envir = s$consumed, inherits = FALSE)) {
+      node$terminal <- TRUE
+      node$sink <- sink
+      s$nodes[[id]] <- node
+    }
+  }
+  invisible(NULL)
+}
+
+# Give each step the line its verb is written on. The parser says where every
+# function call in a statement sits; a verb used once in the statement, and
+# recorded once, can be placed without guessing.
+.pl_locate_calls <- function(s, sid) {
+  stmt <- s$stmts[[sid]]
+  calls <- stmt$calls
+  if (is.null(calls) || !length(calls$text)) return(invisible(NULL))
+  ops <- vapply(stmt$nodes, function(id) s$nodes[[id]]$op %||% "", character(1L))
+  for (id in stmt$nodes) {
+    node <- s$nodes[[id]]
+    if (is.null(node) || !is.null(node$line)) next
+    at <- which(calls$text == node$op)
+    if (length(at) == 1L && sum(ops == node$op) == 1L) {
+      node$line <- calls$line[[at]]
+      s$nodes[[id]] <- node
+    }
+  }
+  invisible(NULL)
+}
+
+# Short description of a statement-level step, for nodes without a verb.
+.pl_stmt_label <- function(expr, tg, is_target, stmt) {
+  if (isTRUE(stmt$overflow) && length(stmt$op_counts)) {
+    counts <- unlist(stmt$op_counts)
+    counts <- counts[order(-counts)]
+    shown <- utils::head(counts, 4L)
+    return(paste0(
+      "repeated calls: ",
+      paste0(format(shown, big.mark = ",", trim = TRUE), "\u00d7 ", names(shown),
+             collapse = ", "),
+      if (length(counts) > 4L) ", \u2026" else ""
+    ))
+  }
+  if (is.null(tg) || !is_target) {
+    head <- .pl_head_name(expr)
+    return(if (is.null(head)) NULL else paste0(head, "()"))
+  }
+  if (isTRUE(tg$inplace) && is.call(expr) && length(expr) >= 3L) {
+    return(paste0(.pl_deparse(expr[[2L]], 80L), " <- \u2026"))
+  }
+  head <- .pl_head_name(tg$value)
+  if (!is.null(head)) return(paste0(head, "()"))
+  if (is.null(tg$value)) NULL else .pl_deparse(tg$value, 70L)
+}
+
+# What consumed an unassigned result, when the statement makes it obvious.
+.pl_sink_name <- function(expr) {
+  if (is.null(expr)) return(NULL)
+  fns <- tryCatch(all.names(expr, functions = TRUE, unique = TRUE),
+                  error = function(e) character())
+  known <- c("ggplot", "qplot", "plot", "hist", "boxplot", "barplot", "lm",
+             "glm", "lmer", "feols", "t.test", "cor", "print", "View", "glimpse",
+             "summary", "head", "kable", "gt", "datatable", "flextable", "nrow",
+             "stopifnot", "expect_equal", "skim")
+  hit <- intersect(known, fns)
+  if (length(hit)) hit[[1L]] else NULL
+}
+
+
+# -- Input / output -----------------------------------------------------------
+
+.pl_path_info <- function(path) {
+  if (!is.character(path) || length(path) != 1L || is.na(path)) {
+    lab <- paste0("<", class(path)[[1L]], ">")
+    return(list(key = lab, display = lab, kind = "other"))
+  }
+  if (grepl("^(https?|ftp|s3|gs)://", path)) {
+    return(list(key = path, display = path, kind = "url"))
+  }
+  norm <- tryCatch(normalizePath(path, winslash = "/", mustWork = FALSE),
+                   error = function(e) path)
+  list(key = norm, display = path, kind = "file")
+}
+
+.pl_file <- function(s, path) {
+  info <- .pl_path_info(path)
+  f <- s$files[[info$key]]
+  if (is.null(f)) {
+    f <- list(id = paste0("f", length(s$files) + 1L), key = info$key,
+              display = info$display, kind = info$kind,
+              read_by = character(), written_by = character(),
+              size = NA_real_, mtime = NA_character_)
+  }
+  if (identical(info$kind, "file") && file.exists(info$key)) {
+    fi <- file.info(info$key)
+    f$size <- fi$size
+    f$mtime <- format(fi$mtime, "%Y-%m-%d %H:%M:%S")
+  }
+  s$files[[info$key]] <- f
+  f
+}
+
+.pl_record_write <- function(s, rec, spec, frame, orig) {
+  value <- .pl_frame_get(frame, spec$data)
+  if (!is.data.frame(value)) return(invisible(NULL))
+  path <- .pl_io_path(rec, spec, frame, orig)
+  # Was this path an input before this write? (checked before the file record
+  # is refreshed, and regardless of which script read it)
+  info <- .pl_path_info(path)
+  known <- s$files[[info$key]]
+  overwrote <- !is.null(known) && length(known$read_by) > 0L
+
+  id <- .pl_resolve(s, value, rec = rec, hint = .pl_arg_expr(rec, orig, spec$data))
+  f <- .pl_file(s, path)
+  f$written_by <- union(f$written_by, id)
+  s$files[[f$key]] <- f
+  s$io[[length(s$io) + 1L]] <- list(
+    type = "write", op = spec$fn, node = id, file = f$id, stmt = s$stmt,
+    script = s$script, nrow = nrow(value), ncol = ncol(value),
+    overwrote_input = overwrote
+  )
+  invisible(NULL)
+}

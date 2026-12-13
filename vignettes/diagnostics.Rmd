@@ -154,6 +154,12 @@ Missing keys appear as `<NA>`. Use `as.data.frame(comparison)` for the
 stored discrepancies with typed key columns, even when there are zero rows.
 Keys that share a name with a result field receive a numeric suffix.
 
+To control the size of a comparison, set `max_pairs`. For example, a key
+that occurs 300 times in each table produces 90,000 matched row pairs.
+Setting `max_pairs = 50000` stops that comparison before expanding the
+matches or writing a report. The default is unlimited. A small `top_n`
+still lets you count all changes while keeping just a few details.
+
 ## Filter with visibility
 
 `dplyr::filter()` silently removes rows. You apply the condition, the rows

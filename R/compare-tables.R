@@ -2,61 +2,61 @@
 .rbind_compact <- function(xs) {
   xs <- Filter(Negate(is.null), xs)
   if (!length(xs)) return(NULL)
-  out <- do.call(rbind, xs)
-  row.names(out) <- NULL
-  out
+  # Detail rows carry their keys explicitly. Skip building unique row names
+  # across columns only to discard them again.
+  do.call(rbind, c(xs, list(make.row.names = FALSE)))
 }
 
-# Shared helper: compute numeric summary, discrepancies, and row-level disc count
-# from pre-computed col_diffs. key_fn(keep_indices) returns a key data.frame.
-.analyze_numeric_diffs <- function(col_diffs, num_cols, tol, top_n, key_fn) {
-  # Numeric summary (quantiles + n_over_tol including NA-vs-value pairs)
-  num_list <- lapply(num_cols, function(nm) {
-    cd <- col_diffs[[nm]]
-    d_clean <- cd$d[!is.na(cd$d)]
-    if (!length(d_clean) && !any(cd$na_mismatch)) return(NULL)
-    n_over <- sum(d_clean > tol) + sum(cd$na_mismatch)
-    if (length(d_clean)) {
-      qs <- quantile(d_clean, probs = c(0, 0.25, 0.5, 0.75, 1),
-                     na.rm = TRUE, names = FALSE)
-    } else {
-      qs <- rep(NA_real_, 5L)
-    }
-    data.frame(column = nm, n = length(d_clean),
-               min = qs[1], q25 = qs[2], median = qs[3], q75 = qs[4], max = qs[5],
-               n_over_tol = n_over,
-               stringsAsFactors = FALSE)
-  })
-  num_summary <- .rbind_compact(num_list)
+# Select only the requested differences before constructing any detail rows.
+# Partial sorting gives the cutoff. Break ties in original matched-row order.
+.top_differences <- function(changed, delta, top_n) {
+  distance <- delta[changed]
+  if (length(changed) <= top_n) {
+    return(changed[order(distance, decreasing = TRUE, na.last = TRUE)])
+  }
 
-  # Row-level discrepancies (numeric diffs > tol OR NA-vs-value)
-  disc_list <- lapply(num_cols, function(nm) {
-    cd <- col_diffs[[nm]]
-    keep <- which((!is.na(cd$d) & cd$d > tol) | cd$na_mismatch)
-    if (!length(keep)) return(NULL)
-    # Relative difference: abs_diff / max(|value_x|, |value_y|), as proportion
-    pct <- ifelse(
-      is.na(cd$d[keep]), NA_real_,
-      ifelse(cd$v1[keep] == 0 & cd$v2[keep] == 0, 0,
-             cd$d[keep] / pmax(abs(cd$v1[keep]), abs(cd$v2[keep])))
-    )
-    df <- cbind(
-      key_fn(keep),
-      data.frame(column = nm,
-                 value_x = cd$v1[keep], value_y = cd$v2[keep],
-                 abs_diff = cd$d[keep], pct_diff = pct,
-                 stringsAsFactors = FALSE)
-    )
-    # Sort: finite diffs descending, then NA diffs at the end
-    df <- df[order(is.na(df$abs_diff), -replace(df$abs_diff, is.na(df$abs_diff), 0)), ]
-    head(df, top_n)
-  })
-  discrepancies <- .rbind_compact(disc_list)
+  n <- as.integer(top_n)
+  if (!n) return(integer())
+  distance[is.na(distance)] <- -Inf
+  position <- length(distance) - n + 1L
+  cutoff <- sort.int(distance, partial = position)[position]
+  above <- which(distance > cutoff)
+  tied <- head(which(distance == cutoff), n - length(above))
+  changed[c(above[order(distance[above], decreasing = TRUE)], tied)]
+}
 
-  list(
-    num_summary = num_summary,
-    discrepancies = discrepancies
+.compare_numeric_column <- function(nm, a, b, tol, top_n, key_fn) {
+  delta <- .absolute_delta(a, b)
+  na_mismatch <- is.na(a) != is.na(b)
+  changed <- which(delta > tol | na_mismatch)
+  n <- length(delta) - sum(is.na(delta))
+  if (!n && !length(changed)) return(NULL)
+
+  qs <- quantile(delta, probs = c(0, 0.25, 0.5, 0.75, 1),
+                 na.rm = TRUE, names = FALSE)
+  summary <- data.frame(
+    column = nm, n = n, min = qs[1L], q25 = qs[2L], median = qs[3L],
+    q75 = qs[4L], max = qs[5L], n_over_tol = length(changed),
+    stringsAsFactors = FALSE
   )
+
+  details <- NULL
+  if (length(changed)) {
+    keep <- .top_differences(changed, delta, top_n)
+    value_x <- a[keep]
+    value_y <- b[keep]
+    abs_diff <- delta[keep]
+    # A selected nonmissing pair has a nonzero denominator. Keep percentages
+    # plain doubles even for matrix columns wrapped in I().
+    pct_diff <- as.double(abs_diff / pmax(abs(value_x), abs(value_y)))
+    pct_diff[is.na(abs_diff)] <- NA_real_
+    details <- cbind(
+      key_fn(keep),
+      data.frame(column = rep.int(nm, length(keep)), value_x, value_y,
+                 abs_diff, pct_diff, stringsAsFactors = FALSE)
+    )
+  }
+  list(summary = summary, details = details, changed = changed)
 }
 
 # Build a match_summary list from disc counts and unmatched counts
@@ -74,43 +74,51 @@
   )
 }
 
-# Shared helper: compute categorical summary, discrepancies, and row-level disc count
-# from pre-computed col_diffs_cat. key_fn(keep_indices) returns a key data.frame.
-.analyze_categorical_diffs <- function(col_diffs_cat, cat_cols, top_n, key_fn) {
-  # Categorical summary (n_compared, n_mismatched, pct, NA mismatches)
-  cat_list <- lapply(cat_cols, function(nm) {
-    cd <- col_diffs_cat[[nm]]
-    n_compared <- sum(!is.na(cd$v1) | !is.na(cd$v2))
-    n_mis <- sum(cd$mismatch)
-    n_na <- sum(cd$na_mismatch)
-    if (n_compared == 0L && n_na == 0L) return(NULL)
-    data.frame(column = nm, n_compared = n_compared,
-               n_mismatched = n_mis,
-               pct_mismatched = if (n_compared > 0L) n_mis / n_compared else NA_real_,
-               n_na_mismatch = n_na,
-               stringsAsFactors = FALSE)
-  })
-  cat_summary <- .rbind_compact(cat_list)
+.compare_categorical_column <- function(nm, a, b, top_n, key_fn) {
+  instants <- inherits(a, "POSIXct") && inherits(b, "POSIXct")
+  if (instants) {
+    different <- as.double(a) != as.double(b)
+  } else {
+    a <- as.character(a)
+    b <- as.character(b)
+    different <- a != b
+  }
+  na_x <- is.na(a)
+  na_y <- is.na(b)
+  n <- sum(!na_x | !na_y)
+  if (!n) return(NULL)
+  na_mismatch <- na_x != na_y
+  changed <- which(different | na_mismatch)
+  summary <- data.frame(
+    column = nm, n_compared = n, n_mismatched = length(changed),
+    pct_mismatched = length(changed) / n, n_na_mismatch = sum(na_mismatch),
+    stringsAsFactors = FALSE
+  )
 
-  # Row-level categorical discrepancies
-  disc_list <- lapply(cat_cols, function(nm) {
-    cd <- col_diffs_cat[[nm]]
-    keep <- which(cd$mismatch)
-    if (!length(keep)) return(NULL)
-    df <- cbind(
+  details <- NULL
+  if (length(changed)) {
+    keep <- head(changed, top_n)
+    value_x <- a[keep]
+    value_y <- b[keep]
+    if (instants) {
+      # Format only the retained timestamps. Calendar text has at most six
+      # fractional digits, so use epoch seconds when a change would be hidden.
+      value_x <- .format_instants(value_x)
+      value_y <- .format_instants(value_y)
+      hidden <- which(value_x == value_y)
+      if (length(hidden)) {
+        rows <- keep[hidden]
+        value_x[hidden] <- sprintf("%.17g s since epoch", as.double(a[rows]))
+        value_y[hidden] <- sprintf("%.17g s since epoch", as.double(b[rows]))
+      }
+    }
+    details <- cbind(
       key_fn(keep),
-      data.frame(column = nm,
-                 value_x = cd$v1[keep], value_y = cd$v2[keep],
+      data.frame(column = rep.int(nm, length(keep)), value_x, value_y,
                  stringsAsFactors = FALSE)
     )
-    head(df, top_n)
-  })
-  cat_discrepancies <- .rbind_compact(disc_list)
-
-  list(
-    cat_summary = cat_summary,
-    cat_discrepancies = cat_discrepancies
-  )
+  }
+  list(summary = summary, details = details, changed = changed)
 }
 
 # Shared with audit_transform(). Promote before subtracting, so differences
@@ -121,17 +129,6 @@
   # Equal infinities have zero distance. Leave missing pairs missing.
   delta[is.infinite(x) & x == y] <- 0
   delta
-}
-
-# Per-column numeric diff structures (v1, v2, abs diff, NA mismatch flags).
-# get_v1/get_v2 return the column values for x/y given a column name.
-.compute_num_diffs <- function(num_cols, get_v1, get_v2) {
-  setNames(lapply(num_cols, function(nm) {
-    v1 <- get_v1(nm)
-    v2 <- get_v2(nm)
-    list(v1 = v1, v2 = v2, d = .absolute_delta(v1, v2),
-         na_mismatch = is.na(v1) != is.na(v2))
-  }), num_cols)
 }
 
 # Preserve missingness and distinguish repeated local times during DST changes.
@@ -147,33 +144,6 @@
   labels
 }
 
-# Per-column categorical diff structures (v1, v2 coerced to character, mismatch flags).
-.compute_cat_diffs <- function(cat_cols, get_v1, get_v2) {
-  setNames(lapply(cat_cols, function(nm) {
-    a <- get_v1(nm)
-    b <- get_v2(nm)
-    if (inherits(a, "POSIXct") && inherits(b, "POSIXct")) {
-      # Compare instants before formatting, independently of local time zones.
-      different <- as.double(a) != as.double(b)
-      v1 <- .format_instants(a)
-      v2 <- .format_instants(b)
-      # R's date formatter is limited to six fractional digits.
-      hidden <- which(different & v1 == v2)
-      if (length(hidden)) {
-        v1[hidden] <- sprintf("%.17g s since epoch", as.double(a[hidden]))
-        v2[hidden] <- sprintf("%.17g s since epoch", as.double(b[hidden]))
-      }
-    } else {
-      v1 <- as.character(a)
-      v2 <- as.character(b)
-      different <- v1 != v2
-    }
-    na_mismatch <- is.na(v1) != is.na(v2)
-    list(v1 = v1, v2 = v2, na_mismatch = na_mismatch,
-         mismatch = na_mismatch | (!is.na(v1) & !is.na(v2) & different))
-  }), cat_cols)
-}
-
 # Slice matrix-valued columns along the row axis. A single subscript would
 # silently ignore changes beyond the first column of a matrix.
 .aligned_values <- function(column, rows) {
@@ -183,22 +153,61 @@
 # which() returns linear indices. Each successive matrix column addresses
 # the same set of matched rows.
 .matched_rows <- function(indices, n) {
-  if (!length(indices) || indices[length(indices)] <= n) return(indices)
+  if (!length(indices) || max(indices) <= n) return(indices)
   (indices - 1L) %% n + 1L
 }
 
-# Logical vector of length n: TRUE where any column has a discrepancy.
-.row_disc_flags <- function(n, col_diffs, num_cols, col_diffs_cat, cat_cols, tol) {
-  flags <- rep(FALSE, n)
-  for (nm in num_cols) {
-    cd <- col_diffs[[nm]]
-    changed <- which((!is.na(cd$d) & cd$d > tol) | cd$na_mismatch)
-    flags[.matched_rows(changed, n)] <- TRUE
+# The count tables have one row per key. Multiply as doubles because a single
+# key can produce more pairs than fit in an R integer.
+.matched_pair_count <- function(profile_x, profile_y, key_summary, idx_names) {
+  if (!profile_x$n_dup_combos && !profile_y$n_dup_combos) {
+    return(key_summary$matches)
   }
-  for (nm in cat_cols) {
-    flags[.matched_rows(which(col_diffs_cat[[nm]]$mismatch), n)] <- TRUE
+  counts <- dplyr::inner_join(profile_x$counts, profile_y$counts,
+                              by = key_summary$keys)
+  sum(as.double(counts[[idx_names[1L]]]) * counts[[idx_names[2L]]])
+}
+
+.check_pair_limit <- function(pairs, max_pairs) {
+  if (pairs > max_pairs) {
+    sizes <- format(c(pairs, max_pairs), big.mark = ",", scientific = FALSE,
+                    trim = TRUE)
+    cli::cli_abort(
+      paste0("Matched row pairs exceed {.arg max_pairs} (",
+             sizes[1L], " > ", sizes[2L], ")."),
+      call = rlang::caller_env()
+    )
   }
-  flags
+}
+
+# Keep just the summaries, selected details, and the running union of rows
+# with discrepancies. No list of full-length deltas is retained across columns.
+.compare_values <- function(num_cols, cat_cols, get_v1, get_v2, n_rows,
+                            key_fn, tol, top_n) {
+  columns <- c(num_cols, cat_cols)
+  numeric_col <- seq_along(columns) <= length(num_cols)
+  summaries <- details <- vector("list", length(columns))
+  flags <- logical(n_rows)
+  for (i in seq_along(columns)) {
+    nm <- columns[i]
+    column <- if (numeric_col[i]) {
+      .compare_numeric_column(nm, get_v1(nm), get_v2(nm), tol, top_n, key_fn)
+    } else {
+      .compare_categorical_column(nm, get_v1(nm), get_v2(nm), top_n, key_fn)
+    }
+    if (is.null(column)) next
+    summaries[[i]] <- column$summary
+    if (!is.null(column$details)) details[[i]] <- column$details
+    flags[.matched_rows(column$changed, n_rows)] <- TRUE
+  }
+
+  list(
+    numeric_summary = .rbind_compact(summaries[numeric_col]),
+    discrepancies = .rbind_compact(details[numeric_col]),
+    categorical_summary = .rbind_compact(summaries[!numeric_col]),
+    categorical_discrepancies = .rbind_compact(details[!numeric_col]),
+    n_with_disc = sum(flags)
+  )
 }
 
 #' Compare Two Tables
@@ -220,6 +229,7 @@
 #' @param top_n Maximum number of row-level discrepancies to store **per
 #'   column** (numeric and categorical), and maximum unmatched keys to store.
 #'   Defaults to `Inf` (all). Unmatched keys are stored in arbitrary order.
+#'   Summaries and counts always cover all compared rows.
 #' @param compare_cols Character vector of column names to compare. If `NULL`
 #'   (default), all common non-key columns are compared. Matrix values are
 #'   compared by position within each matched row and must have the same
@@ -244,6 +254,11 @@
 #'   section. Use `Inf` for all rows stored by `top_n`. Defaults to `5L`.
 #'   The comparison remembers this display limit for subsequent printing.
 #'   Supply `show_n` to `print()` to override it for one report.
+#' @param max_pairs Maximum number of matched row pairs to compare. Use a
+#'   non-negative whole number or `Inf` (the default, unlimited). If this
+#'   limit would be exceeded, comparison stops before expanding duplicate
+#'   keys or writing a report. By position, the number of pairs is the
+#'   smaller row count. The limit applies only when comparing values.
 #'
 #' @returns An S3 object of class `compare_tbl` containing:
 #' \describe{
@@ -327,7 +342,8 @@ compare_tables <- function(x, y, key_cols = NULL, tol = .Machine$double.eps,
                            top_n = Inf, compare_cols = NULL,
                            exclude_cols = NULL,
                            on_non_unique = c("warn", "stop"),
-                           file = NULL, append = FALSE, show_n = 5L) {
+                           file = NULL, append = FALSE, show_n = 5L,
+                           max_pairs = Inf) {
   name_x <- deparse1(substitute(x))
   name_y <- deparse1(substitute(y))
   on_non_unique <- match.arg(on_non_unique)
@@ -344,6 +360,13 @@ compare_tables <- function(x, y, key_cols = NULL, tol = .Machine$double.eps,
   }
   if (!is.numeric(top_n) || length(top_n) != 1L || is.na(top_n) || top_n <= 0) {
     cli::cli_abort("{.arg top_n} must be a single positive number or {.code Inf}.")
+  }
+  if (!is.numeric(max_pairs) || length(max_pairs) != 1L ||
+        !is.null(dim(max_pairs)) || is.na(max_pairs) || max_pairs < 0 ||
+        max_pairs != trunc(max_pairs)) {
+    cli::cli_abort(
+      "{.arg max_pairs} must be a non-negative integer or {.code Inf}."
+    )
   }
   if (!is.null(compare_cols) && !is.null(exclude_cols)) {
     cli::cli_abort("{.arg compare_cols} and {.arg exclude_cols} cannot both be specified.")
@@ -444,8 +467,9 @@ compare_tables <- function(x, y, key_cols = NULL, tol = .Machine$double.eps,
   if (length(key_cols) > 0L) {
     x <- dplyr::ungroup(x)
     y <- dplyr::ungroup(y)
-    profile_x <- .key_profile(x, key_cols)
-    profile_y <- .key_profile(y, key_cols)
+    idx_names <- utils::tail(make.unique(c(key_cols, ".row_x", ".row_y")), 2L)
+    profile_x <- .key_profile(x, key_cols, count_name = idx_names[1L])
+    profile_y <- .key_profile(y, key_cols, count_name = idx_names[2L])
     u1 <- profile_x$unique_keys
     u2 <- profile_y$unique_keys
     match_keys <- dplyr::intersect(u1, u2)
@@ -571,6 +595,7 @@ compare_tables <- function(x, y, key_cols = NULL, tol = .Machine$double.eps,
     if (length(key_cols) == 0L) {
       comparison_method <- "row_index"
       maxn <- min(n1, n2)
+      .check_pair_limit(maxn, max_pairs)
       idx <- seq_len(maxn)
 
       get_v1 <- function(nm) .aligned_values(x[[nm]], idx)
@@ -598,11 +623,16 @@ compare_tables <- function(x, y, key_cols = NULL, tol = .Machine$double.eps,
       }
     } else {
       comparison_method <- "keys"
+      if (is.finite(max_pairs)) {
+        pairs <- .matched_pair_count(
+          profile_x, profile_y, key_summary, idx_names
+        )
+        .check_pair_limit(pairs, max_pairs)
+      }
       # Align row positions only. Existing .x/.y suffixes on value columns
       # cannot affect the mapping, even for cartesian matches.
       lhs <- x[key_cols]
       rhs <- y[key_cols]
-      idx_names <- make.unique(c(key_cols, ".row_x", ".row_y"))[-seq_along(key_cols)]
       lhs[[idx_names[1L]]] <- seq_len(n1)
       rhs[[idx_names[2L]]] <- seq_len(n2)
       merged <- dplyr::inner_join(lhs, rhs, by = key_cols)
@@ -613,6 +643,7 @@ compare_tables <- function(x, y, key_cols = NULL, tol = .Machine$double.eps,
       key_fn <- function(keep) {
         rows <- .matched_rows(keep, rows_matched)
         keys <- as.data.frame(merged[rows, key_cols, drop = FALSE])
+        row.names(keys) <- NULL
         names(keys) <- names(key_template)
         keys
       }
@@ -622,22 +653,15 @@ compare_tables <- function(x, y, key_cols = NULL, tol = .Machine$double.eps,
       n_only_y <- key_summary$only_y
     }
 
-    col_diffs <- if (has_num) .compute_num_diffs(num_cols, get_v1, get_v2) else NULL
-    col_diffs_cat <- if (has_cat) .compute_cat_diffs(cat_cols, get_v1, get_v2) else NULL
-
-    if (has_num) {
-      analysis <- .analyze_numeric_diffs(col_diffs, num_cols, tol, top_n, key_fn)
-      num_summary <- analysis$num_summary
-      discrepancies <- analysis$discrepancies
-    }
-    if (has_cat) {
-      cat_analysis <- .analyze_categorical_diffs(col_diffs_cat, cat_cols, top_n, key_fn)
-      cat_summary <- cat_analysis$cat_summary
-      cat_discrepancies <- cat_analysis$cat_discrepancies
-    }
-
-    row_flags <- .row_disc_flags(n_rows, col_diffs, num_cols, col_diffs_cat, cat_cols, tol)
-    match_summary <- .build_match_summary(sum(row_flags), n_rows, n_only_x, n_only_y)
+    analysis <- .compare_values(num_cols, cat_cols, get_v1, get_v2, n_rows,
+                                key_fn, tol, top_n)
+    num_summary <- analysis$numeric_summary
+    discrepancies <- analysis$discrepancies
+    cat_summary <- analysis$categorical_summary
+    cat_discrepancies <- analysis$categorical_discrepancies
+    match_summary <- .build_match_summary(
+      analysis$n_with_disc, n_rows, n_only_x, n_only_y
+    )
   } else if (length(key_cols) > 0L) {
     # Keys exist but no value columns to compare
     match_summary <- list(

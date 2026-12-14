@@ -25,7 +25,9 @@ audit_off()
 \item{report}{Path of the HTML report to write. With \code{NULL} (the default)
 the report goes to a temporary file in interactive sessions and is not
 written otherwise. A relative path is taken from the working directory at
-the time of the call, whatever the scripts do to it afterwards.}
+the time of the call, whatever the scripts do to it afterwards. The
+report is never written over one of the scripts that ran or over a file
+the pipeline read or wrote, under whatever name the path leads there.}
 
 \item{open}{Logical. Open the report in a browser when it is written.}
 
@@ -88,11 +90,15 @@ ends or when the \code{Rscript} session exits. At the console, call
 \code{audit_off()} to finish. A script that stops with an error leaves an audit
 as well, marked as failed. So does one that ends the session itself, with
 \code{quit()} or through its own \code{options(error = )}: that audit is marked as
-failed when an error went unhandled or the exit status is not 0.
+failed when an error went unhandled or the exit status is not 0. The same
+holds when the script calls \code{audit_off()} on its way out, from its error
+option or from \code{.Last()}.
 
 To see errors that nothing handles, \code{audit_on()} written as a statement of
 its own in a script run with \code{Rscript} registers a handler for the session
-(see \code{\link[=globalCallingHandlers]{globalCallingHandlers()}}) and removes it when the audit ends. Any
+(see \code{\link[=globalCallingHandlers]{globalCallingHandlers()}}). \code{audit_off()} written as a statement of
+its own removes it again. Ended any other way, the audit leaves the
+handler in place, where it does nothing, until the session closes. Any
 other handlers are left as they were.
 
 Under \code{Rscript} there is no browser to open, so pass \code{report} to say where

@@ -263,7 +263,8 @@ print.pipeline_audit <- function(x, n = 12L, ...) {
       version = as.character(utils::packageVersion("tidyaudit")),
       r = R.version.string
     ),
-    scripts = unname(x$scripts),
+    # Where each script is on this machine stays out of the report.
+    scripts = lapply(unname(x$scripts), function(sc) sc[setdiff(names(sc), "full")]),
     statements = unname(x$statements),
     nodes = unname(x$nodes),
     columns = x$columns,
@@ -301,6 +302,15 @@ print.pipeline_audit <- function(x, n = 12L, ...) {
   html <- sub("__PIPELINE_TITLE__", .pl_html_escape(x$name), html, fixed = TRUE)
 
   if (is.null(file)) file <- tempfile("pipeline-audit-", fileext = ".html")
+  # The path was checked against the scripts before anything ran. Since then
+  # the pipeline has sourced other scripts, read and written files, and may
+  # have made links of its own; and audit_export() takes any path at all.
+  if (.pl_is_one_of(file, .pl_protected(x))) {
+    cli::cli_abort(c(
+      "{.path {file}} is one of the scripts or files of this pipeline.",
+      "x" = "The report would replace it."
+    ))
+  }
   con <- file(file, open = "w", encoding = "UTF-8")
   on.exit(close(con), add = TRUE)
   writeLines(enc2utf8(html), con = con, useBytes = TRUE)

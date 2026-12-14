@@ -304,38 +304,28 @@
   }
   by_expr <- tryCatch(substitute(.by, frame), error = function(e) NULL)
   if (!is.null(by_expr) && !identical(by_expr, quote(.by))) return(diag)
-  # A name written with braces, which no condition should have, is evaluated
-  # when the conditions are read back.
+  # A condition with a name is something no filter takes.
   if (any(nzchar(names(exprs) %||% ""))) return(diag)
-  # The conditions are first captured as they were written, which runs
-  # nothing, to see what reading them back in full would run: `!!`, `{{ }}`
-  # and the subscript of `.data[[ ]]` are evaluated at that moment.
-  quos <- .pl_capture(frame, rlang::enquos0)
+  # The conditions are captured as they were written, which runs nothing, and
+  # what is injected into them is worked out by hand (pipeline-pure.R). They
+  # are never captured the way the verb captured them: that runs it.
+  quos <- .pl_capture(frame)
   if (is.null(quos)) return(diag)
   quos <- quos[!vapply(quos, rlang::quo_is_missing, logical(1L))]
   if (!length(quos) || any(nzchar(names(quos) %||% ""))) return(diag)
-  injected <- .pl_unquoted(quos)
-  if (!is.null(injected$why)) {
-    diag$na_unchecked <- injected$why
+  ran <- .pl_conditions(quos)
+  if (!is.null(ran$why)) {
+    diag$na_unchecked <- ran$why
     return(diag)
   }
-  if (injected$found) {
-    # What is injected is there for the taking, so now it is taken; unless a
-    # method the script defines for a basic type could get in the way.
-    if (.pl_user_methods(c(list(rec$caller), lapply(quos, rlang::quo_get_env)))) {
-      diag$na_unchecked <- "a method defined in the script"
-      return(diag)
-    }
-    quos <- .pl_capture(frame, rlang::enquos)
-    if (is.null(quos) || !length(quos) || any(nzchar(names(quos) %||% ""))) return(diag)
-  }
+  quos <- ran$quos
+  if (!length(quos)) return(diag)
   # Judged as they will run: after injection, each in its own environment.
-  why <- .pl_pure(unname(as.list(quos)), rec$caller, .pl_pure_fns, data = x)
+  why <- .pl_pure(quos, rec$caller, .pl_pure_fns, data = x)
   if (!isTRUE(why)) {
     diag$na_unchecked <- why
     return(diag)
   }
-  quos <- unname(as.list(quos))
   names(quos) <- paste0(".pl_p", seq_along(quos))
   res <- tryCatch(
     suppressWarnings(suppressMessages(dplyr::transmute(x, !!!quos))),
@@ -348,6 +338,13 @@
 
   any_false <- Reduce(`|`, lapply(preds, function(p) !is.na(p) & !p))
   any_na <- Reduce(`|`, lapply(preds, is.na))
+  # The conditions as worked out here must keep the rows the filter kept. If
+  # they do not, they are not the conditions that ran, and nothing is said
+  # about them.
+  if (sum(!any_false & !any_na) != n_out) {
+    diag$na_unchecked <- "a condition that could not be worked out again"
+    return(diag)
+  }
   diag$na_dropped <- sum(any_na & !any_false)
   if (diag$na_dropped > 0L) {
     px <- s$nodes[[node$parents[[1L]]]]
@@ -365,11 +362,12 @@
   diag
 }
 
-# The `...` of a finished call, captured by `capture` (rlang::enquos0() or
-# rlang::enquos()) in the frame that holds them. The function is put into the
-# call itself, so that nothing in the user's code is looked up to find it.
-.pl_capture <- function(frame, capture) {
-  tryCatch(eval(as.call(list(capture, quote(...))), frame), error = function(e) NULL)
+# The `...` of a finished call as they were written, each with the
+# environment it was written in. rlang::enquos0() captures without injecting,
+# so nothing runs. The function is put into the call itself, so that nothing
+# in the user's code is looked up to find it.
+.pl_capture <- function(frame) {
+  tryCatch(eval(as.call(list(rlang::enquos0, quote(...))), frame), error = function(e) NULL)
 }
 
 .pl_diag_rows <- function(s, spec, node, inputs, value, frame = NULL) {

@@ -36,9 +36,10 @@
 #' its condition was `NA`, the condition is evaluated once more when
 #' everything it calls is a function of base R, dplyr, stringr or lubridate
 #' without side effects, and everything it reads is an ordinary column or
-#' variable. A condition that calls anything else is left alone, and the
-#' audit's `coverage` lists it as not checked. The tables your code produces
-#' are inspected much as printing them would inspect them.
+#' variable. A condition that calls anything else, or that injects anything
+#' but a variable that already holds a value (`!!f()`), is left alone, and
+#' the audit's `coverage` lists it as not checked. The tables your code
+#' produces are inspected much as printing them would inspect them.
 #'
 #' Data frames are followed by object identity, so pipes, nested calls, helper
 #' functions and loops are all traced. Changes made outside the tracked
@@ -56,7 +57,9 @@
 #' @param report Path of the HTML report to write. With `NULL` (the default)
 #'   the report goes to a temporary file in interactive sessions and is not
 #'   written otherwise. A relative path is taken from the working directory at
-#'   the time of the call, whatever the scripts do to it afterwards.
+#'   the time of the call, whatever the scripts do to it afterwards. The
+#'   report is never written over one of the scripts that ran or over a file
+#'   the pipeline read or wrote, under whatever name the path leads there.
 #' @param open Logical. Open the report in a browser when it is written.
 #' @param env Environment in which to evaluate the scripts. Defaults to a new
 #'   child of the global environment.
@@ -211,11 +214,15 @@ audit_pipeline <- function(scripts, name = NULL, report = NULL,
 #' `audit_off()` to finish. A script that stops with an error leaves an audit
 #' as well, marked as failed. So does one that ends the session itself, with
 #' `quit()` or through its own `options(error = )`: that audit is marked as
-#' failed when an error went unhandled or the exit status is not 0.
+#' failed when an error went unhandled or the exit status is not 0. The same
+#' holds when the script calls `audit_off()` on its way out, from its error
+#' option or from `.Last()`.
 #'
 #' To see errors that nothing handles, `audit_on()` written as a statement of
 #' its own in a script run with `Rscript` registers a handler for the session
-#' (see [globalCallingHandlers()]) and removes it when the audit ends. Any
+#' (see [globalCallingHandlers()]). `audit_off()` written as a statement of
+#' its own removes it again. Ended any other way, the audit leaves the
+#' handler in place, where it does nothing, until the session closes. Any
 #' other handlers are left as they were.
 #'
 #' Under `Rscript` there is no browser to open, so pass `report` to say where
@@ -303,6 +310,12 @@ audit_off <- function() {
   if (identical(s$mode, "pipeline")) {
     cli::cli_abort("{.fn audit_off} cannot stop an {.fn audit_pipeline} run.")
   }
+  # A script may end its audit on the way out of a run that is failing: from
+  # its error option, from `.Last()`, from a `finally`. What is known about
+  # the run at that moment counts just as it does when the session closes
+  # with the audit still running.
+  end <- .pl_exit_verdict(.pl_exit_facts(s, closing = FALSE))
+  if (end$failed) .pl_fail(s, end$message, end$status)
   invisible(.pl_deliver(.pl_finish(s), s$report, s$open, s$quiet))
 }
 
@@ -330,6 +343,11 @@ audit_last <- function() .pl$last
 # The report is written when the audit ends, and by then the script may have
 # changed the working directory, or source(chdir = TRUE) may have gone back to
 # the one it started from; a relative path would then name another file.
+#
+# Whether the report is one of the scripts is a question about files, not
+# about paths: a link, or a file system that ignores letter case, gives one
+# file two names. It is asked again when the report is written, of every
+# script that ran and every file the pipeline read or wrote; see .pl_export().
 .pl_check_report <- function(report, scripts = NULL) {
   if (is.null(report)) return(NULL)
   call <- rlang::caller_env()
@@ -342,11 +360,56 @@ audit_last <- function() .pl$last
                    call = call)
   }
   report <- .pl_abs_path(report)
-  same <- report %in% normalizePath(as.character(scripts), winslash = "/", mustWork = FALSE)
-  if (any(same)) {
+  if (.pl_is_one_of(report, as.character(scripts))) {
     cli::cli_abort("{.arg report} must not be one of the scripts.", call = call)
   }
   report
+}
+
+# TRUE when `a` and `b` are one file under two names, so that writing to
+# either changes the other. A path that leads nowhere yet is no file.
+#
+# normalizePath() sees through symbolic links, `..` and, where the file system
+# ignores it, letter case. A hard link it cannot see: that is a second name
+# which no path says anything about. Such a name shares the size and the times
+# of the file to the last digit, and its content, which is what is compared.
+.pl_same_file <- function(a, b) {
+  ok <- function(p) is.character(p) && length(p) == 1L && !is.na(p) && nzchar(p)
+  if (!ok(a) || !ok(b) || !file.exists(a) || !file.exists(b)) return(FALSE)
+  full <- function(p) normalizePath(p, winslash = "/", mustWork = FALSE)
+  if (identical(full(a), full(b))) return(TRUE)
+  ia <- file.info(a, extra_cols = FALSE)
+  ib <- file.info(b, extra_cols = FALSE)
+  if (isTRUE(ia$isdir) || isTRUE(ib$isdir) || is.na(ia$size) || is.na(ib$size)) return(FALSE)
+  alike <- identical(ia$size, ib$size) && identical(ia$mtime, ib$mtime) &&
+    identical(ia$ctime, ib$ctime)
+  alike && identical(.pl_file_ends(a, ia$size), .pl_file_ends(b, ib$size))
+}
+
+# The first and the last bytes of a file: enough to tell two files apart
+# without reading a large one from end to end.
+.pl_file_ends <- function(path, size, n = 65536L) {
+  tryCatch({
+    con <- file(path, open = "rb")
+    on.exit(close(con), add = TRUE)
+    head <- readBin(con, "raw", n = min(n, size))
+    if (size <= n) return(head)
+    seek(con, where = size - n)
+    list(head, readBin(con, "raw", n = n))
+  }, error = function(e) NULL)
+}
+
+.pl_is_one_of <- function(path, files) {
+  any(vapply(files, function(f) .pl_same_file(path, f), logical(1L)))
+}
+
+# What the report of audit `x` must not be written over: the scripts that
+# ran, and the files the pipeline read and wrote.
+.pl_protected <- function(x) {
+  scripts <- unlist(lapply(x$scripts, function(sc) sc$full), use.names = FALSE)
+  files <- Filter(function(f) identical(f$kind, "file"), x$files)
+  keys <- vapply(files, function(f) f$key %||% NA_character_, character(1L))
+  unique(stats::na.omit(c(scripts, unname(keys))))
 }
 
 # The absolute path of a file that may not exist yet, in a folder that does.
@@ -485,10 +548,15 @@ audit_last <- function() .pl$last
 
 # -- Evaluating statements ----------------------------------------------------
 
-.pl_script_begin <- function(s, path, n_stmts) {
+# `path` is how the script is shown; `file` is where it can be read from now,
+# when that is not the same thing. The audit keeps where the file is, so that
+# its report is never written over it.
+.pl_script_begin <- function(s, path, n_stmts, file = path) {
   id <- paste0("p", length(s$scripts) + 1L)
+  known <- is.character(file) && length(file) == 1L && !is.na(file) && file.exists(file)
   s$scripts[[id]] <- list(
     id = id, path = path, name = basename(path), n_stmts = n_stmts,
+    full = if (known) normalizePath(file, winslash = "/", mustWork = FALSE),
     t0 = .pl_now(), duration = NA_real_, parent = s$script, status = "ok"
   )
   s$script <- id
@@ -508,19 +576,27 @@ audit_last <- function() .pl$last
 # Run one script, statement by statement. Returns what the last statement
 # returned, as withVisible() gives it, or NULL for a script without any: the
 # value source() hands back.
-.pl_run_script <- function(s, file, env, echo = FALSE, chdir = FALSE, label = file) {
-  id <- .pl_script_begin(s, label, n_stmts = NA_integer_)
+.pl_run_script <- function(s, file, env, echo = FALSE, chdir = FALSE, label = file,
+                           call = NULL) {
+  id <- .pl_script_begin(s, label, n_stmts = NA_integer_, file = file)
   done <- FALSE
   # However this is left, the script is closed: a caller that handles the
   # error carries on in its own script, not in this one.
-  on.exit(if (identical(.pl$session, s)) .pl_script_end(s, id, failed = !done),
-          add = TRUE)
+  on.exit(if (identical(.pl$session, s)) {
+    if (done) .pl_script_end(s, id) else .pl_script_unwound(s, id)
+  }, add = TRUE)
   # A script that cannot be parsed stops before its first statement, so the
-  # script itself carries the error.
-  exprs <- withCallingHandlers(
-    parse(file, keep.source = TRUE),
-    error = function(e) .pl_fault(s, script = id, message = conditionMessage(e))
-  )
+  # script itself carries the error. Raised from source(), the error names
+  # that call, as it does without the audit.
+  unread <- NULL
+  exprs <- tryCatch(parse(file, keep.source = TRUE), error = function(e) {
+    unread <<- e
+    NULL
+  })
+  if (!is.null(unread)) {
+    .pl_fault(s, script = id, message = conditionMessage(unread))
+    stop(if (is.null(call)) unread else simpleError(conditionMessage(unread), call))
+  }
   # Source text is read up front: the file may move out of reach once the
   # script changes the working directory.
   src <- .pl_srcref_text(attr(exprs, "srcref"), length(exprs), exprs)
@@ -693,6 +769,19 @@ audit_last <- function() .pl$last
   invisible(NULL)
 }
 
+# Control left a script without finishing it. When what stopped it is a
+# failure of its own (it could not be parsed), the script is where the error
+# began, and its unwinding counts as that of a statement would: an error the
+# statement around it sees after this moment is another one.
+.pl_script_unwound <- function(s, id) {
+  fault <- s$fault
+  if (!is.null(fault) && is.null(fault$stmt) && identical(fault$script, id)) {
+    if (!length(s$unwinding)) s$unwound_at <- .pl_tick(s)
+    s$unwinding <- c(s$unwinding, paste0("script:", id))
+  }
+  .pl_script_end(s, id, failed = TRUE)
+}
+
 # A counter that orders the errors statements see and the moments they unwind.
 .pl_tick <- function(s) {
   s$tick <- (s$tick %||% 0L) + 1L
@@ -742,6 +831,10 @@ audit_last <- function() .pl$last
 # report then says so, and does not call it an error.
 .pl_fail <- function(s, message = NULL, status = NULL) {
   if (!identical(.pl$session, s)) return(invisible(NULL))
+  # No error is on its way out when the script leaves with a status, so one
+  # that is still on record was handled: it is a finding, not what ended
+  # the run.
+  if (!is.null(status)) .pl_caught(s)
   if (is.null(s$fault)) {
     sid <- s$stmt
     stmt <- if (is.null(sid)) NULL else s$stmts[[sid]]
@@ -777,7 +870,7 @@ audit_last <- function() .pl$last
   if (plain) {
     return(base::source(file, local = envir, echo = echo, chdir = chdir, ...))
   }
-  invisible(.pl_run_script(s, file, envir, echo = echo, chdir = chdir))
+  invisible(.pl_run_script(s, file, envir, echo = echo, chdir = chdir, call = sys.call()))
 }
 
 
@@ -842,7 +935,7 @@ audit_last <- function() .pl$last
   src <- .pl_srcref_text(srcrefs, n, parsed)
   .pl$tags[[id]] <- list(orig = as.list(exprs), src = src, n = n)
   s$tag_id <- id
-  .pl_script_begin(s, file %||% "<source>", n_stmts = n)
+  .pl_script_begin(s, file %||% "<source>", n_stmts = n, file = path %||% file)
 
   # The statement that called audit_on() is still running, and what is left
   # of it is audited like any other: a script may be one braced block.
@@ -1020,12 +1113,28 @@ audit_last <- function() .pl$last
   invisible(NULL)
 }
 
-# R only registers such a handler while no other handler is in force, and
-# answers anything else with an error that cannot be caught without making it
-# certain. Handlers are set up by functions that stay on the call stack for as
-# long as they apply (tryCatch(), suppressMessages(), ...), so none is in
-# force when every call on the stack is the audit's own. audit_on() written as
-# a statement of its own, which is how it is meant to be used, is that case.
+# R registers such a handler only while the handlers in force are the ones of
+# the session itself, in every call on the stack, and answers anything else
+# with an error. That error cannot be caught: catching it takes a handler, and
+# a handler is what makes it. So the audit has to know beforehand.
+#
+# Handlers are set up by functions that stay on the call stack for as long as
+# they apply (tryCatch(), suppressMessages(), ...), so none of those is in
+# force when every call on the stack is the audit's own, which is the case
+# for audit_on() and audit_off() written as statements of their own. Three
+# more things can make the handlers in force differ from the session's
+# without a call to show for it, and each is ruled out by what it leaves
+# behind:
+#
+# * R empties the list while it deals with an error nothing handled, which is
+#   when it runs the script's error option. The audit's own handler has seen
+#   that error by then (`s$top_error`).
+# * `.Last()` is called with whatever was in force when quit() was, on a call
+#   stack that has been cleared. It shows as the outermost call, and quit()
+#   as a note on the session (`s$exit`).
+# * A task callback or a finalizer runs with no handlers at all, and anything
+#   registered from one is gone when it returns. A condition signalled from
+#   there does not reach the audit's handlers, so one is signalled to see.
 .pl_only_ours <- function() {
   ns <- topenv(environment(.pl_only_ours))
   for (k in seq_len(sys.nframe())) {
@@ -1034,23 +1143,51 @@ audit_last <- function() .pl$last
   TRUE
 }
 
+.pl_in_last <- function() {
+  outermost <- sys.call(1L)
+  is.call(outermost) && identical(outermost[[1L]], as.name(".Last"))
+}
+
+# TRUE for each handler of the session that is one of the audit's.
 .pl_watching <- function() {
-  vapply(globalCallingHandlers(), identical, logical(1L), .pl_on_error)
+  vapply(globalCallingHandlers(), function(h) {
+    identical(h, .pl_on_error) || identical(h, .pl_on_probe)
+  }, logical(1L))
+}
+
+.pl_on_probe <- function(cnd) {
+  .pl$probed <- TRUE
+  invisible(NULL)
+}
+
+# TRUE when a condition signalled here reaches the audit's handlers.
+.pl_probe <- function() {
+  .pl$probed <- FALSE
+  signalCondition(structure(class = c("tidyaudit_probe", "condition"),
+                            list(message = "", call = NULL)))
+  isTRUE(.pl$probed)
 }
 
 .pl_watch_errors <- function(s) {
-  if (!.pl_only_ours()) return(invisible(FALSE))
-  if (!any(.pl_watching())) globalCallingHandlers(error = .pl_on_error)
+  if (!.pl_only_ours() || .pl_in_last()) return(invisible(FALSE))
+  if (!any(.pl_watching())) {
+    globalCallingHandlers(error = .pl_on_error, tidyaudit_probe = .pl_on_probe)
+  }
   s$watch_errors <- TRUE
   invisible(TRUE)
 }
 
-# Takes the handler down again, leaving any others as they were. Where that
-# is not possible it stays, and does nothing without an audit to report to.
+# Takes the handlers down again, leaving any others as they were. That is
+# done from audit_off() written as a statement of its own, with no error
+# pending and the session not on its way out. Anywhere else they stay, and do
+# nothing without an audit to report to.
 .pl_unwatch_errors <- function(s) {
   if (!isTRUE(s$watch_errors)) return(invisible(NULL))
   s$watch_errors <- FALSE
-  if (!.pl_only_ours()) return(invisible(NULL))
+  if (!.pl_only_ours() || .pl_in_last() || !is.null(s$top_error) || !is.null(s$exit)) {
+    return(invisible(NULL))
+  }
+  if (!.pl_probe()) return(invisible(NULL))
   known <- globalCallingHandlers()
   mine <- .pl_watching()
   if (!any(mine)) return(invisible(NULL))
@@ -1078,23 +1215,28 @@ audit_last <- function() .pl$last
   invisible(NULL)
 }
 
-# What can be known, as the session closes, about why it does.
-.pl_exit_facts <- function(s) {
+# What can be known about a run as its audit ends: because the session is
+# `closing` with the audit still running, or because the script ended it with
+# audit_off(), which it may do from an error option or from `.Last()`.
+.pl_exit_facts <- function(s, closing = TRUE) {
   callback <- isTRUE(s$callback)
+  # A statement the audit does not run itself, and so learns nothing about
+  # until it completes: any statement under Rscript, and what was left of the
+  # one that called audit_on() in a sourced script.
+  unseen <- callback || (!is.null(s$tag_rest) && identical(s$stmt, s$tag_rest))
   list(
-    # Statements are reported by R as they complete (Rscript), as opposed to
-    # being run by the audit, which then sees their errors itself.
+    closing = closing,
     callback = callback,
     # The message of an error that nothing handled and that no statement has
     # completed since.
     error = if (callback) s$top_error else .pl_error_in_flight(s),
-    # The exit status the script asked for, if it ended the session itself.
+    # The exit status the script asked for, if it is ending the session.
     status = .pl_exit_status(s$exit),
     last_ran = isTRUE(s$clean_exit),
     own_last = exists(".Last", envir = globalenv(), inherits = FALSE),
     # The message of the error R last reported, when there is a new one since
-    # the last statement completed.
-    message = if (callback) .pl_errmsg_text(s) else NULL
+    # the statement that is running began.
+    message = if (unseen) .pl_errmsg_text(s) else NULL
   )
 }
 
@@ -1105,11 +1247,12 @@ audit_last <- function() .pl$last
 #    script's error option did next and whatever status it left with.
 # 2. A script that ends the session itself says how with the status: anything
 #    but 0 is a failure.
-# 3. Where the audit runs the statements itself, nothing else ends a session
-#    in the middle of one, so the rest applies to Rscript only. There a
+# 3. The rest is for a session that closes with the audit still running, in
+#    the middle of a statement the audit does not run itself. Under Rscript a
 #    session that R closed in good order ran `.Last()`, and one it halted did
-#    not. With a `.Last()` of the script's own in the way of the audit's, a
-#    new error message is the only sign left of a halt.
+#    not. With a `.Last()` of the script's own in the way of the audit's, or
+#    in a sourced script, a new error message is the only sign left of an
+#    error.
 .pl_exit_verdict <- function(f) {
   failed <- function(message, status = NULL) {
     list(failed = TRUE, message = message, status = status)
@@ -1123,9 +1266,12 @@ audit_last <- function() .pl$last
     if (!is.null(f$message)) text <- paste0(text, " The last error R reported: ", f$message)
     return(failed(text, f$status))
   }
-  if (!f$callback || f$last_ran) return(fine)
-  if (!f$own_last) {
-    return(failed(f$message %||% "The session ended before this statement finished."))
+  if (!isTRUE(f$closing)) return(fine)
+  if (f$callback) {
+    if (f$last_ran) return(fine)
+    if (!f$own_last) {
+      return(failed(f$message %||% "The session ended before this statement finished."))
+    }
   }
   if (is.null(f$message)) fine else failed(f$message)
 }
@@ -1140,8 +1286,15 @@ audit_last <- function() .pl$last
 
 # Where the audit runs the statements itself, each one notes the errors that
 # pass through it. One noted on the statement now running, and not followed
-# by the failure of a statement inside it, is an error nothing has handled.
+# by the failure of a statement or a script inside it, is an error nothing has
+# handled. So is the failure of a script to parse while that script is still
+# open: R runs the error option before anything unwinds.
 .pl_error_in_flight <- function(s) {
+  fault <- s$fault
+  if (!is.null(fault) && is.null(fault$stmt) && !is.null(fault$script) &&
+      identical(s$script, fault$script)) {
+    return(fault$message %||% "Stopped before completing.")
+  }
   stmt <- if (is.null(s$stmt)) NULL else s$stmts[[s$stmt]]
   if (is.null(stmt) || is.null(stmt$error) || is.null(stmt$error_at)) return(NULL)
   if (!is.null(s$unwound_at) && stmt$error_at <= s$unwound_at) return(NULL)

@@ -513,7 +513,9 @@ read_trail <- function(file, format = NULL) {
 #'   by [audit_pipeline()], which is written as a pipeline report instead.
 #' @param file   Path to the output \code{.html} file. If \code{NULL}
 #'   (the default), writes to a temporary file and opens it in the default
-#'   browser via [utils::browseURL()].
+#'   browser via [utils::browseURL()]. The report of a pipeline audit is not
+#'   written over one of the scripts that ran or over a file the pipeline read
+#'   or wrote.
 #'
 #' @returns The file path (character), invisibly.
 #'

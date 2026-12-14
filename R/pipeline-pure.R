@@ -255,91 +255,168 @@
   TRUE
 }
 
-# What rlang evaluates when it reads conditions back from a finished call.
+# The conditions of a finished call, as they ran, without running anything.
 #
-# Capturing an argument is not free: rlang runs whatever is injected into it as
-# it captures. That means the operand of `!!` and `!!!` (also written `UQ()`,
-# `UQS()`, `` `!!`() ``, `` `!!!`() ``), the subscript of `.data[[ ]]`, and a
-# name written with `:=`. `{{ x }}` captures the argument `x` of the function
-# it is written in, and with it everything injected into what that argument
-# was given, in the environment it was given in; an argument handed on through
-# several functions is followed all the way back.
+# A condition can be captured again as it was written (rlang::enquos0()),
+# which is free. Capturing it the way the verb did is not: rlang then runs
+# whatever is injected into it, the operand of `!!` and `!!!`, the subscript
+# of `.data[[ ]]`, and, through `{{ }}`, whatever was injected into the
+# argument of the function the condition is written in. So that second kind of
+# capture is never made. What is injected is worked out here by hand, for the
+# few forms where that takes nothing but reading a variable that already
+# holds a value:
 #
-# `quos` are the conditions captured without injection (rlang::enquos0()), so
-# each brings the environment it was written in. Returns:
+#   !!x            where `x` holds a value, an expression or a quosure. rlang
+#                  gives `!!` the precedence of a unary minus, so `!!x > 1`
+#                  means `(!!x) > 1`, although R parses it as `!!(x > 1)`.
+#                  That reading is followed where it only moves `!!` inside
+#                  what R parsed after it. Where it would also move operators
+#                  around it (`-!!x < 1`, `2 * !!x + y`) the condition is
+#                  left alone.
+#   !!!x           as a whole condition or as an argument of a function call,
+#                  where `x` is a list or vector without a class. `!!!` has no
+#                  such precedence: it takes everything the parser put after
+#                  it, operators and pipes included.
+#   .data[[x]]     where `x` holds a name.
+#   {{ x }}        where `x` holds a quosure or a plain value, or is an
+#                  argument nobody evaluated: the expression it was given is
+#                  then worked out the same way, where it was written, however
+#                  many functions it was handed on by.
 #
-#   found  TRUE when anything is injected at all
-#   why    NULL when capturing with injection runs no code, otherwise the
-#          operator that stands in the way
+# Any other form of injection leaves the condition alone, and the check that
+# wanted it is reported as not made. Being wrong about a form costs a check;
+# it cannot run code, because nothing here evaluates.
 #
-# Injection is free when its operand is a variable that already holds a value,
-# and, for `{{ }}`, an argument that was evaluated or whose own expression
-# passes the same test.
-.pl_unquoted <- function(quos) {
-  found <- FALSE
+# `quos` are the conditions captured without injection, each with the
+# environment it was written in. Returns `quos`, a list of quosures ready to
+# be judged by .pl_pure(), or `why`, the operator that stood in the way.
+.pl_conditions <- function(quos) {
   why <- NULL
   stop_at <- function(op) {
     if (is.null(why)) why <<- op
-    invisible(NULL)
+    NULL
   }
-  # rlang gives `!!` the precedence of a unary minus: `!!x > 1` means
-  # `(!!x) > 1`, although R parses it as `!!(x > 1)`.
-  infix <- c(":", "*", "/", "+", "-", "<", ">", "<=", ">=", "==", "!=")
+  # How tightly an operator binds, as ?Syntax orders them: the lower, the
+  # tighter. Unary minus and plus are 2, which is where rlang reads `!!`.
+  level <- function(op, unary = FALSE) {
+    if (unary) return(if (op %in% c("-", "+")) 2L else NA_integer_)
+    if (identical(op, "^")) return(1L)
+    if (identical(op, ":")) return(3L)
+    if (grepl("^%.*%$", op)) return(4L)
+    if (op %in% c("*", "/")) return(5L)
+    if (op %in% c("+", "-")) return(6L)
+    if (op %in% c("<", ">", "<=", ">=", "==", "!=")) return(7L)
+    NA_integer_
+  }
+  operator <- function(e) {
+    if (!is.call(e) || !is.symbol(e[[1L]]) || !length(e) %in% 2:3) return(NA_integer_)
+    level(as.character(e[[1L]]), unary = length(e) == 2L)
+  }
+  # Binary operators that R places above `!` and rlang below `!!`: every one
+  # of the above but `^`.
+  binary <- function(e) length(e) == 3L && isTRUE(operator(e) > 2L)
+  # A function called by its name, as opposed to an operator.
+  named_call <- function(e) {
+    head <- e[[1L]]
+    if (is.symbol(head)) return(grepl("^[A-Za-z.][A-Za-z0-9._]*$", as.character(head)))
+    is.call(head) && length(head) == 3L && is.symbol(head[[1L]]) &&
+      as.character(head[[1L]]) %in% c("::", ":::")
+  }
   bang <- function(e) {
     is.call(e) && length(e) == 2L && identical(e[[1L]], as.name("!"))
   }
   brace <- function(e) {
     is.call(e) && length(e) == 2L && identical(e[[1L]], as.name("{"))
   }
+  spliced <- function(e) bang(e) && bang(e[[2L]]) && bang(e[[2L]][[2L]])
+  # `e[[i]] <- NULL` would drop the element; this puts a NULL there.
+  put <- function(e, i, value) {
+    e[i] <- list(value)
+    e
+  }
+  constant <- function(v) is.null(v) || .pl_plain(v)
 
-  walk <- function(e, env, depth) {
-    if (!is.null(why) || missing(e) || !is.call(e)) return(invisible(NULL))
+  # `under` is how tightly the operator binds that `e` is an operand of, or
+  # Inf where nothing does: an argument, a condition of its own, parentheses.
+  expand <- function(e, env, depth, under = Inf) {
+    if (!is.null(why) || missing(e) || !is.call(e) || rlang::is_quosure(e)) return(e)
     head <- .audit_call_name(e[[1L]])
     # The operators spelled as functions. Rare enough to leave alone always.
     if (head %in% c("UQ", "UQS", "!!", "!!!", ":=")) {
-      found <<- TRUE
       return(stop_at(if (identical(head, ":=")) ":=" else "!!"))
     }
     if (bang(e) && bang(e[[2L]])) {
-      found <<- TRUE
-      operand <- e[[2L]][[2L]]
-      # `!!!x` takes `x` apart, and for that asks an object with a class for
-      # its length, its names and its elements.
-      splice <- bang(operand)
-      if (splice) operand <- operand[[2L]]
-      rest <- list()
-      while (is.call(operand) && length(operand) == 3L && is.symbol(operand[[1L]]) &&
-             (as.character(operand[[1L]]) %in% infix ||
-              grepl("^%.*%$", as.character(operand[[1L]])))) {
-        rest[[length(rest) + 1L]] <- operand[[3L]]
-        operand <- operand[[2L]]
-      }
-      if (!is.symbol(operand) || !.pl_bound(operand, env, splice)) return(stop_at("!!"))
-      for (r in rest) walk(r, env, depth)
-      return(invisible(NULL))
+      inner <- e[[2L]][[2L]]
+      # `!!!` is taken care of by the call it splices into; met anywhere
+      # else, it is left alone.
+      if (bang(inner)) return(stop_at("!!"))
+      # R parsed `a * !!x + b` as `a * !!(x + b)`, and rlang reads it as
+      # `(a * !!x) + b`. Moving `!!` inside its operand gives that reading
+      # only when the operand binds tighter than the operator around it.
+      if (binary(inner) && operator(inner) >= under) return(stop_at("!!"))
+      return(unquote(inner, env, depth))
     }
     if (brace(e) && brace(e[[2L]])) {
-      found <<- TRUE
       operand <- e[[2L]][[2L]]
       if (!is.symbol(operand)) return(stop_at("{{"))
       return(embraced(operand, env, depth))
     }
     if (length(e) == 3L && identical(e[[1L]], as.name("[[")) &&
         identical(e[[2L]], as.name(".data"))) {
-      index <- e[[3L]]
-      if (bang(index) && bang(index[[2L]])) index <- index[[2L]][[2L]]
-      constant <- (is.character(index) || is.numeric(index)) && length(index) == 1L
-      if (constant) return(invisible(NULL))
-      found <<- TRUE
-      if (!is.symbol(index) || !.pl_bound(index, env)) stop_at(".data[[")
-      return(invisible(NULL))
+      return(put(e, 3L, subscript(e[[3L]], env)))
     }
-    for (i in seq_along(e)) {
+    # Every other call is rebuilt from its parts, each worked out in turn. An
+    # argument of a function written `!!!x` becomes the elements of `x`, names
+    # and all; rlang does not splice into an operator.
+    inside <- operator(e)
+    parts <- as.list(e)
+    labels <- names(parts) %||% rep("", length(parts))
+    out <- list()
+    for (i in seq_along(parts)) {
       arg <- e[[i]]
-      if (missing(arg)) next
-      walk(arg, env, depth)
+      if (missing(arg)) {
+        out <- c(out, parts[i])
+        next
+      }
+      if (i > 1L && spliced(arg)) {
+        operand <- arg[[2L]][[2L]][[2L]]
+        if (!named_call(e) || !is.symbol(operand) ||
+            !.pl_bound(operand, env, splice = TRUE)) {
+          return(stop_at("!!"))
+        }
+        out <- c(out, as.list(.pl_safe_value(operand, env)))
+        next
+      }
+      tight <- if (i > 1L && !is.na(inside)) inside else Inf
+      out <- c(out, stats::setNames(list(expand(arg, env, depth, tight)), labels[[i]]))
+      if (!is.null(why)) return(NULL)
     }
-    invisible(NULL)
+    as.call(out)
+  }
+
+  # The operand of `!!`: the leftmost operand of the expression R parsed
+  # after it, as long as the operators on the way are the ones rlang puts
+  # below `!!`. The operands to their right are ordinary code.
+  unquote <- function(e, env, depth) {
+    if (binary(e)) {
+      e <- put(e, 2L, unquote(e[[2L]], env, depth))
+      if (!is.null(why)) return(NULL)
+      return(put(e, 3L, expand(e[[3L]], env, depth, operator(e))))
+    }
+    if (!is.symbol(e) || !.pl_bound(e, env)) return(stop_at("!!"))
+    .pl_safe_value(e, env)
+  }
+
+  # The subscript of `.data[[ ]]` is evaluated as the condition is captured.
+  subscript <- function(index, env) {
+    if (bang(index) && bang(index[[2L]])) index <- index[[2L]][[2L]]
+    name <- function(v) (is.character(v) || is.numeric(v)) && length(v) == 1L &&
+      is.null(attributes(v))
+    if (name(index)) return(index)
+    if (!is.symbol(index) || !.pl_bound(index, env)) return(stop_at(".data[["))
+    value <- .pl_safe_value(index, env)
+    if (is.symbol(value)) return(as.character(value))
+    if (name(value)) value else stop_at(".data[[")
   }
 
   # `{{ sym }}` written in `env`. rlang looks the name up from there, through
@@ -356,31 +433,62 @@
         )
         # Reading an active binding runs its function.
         if (state[[1L]]) return(stop_at("{{"))
-        # A value, or an argument that was evaluated: captured as it stands.
-        if (!state[[2L]]) return(invisible(NULL))
-        # An argument nobody evaluated. Its expression is captured, and what
-        # that expression injects runs where it was written.
+        if (!state[[2L]]) {
+          # A value, or an argument that was evaluated.
+          value <- get(name, envir = env, inherits = FALSE)
+          if (rlang::is_quosure(value)) return(value)
+          if (constant(value)) return(rlang::new_quosure(value, emptyenv()))
+          return(stop_at("{{"))
+        }
+        # An argument nobody evaluated: the expression it was given, worked
+        # out where it was written.
         given <- tryCatch(eval(as.call(list(rlang::enquo0, sym)), env),
                           error = function(e) NULL)
         if (!rlang::is_quosure(given)) return(stop_at("{{"))
-        return(walk(rlang::quo_get_expr(given), rlang::quo_get_env(given), depth + 1L))
+        from <- rlang::quo_get_env(given)
+        inner <- expand(rlang::quo_get_expr(given), from, depth + 1L)
+        if (!is.null(why)) return(NULL)
+        return(if (rlang::is_quosure(inner)) inner else rlang::new_quosure(inner, from))
       }
       env <- parent.env(env)
     }
     stop_at("{{")
   }
 
-  for (q in quos) {
-    if (!rlang::is_quosure(q)) {
-      stop_at("an expression that could not be read")
-      break
+  # One condition as written, or several when it is `!!!x`.
+  condition <- function(q) {
+    e <- rlang::quo_get_expr(q)
+    env <- rlang::quo_get_env(q)
+    if (!spliced(e)) {
+      e <- expand(e, env, 0L)
+      if (!is.null(why)) return(NULL)
+      return(list(if (rlang::is_quosure(e)) e else rlang::new_quosure(e, env)))
     }
-    tryCatch(
-      walk(rlang::quo_get_expr(q), rlang::quo_get_env(q), 0L),
-      error = function(e) stop_at("an expression that could not be read")
-    )
+    operand <- e[[2L]][[2L]][[2L]]
+    if (!is.symbol(operand) || !.pl_bound(operand, env, splice = TRUE)) return(stop_at("!!"))
+    parts <- .pl_safe_value(operand, env)
+    # A name on a condition is something no filter takes.
+    if (any(nzchar(names(parts) %||% ""))) return(stop_at("!!"))
+    lapply(unname(as.list(parts)), function(el) {
+      if (rlang::is_quosure(el)) return(el)
+      if (is.symbol(el) || is.call(el)) return(rlang::new_quosure(el, env))
+      if (constant(el)) return(rlang::new_quosure(el, emptyenv()))
+      stop_at("!!")
+    })
   }
-  list(found = found || !is.null(why), why = why)
+
+  out <- list()
+  for (q in quos) {
+    parts <- if (rlang::is_quosure(q)) {
+      tryCatch(condition(q),
+               error = function(e) stop_at("an expression that could not be read"))
+    } else {
+      stop_at("an expression that could not be read")
+    }
+    if (!is.null(why)) return(list(quos = NULL, why = why))
+    out <- c(out, parts)
+  }
+  list(quos = out, why = NULL)
 }
 
 # TRUE when reading variable `sym` from `env` runs no code and gives something

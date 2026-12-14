@@ -40,7 +40,9 @@ audited in place: its assignments land in the calling environment.}
 \item{report}{Path of the HTML report to write. With \code{NULL} (the default)
 the report goes to a temporary file in interactive sessions and is not
 written otherwise. A relative path is taken from the working directory at
-the time of the call, whatever the scripts do to it afterwards.}
+the time of the call, whatever the scripts do to it afterwards. The
+report is never written over one of the scripts that ran or over a file
+the pipeline read or wrote, under whatever name the path leads there.}
 
 \item{open}{Logical. Open the report in a browser when it is written.}
 
@@ -125,9 +127,10 @@ cannot run code of yours. To count the rows a \code{filter()} dropped because
 its condition was \code{NA}, the condition is evaluated once more when
 everything it calls is a function of base R, dplyr, stringr or lubridate
 without side effects, and everything it reads is an ordinary column or
-variable. A condition that calls anything else is left alone, and the
-audit's \code{coverage} lists it as not checked. The tables your code produces
-are inspected much as printing them would inspect them.
+variable. A condition that calls anything else, or that injects anything
+but a variable that already holds a value (\code{!!f()}), is left alone, and
+the audit's \code{coverage} lists it as not checked. The tables your code
+produces are inspected much as printing them would inspect them.
 
 Data frames are followed by object identity, so pipes, nested calls, helper
 functions and loops are all traced. Changes made outside the tracked

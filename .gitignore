@@ -15,6 +15,7 @@ src/*.dll
 CLAUDE.md
 AGENTS.md
 ROADMAP.md
+DESIGN_PLAN.md
 playground/
 # MacOS specific files
 .DS_Store

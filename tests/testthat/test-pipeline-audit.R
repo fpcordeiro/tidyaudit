@@ -32,6 +32,14 @@ pl_clean <- function() {
   is.null(tidyaudit:::.pl$session) && !("tidyaudit:shims" %in% search())
 }
 
+# Ends an audit a test started by hand and did not get to finish, so that a
+# failure in one test cannot take the following ones down with it.
+pl_end <- function() {
+  s <- tidyaudit:::.pl$session
+  if (!is.null(s)) try(tidyaudit:::.pl_finish(s), silent = TRUE)
+  invisible(NULL)
+}
+
 test_that("pipes, nested calls and namespaced verbs become a lineage graph", {
   audit <- pl_run(c(
     "raw <- data.frame(id = 1:6, g = c('a', 'a', 'b', 'b', 'c', 'c'), x = c(1, 5, 3, NA, 9, 2))",
@@ -1271,6 +1279,7 @@ test_that("under Rscript a run that fails is reported as failed, and one that en
 })
 
 test_that("the way a session ends decides whether a script under Rscript failed", {
+  on.exit(pl_end(), add = TRUE)
   # What audit_on() sets up under Rscript, without the session it would close.
   begin <- function() {
     s <- tidyaudit:::.pl_start("exit", mode = "tags", env = pl_env(),
@@ -1278,6 +1287,7 @@ test_that("the way a session ends decides whether a script under Rscript failed"
     s$quiet <- TRUE
     tidyaudit:::.pl_script_begin(s, "<session>", n_stmts = NA_integer_)
     tidyaudit:::.pl_stmt_begin(s)
+    s$callback <- TRUE
     s$watch_exit <- TRUE
     s$errmsg <- geterrmessage()
     tidyaudit:::.pl_watch_exit()
@@ -1309,9 +1319,90 @@ test_that("the way a session ends decides whether a script under Rscript failed"
   expect_true(audit_last()$failed)
   expect_match(audit_last()$error$message, "ended before", fixed = TRUE)
 
+  # An error that nothing handled fails the run even when R ran `.Last()`
+  # after it, which is where a script's own error option calling quit() leads.
+  s <- begin()
+  s$watch_errors <- TRUE
+  tidyaudit:::.pl_on_error(simpleError("seen as it was raised"))
+  tidyaudit:::.pl_quitting(list(status = 0, runLast = TRUE))
+  tidyaudit:::.pl_last()
+  tidyaudit:::.pl_session_exit(s)
+  expect_true(pl_clean())
+  audit <- audit_last()
+  expect_true(audit$failed)
+  expect_match(audit$error$message, "seen as it was raised", fixed = TRUE)
+
+  # A script that leaves with a status other than 0 failed without an error,
+  # and the audit says which of the two it was.
+  s <- begin()
+  tidyaudit:::.pl_quitting(list(status = 3, runLast = TRUE))
+  tidyaudit:::.pl_last()
+  tidyaudit:::.pl_session_exit(s)
+  audit <- audit_last()
+  expect_true(audit$failed)
+  expect_equal(audit$error$status, 3L)
+  expect_equal(pl_flag(audit, "error")$title, "The script ended the session with status 3.")
+  expect_false(grepl("Error", pl_flag(audit, "error")$title, fixed = TRUE))
+
+  # A statement that completes after such an error means the script carried
+  # on, and the run did not fail; the error is reported all the same.
+  s <- begin()
+  s$watch_errors <- TRUE
+  tidyaudit:::.pl_on_error(simpleError("let through"))
+  try(stop("let through"), silent = TRUE)
+  tidyaudit:::.pl_task_callback(quote(x <- 1), 1, TRUE, FALSE)
+  expect_null(s$top_error)
+  tidyaudit:::.pl_last()
+  tidyaudit:::.pl_session_exit(s)
+  audit <- audit_last()
+  expect_false(audit$failed)
+  expect_match(pl_flag(audit, "error_caught")$title, "let through", fixed = TRUE)
+
   # The stand-in for `.Last()` goes with the audit.
   expect_false(exists(".Last", envir = globalenv(), inherits = FALSE))
   expect_null(get0(".Last", envir = globalenv(), mode = "function"))
+
+  # The verdict, from the facts alone.
+  verdict <- function(...) {
+    facts <- list(callback = TRUE, error = NULL, status = NULL, last_ran = FALSE,
+                  own_last = FALSE, message = NULL)
+    given <- list(...)
+    facts[names(given)] <- given
+    tidyaudit:::.pl_exit_verdict(facts)
+  }
+  expect_true(verdict(error = "words", status = 0L, last_ran = TRUE)$failed)
+  expect_equal(verdict(error = "words", status = 0L, last_ran = TRUE)$message, "words")
+  expect_true(verdict(status = 3L, last_ran = TRUE)$failed)
+  expect_match(verdict(status = 3L, last_ran = TRUE)$message, "status 3", fixed = TRUE)
+  expect_equal(verdict(status = 3L, last_ran = TRUE)$status, 3L)
+  expect_null(verdict(error = "words", status = 3L)$status)
+  # quit(runLast = FALSE) with status 0 is an ending, not a halt.
+  expect_false(verdict(status = 0L)$failed)
+  expect_false(verdict(last_ran = TRUE)$failed)
+  expect_true(verdict()$failed)
+  # A `.Last()` of the script's own hides the audit's mark: no mark proves
+  # nothing then, and only a new error message does.
+  expect_false(verdict(own_last = TRUE)$failed)
+  expect_true(verdict(own_last = TRUE, message = "new words")$failed)
+  # Where the audit runs the statements itself it sees their errors itself.
+  expect_false(verdict(callback = FALSE)$failed)
+  expect_true(verdict(callback = FALSE, status = 1L)$failed)
+  # Where the audit runs the statements, an error noted on the one now
+  # running is unhandled unless a statement inside it has failed since.
+  flying <- function(error_at, unwound_at = NULL) {
+    s <- new.env()
+    s$stmt <- "s1"
+    s$stmts <- list(s1 = list(error = "noted", error_at = error_at))
+    s$unwound_at <- unwound_at
+    tidyaudit:::.pl_error_in_flight(s)
+  }
+  expect_equal(flying(3L), "noted")
+  expect_null(flying(3L, unwound_at = 5L))
+  expect_equal(flying(7L, unwound_at = 5L), "noted")
+  # R reads a status that is not a number as 0.
+  expect_equal(tidyaudit:::.pl_exit_status(list(status = "x")), 0L)
+  expect_equal(tidyaudit:::.pl_exit_status(list(status = 2)), 2L)
+  expect_null(tidyaudit:::.pl_exit_status(NULL))
 
   # The message R reports is kept without its wrapping, or not at all.
   s <- new.env()
@@ -1323,6 +1414,41 @@ test_that("the way a session ends decides whether a script under Rscript failed"
   expect_equal(tidyaudit:::.pl_errmsg_text(s), "plain words")
   s$opts$values <- FALSE
   expect_match(tidyaudit:::.pl_errmsg_text(s), "withheld", fixed = TRUE)
+})
+
+test_that("quit() and q() are followed while an audit runs, and only then", {
+  on.exit(pl_end(), add = TRUE)
+  env <- pl_env()
+  path <- pl_script(c(
+    "followed <- c(identical(quit, base::quit), identical(q, base::q),",
+    "              identical(quit, get('quit', envir = baseenv())))",
+    "shape <- list(names(formals(quit)), formals(q)$status, formals(quit)$runLast)"
+  ))
+  on.exit(unlink(path), add = TRUE)
+  suppressMessages(audit_pipeline(path, env = env, open = FALSE, quiet = TRUE))
+  expect_equal(env$followed, c(TRUE, TRUE, FALSE))
+  expect_equal(env$shape, list(c("save", "status", "runLast"), 0, TRUE))
+  expect_true(evalq(identical(quit, get("quit", envir = baseenv())), env))
+
+  # The stand-in notes how the script means to leave, evaluates each argument
+  # once, and forgets the note when the session did not end after all.
+  s <- tidyaudit:::.pl_start("quit", mode = "tags", env = pl_env(),
+                             opts = tidyaudit:::.pl_opts())
+  n <- 0L
+  stays <- function(save = "default", status = 0, runLast = TRUE) {
+    c(tidyaudit:::.pl$session$exit$status, status)
+  }
+  shim <- tidyaudit:::.pl_quitter_for("quit", stays)
+  expect_equal(shim(status = { n <- n + 1L; 5 }), c(5, 5))
+  expect_equal(n, 1L)
+  expect_null(s$exit)
+  tidyaudit:::.pl_finish(s)
+  expect_true(pl_clean())
+
+  # A handler for the whole session is only registered from a statement of
+  # its own; under a test there are other handlers in force.
+  expect_false(tidyaudit:::.pl_only_ours())
+  expect_false(any(tidyaudit:::.pl_watching()))
 })
 
 # Everything an audit would put in its report, as one string. Durations, file
@@ -1674,4 +1800,489 @@ test_that("counts taken from a sample of a large column are given as estimates",
   small <- pl_run("few <- data.frame(v = rep(c('N/A', 'x'), 50))")
   expect_match(pl_flag(small, "na_words")$title, "in 50 rows", fixed = TRUE)
   expect_false(grepl("about", pl_flag(small, "na_words")$title, fixed = TRUE))
+})
+
+# ---- Where the report goes, inline input, embraced arguments, how a session ends ----
+
+# Evaluate `code` with `dir` as the working directory.
+pl_in_dir <- function(dir, code) {
+  old <- setwd(dir)
+  on.exit(setwd(old), add = TRUE)
+  force(code)
+}
+
+test_that("the report is written where it was asked for, wherever the session ends up", {
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  dir.create(file.path(dir, "jobs"))
+  dir.create(file.path(dir, "data"))
+  at <- function(...) file.path(dir, ...)
+
+  # source(chdir = TRUE) is back in the caller's folder by the time the audit
+  # of a script without audit_off() ends.
+  writeLines("not a report", at("output.html"))
+  writeLines(c(
+    "tidyaudit::audit_on(report = 'output.html', quiet = TRUE, open = FALSE)",
+    "x <- dplyr::filter(data.frame(a = 1:3), a > 1)"
+  ), at("jobs", "run.R"))
+  pl_in_dir(dir, source(file.path("jobs", "run.R"), chdir = TRUE, local = pl_env()))
+  expect_true(pl_clean())
+  expect_equal(readLines(at("output.html")), "not a report")
+  expect_true(file.exists(at("jobs", "output.html")))
+  expect_equal(normalizePath(audit_last()$report), normalizePath(at("jobs", "output.html")))
+
+  # A script that changes directory and stays there.
+  writeLines(c("setwd('data')", "x <- dplyr::filter(data.frame(a = 1:3), a > 1)"),
+             at("mover.R"))
+  audit <- pl_in_dir(dir, suppressMessages(
+    audit_pipeline("mover.R", report = "moved.html", open = FALSE, quiet = TRUE,
+                   env = pl_env())
+  ))
+  expect_true(file.exists(at("moved.html")))
+  expect_false(file.exists(at("data", "moved.html")))
+  expect_equal(normalizePath(audit$report), normalizePath(at("moved.html")))
+
+  # audit_off() called from another folder than audit_on().
+  writeLines(c(
+    "tidyaudit::audit_on(report = 'tagged.html', quiet = TRUE, open = FALSE)",
+    "x <- dplyr::filter(data.frame(a = 1:3), a > 1)",
+    "setwd('data')",
+    "tidyaudit::audit_off()"
+  ), at("tagged.R"))
+  pl_in_dir(dir, source("tagged.R", local = pl_env()))
+  expect_true(pl_clean())
+  expect_true(file.exists(at("tagged.html")))
+  expect_false(file.exists(at("data", "tagged.html")))
+})
+
+test_that("scripts named by a relative path are found after an earlier one changes directory", {
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  dir.create(file.path(dir, "data"))
+  writeLines(c("setwd('data')", "x <- data.frame(a = 1:3)"), file.path(dir, "one.R"))
+  writeLines("y <- dplyr::filter(x, a > 1)", file.path(dir, "two.R"))
+  env <- pl_env()
+  audit <- pl_in_dir(dir, suppressMessages(
+    audit_pipeline(c("one.R", "two.R"), open = FALSE, quiet = TRUE, env = env)
+  ))
+  expect_true(pl_clean())
+  expect_false(audit$failed)
+  expect_equal(nrow(env$y), 2L)
+  expect_equal(unname(vapply(audit$scripts, `[[`, character(1L), "name")),
+               c("one.R", "two.R"))
+})
+
+test_that("a script sourced with chdir = TRUE is shown as it was written", {
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  dir.create(file.path(dir, "jobs"))
+  writeLines(c(
+    "tidyaudit::audit_on(quiet = TRUE, open = FALSE)",
+    "x <- dplyr::filter(data.frame(a = 1:3),   a > 1)"
+  ), file.path(dir, "jobs", "run.R"))
+  # Without source references R hands over the statements only, so the audit
+  # reads the file itself, from a folder source() has already left.
+  old <- options(keep.source = FALSE)
+  on.exit(options(old), add = TRUE)
+  pl_in_dir(dir, source(file.path("jobs", "run.R"), chdir = TRUE, local = pl_env()))
+  expect_true(pl_clean())
+  audit <- audit_last()
+  stmt <- audit$statements[[pl_named(audit, "x")$stmt]]
+  expect_equal(stmt$line1, 2L)
+  expect_match(stmt$code, "(a = 1:3),   a > 1", fixed = TRUE)
+})
+
+test_that("an argument handed on with {{ }} is not evaluated again for what it injects", {
+  lines <- c(
+    "make_pred <- function() { n <<- n + 1L; quote(x > 1) }",
+    "pick <- function(d, p) dplyr::filter(d, {{ p }})",
+    "d <- data.frame(x = c(1, 2, NA))",
+    "out <- pick(d, !!make_pred())",
+    "seen <- dplyr::mutate(out, calls = n)"
+  )
+  plain <- pl_counted(lines, audited = FALSE)
+  env <- pl_counted(lines)
+  expect_equal(plain$n, 1L)
+  expect_equal(env$n, 1L)
+  expect_equal(env$seen$calls, plain$seen$calls)
+  out <- pl_named(env$audit, "out")
+  expect_equal(out$diag$dropped, 2L)
+  expect_null(out$diag$na_dropped)
+  expect_equal(out$diag$na_unchecked, "!!")
+
+  # Whatever the route, the audited run calls the function as often as the
+  # plain one does.
+  same <- function(lines) {
+    lines <- c("d <- data.frame(x = c(1, 2, NA))", lines)
+    plain <- pl_counted(lines, audited = FALSE)
+    audited <- pl_counted(lines)
+    expect_equal(plain$n, 1L)
+    expect_equal(audited$n, plain$n)
+    expect_equal(nrow(audited$out), nrow(plain$out))
+    pl_named(audited$audit, "out")$diag$na_unchecked
+  }
+  # Two helpers deep.
+  expect_equal(same(c(
+    "mk <- function() { n <<- n + 1L; quote(x > 1) }",
+    "inner <- function(d, p) dplyr::filter(d, {{ p }})",
+    "outer <- function(d, q) inner(d, {{ q }})",
+    "out <- outer(d, !!mk())"
+  )), "!!")
+  # The argument belongs to the function around the one that filters.
+  expect_equal(same(c(
+    "mk <- function() { n <<- n + 1L; quote(x > 1) }",
+    "pick <- function(d, p) { run <- function() dplyr::filter(d, {{ p }}); run() }",
+    "out <- pick(d, !!mk())"
+  )), "!!")
+  # A column picked by a call, inside an argument that is handed on.
+  expect_equal(same(c(
+    "col <- function() { n <<- n + 1L; 'x' }",
+    "pick <- function(d, p) dplyr::filter(d, {{ p }})",
+    "out <- pick(d, .data[[col()]] > 1)"
+  )), ".data[[")
+  # The operators written as functions.
+  expect_equal(same(c(
+    "mk <- function() { n <<- n + 1L; 1 }",
+    "out <- dplyr::filter(d, x > `!!`(mk()))"
+  )), "!!")
+  expect_equal(same(c(
+    "mk <- function() { n <<- n + 1L; list(quote(x > 1)) }",
+    "out <- dplyr::filter(d, `!!!`(mk()))"
+  )), "!!")
+  # `!!!` asks a vector with a class for its length and its names, which a
+  # method of the script's could answer. One without a class is taken apart
+  # for free, and a classed value injected whole with `!!` is not asked.
+  audit <- pl_run(c(
+    "d <- data.frame(x = c(1, 2, NA, 4), day = as.Date('2024-01-01') + c(0, 40, NA, 80))",
+    "days <- as.Date(c('2024-01-15', '2024-12-31'))",
+    "lims <- c(1, 3)",
+    "first <- as.Date('2024-01-15')",
+    "a <- dplyr::filter(d, dplyr::between(day, !!!days))",
+    "b <- dplyr::filter(d, dplyr::between(x, !!!lims))",
+    "c <- dplyr::filter(d, day > !!first)"
+  ))
+  expect_equal(pl_named(audit, "a")$diag$na_unchecked, "!!")
+  expect_equal(pl_named(audit, "b")$diag$na_dropped, 1L)
+  expect_equal(pl_named(audit, "c")$diag$na_dropped, 1L)
+  env <- new.env()
+  env$days <- as.Date("2024-01-15")
+  env$lims <- c(1, 3)
+  bound <- tidyaudit:::.pl_bound
+  expect_true(bound(quote(days), env))
+  expect_false(bound(quote(days), env, splice = TRUE))
+  expect_true(bound(quote(lims), env, splice = TRUE))
+  expect_false(bound(quote(nothing), env))
+})
+
+test_that("a value is only worked out again when it is written as plain constants", {
+  value <- tidyaudit:::.pl_safe_value
+  missing_marker <- function(x) inherits(x, "tidyaudit_missing")
+  expect_equal(value(quote(c(1, 2, -3)), globalenv()), c(1, 2, -3))
+  expect_equal(value(quote(list("a", 1:3)), globalenv()), list("a", 1:3))
+  # An object put into the call could bring a method of the user's for c().
+  obj <- structure(list(1), class = "counted")
+  expect_true(missing_marker(value(bquote(c(.(obj), 2)), globalenv())))
+  expect_true(missing_marker(value(bquote(c(.(c(1, 2)))), globalenv())))
+  expect_true(missing_marker(value(quote(c(f(), 2)), globalenv())))
+  expect_true(missing_marker(value(quote(c(x, 2)), emptyenv())))
+})
+
+test_that("a helper that hands its argument on is still checked for rows lost to NA", {
+  audit <- pl_run(c(
+    "d <- data.frame(x = c(1, NA, 3, 4))",
+    "lim <- 1",
+    "pick <- function(data, cond) dplyr::filter(data, {{ cond }})",
+    "outer <- function(data, cond) pick(data, {{ cond }})",
+    "dots <- function(data, ...) dplyr::filter(data, ...)",
+    "a <- pick(d, x > 1)",
+    "b <- outer(d, x > 1)",
+    "c <- pick(d, x > !!lim)",
+    "e <- dots(d, x > !!lim)",
+    "f <- outer(d, .data[['x']] > lim)"
+  ))
+  for (nm in c("a", "b", "c", "e", "f")) {
+    expect_equal(pl_named(audit, nm)$diag$na_dropped, 1L, info = nm)
+  }
+  expect_false("filter" %in% vapply(audit$coverage, `[[`, character(1L), "kind"))
+})
+
+test_that("data handed to a reader in the call is not taken for a file path", {
+  skip_if_not_installed("jsonlite")
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  csv <- file.path(dir, "people.csv")
+  writeLines(c("name,code", "Alba,QZX-71-4409", "Bruno,QZX-82-5510"), csv)
+  text <- paste(readLines(csv), collapse = "\n")
+
+  # What a reader was pointed at: only a path or a URL is kept as it is.
+  info <- tidyaudit:::.pl_path_info
+  for (given in list(I(text), text, I("one line"), charToRaw(text), c("a,b", "1,2\n"))) {
+    expect_equal(info(given)[c("display", "kind")],
+                 list(display = "<inline data>", kind = "inline"))
+    expect_null(info(given)$key)
+  }
+  expect_equal(info(tidyaudit:::.pl_not_file("command"))$display, "<command>")
+  expect_equal(info("")$display, "<console>")
+  expect_null(info(stdout())$key)
+  expect_equal(info(csv)$kind, "file")
+  expect_equal(info(csv)$key, normalizePath(csv, winslash = "/"))
+  expect_equal(info("https://example.org/a.csv")$kind, "url")
+  # Each one is a source of its own.
+  s <- new.env()
+  s$files <- list()
+  one <- tidyaudit:::.pl_file(s, I(text))
+  two <- tidyaudit:::.pl_file(s, I(text))
+  expect_false(identical(one$id, two$id))
+  expect_false(any(grepl("QZX", c(names(s$files), unlist(s$files)), fixed = TRUE)))
+  expect_identical(tidyaudit:::.pl_file(s, csv)$id, tidyaudit:::.pl_file(s, csv)$id)
+
+  # Text given to base readers.
+  lines <- c(
+    sprintf("text <- paste(readLines('%s'), collapse = '\\n')", csv),
+    "a <- utils::read.csv(text = text)",
+    "b <- utils::read.table(text = text, sep = ',', header = TRUE)"
+  )
+  audit <- pl_run(lines, values = FALSE)
+  files <- audit$files[c(pl_named(audit, "a")$file, pl_named(audit, "b")$file)]
+  expect_equal(unname(vapply(files, `[[`, character(1L), "display")),
+               rep("<inline data>", 2L))
+  expect_length(unique(names(files)), 2L)
+  expect_false(grepl("QZX", pl_report_text(audit), fixed = TRUE))
+
+  # Text given where readr expects a file: `I()`, or anything with a line break.
+  skip_if_not_installed("readr")
+  lines <- c(
+    sprintf("text <- paste(readLines('%s'), collapse = '\\n')", csv),
+    "a <- readr::read_csv(I(text), show_col_types = FALSE)",
+    "b <- readr::read_csv(text, show_col_types = FALSE)"
+  )
+  for (values in c(FALSE, TRUE)) {
+    audit <- pl_run(lines, values = values)
+    files <- audit$files[c(pl_named(audit, "a")$file, pl_named(audit, "b")$file)]
+    expect_equal(unname(vapply(files, `[[`, character(1L), "display")),
+                 rep("<inline data>", 2L))
+    expect_false(any(vapply(files, `[[`, character(1L), "kind") == "file"))
+    # Text given twice is two inputs, not one file read twice.
+    expect_length(unique(names(files)), 2L)
+    held <- unlist(lapply(audit$files, function(f) c(f$key, f$display)))
+    expect_false(any(grepl("QZX", held, fixed = TRUE)))
+    expect_equal(pl_named(audit, "a")$nrow, 2L)
+  }
+  report <- pl_report_text(pl_run(lines, values = FALSE))
+  expect_false(grepl("QZX", report, fixed = TRUE))
+  expect_false(grepl("Alba", report, fixed = TRUE))
+
+  skip_if_not_installed("data.table")
+  audit <- pl_run(c(
+    sprintf("text <- paste(readLines('%s'), collapse = '\\n')", csv),
+    "d <- data.table::fread(text)",
+    "e <- data.table::fread(text = text)",
+    "f <- data.table::fread(cmd = 'echo a,b')"
+  ), values = FALSE)
+  expect_equal(pl_named(audit, "d")$nrow, 2L)
+  expect_equal(audit$files[[pl_named(audit, "d")$file]]$display, "<inline data>")
+  expect_equal(audit$files[[pl_named(audit, "e")$file]]$display, "<inline data>")
+  expect_equal(audit$files[[pl_named(audit, "f")$file]]$display, "<command>")
+  expect_false(grepl("QZX", pl_report_text(audit), fixed = TRUE))
+})
+
+test_that("sources that are not files are never taken for the same file", {
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  csv <- file.path(dir, "in.csv")
+  writeLines(c("a,b", "1,2", "3,4"), csv)
+  # Two connections share a class and nothing else; so do two tables printed
+  # to the console.
+  lines <- c(
+    sprintf("a <- utils::read.csv(file('%s'))", csv),
+    sprintf("utils::write.csv(a, file('%s'))", file.path(dir, "out.csv")),
+    "utils::write.table(a, '')",
+    "utils::write.table(a, '')"
+  )
+  utils::capture.output(audit <- pl_run(lines))
+  expect_false(any(c("raw_overwritten", "written_twice") %in% pl_codes(audit)))
+  ids <- vapply(audit$files, `[[`, character(1L), "id")
+  expect_length(ids, 4L)
+  expect_equal(anyDuplicated(ids), 0L)
+  expect_equal(unname(vapply(audit$files, `[[`, character(1L), "kind")), rep("other", 4L))
+  # A file is still a file: read and then written under one path, it is flagged.
+  audit <- pl_run(c(
+    sprintf("a <- utils::read.csv('%s')", csv),
+    sprintf("utils::write.csv(a, '%s')", csv)
+  ))
+  expect_true("raw_overwritten" %in% pl_codes(audit))
+})
+
+test_that("under Rscript an error fails the run however the session is told to end", {
+  skip_on_cran()
+  skip_if_not_installed("jsonlite")
+  if (!is.null(asNamespace("tidyaudit")$.__DEVTOOLS__)) skip_if_not_installed("pkgload")
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  dir.create(file.path(dir, "sub"))
+  report <- function(name) file.path(dir, name)
+  # Does the report `name` hold `text`? FALSE when there is no such report.
+  says <- function(name, text) {
+    file.exists(report(name)) &&
+      grepl(text, paste(readLines(report(name), warn = FALSE), collapse = "\n"), fixed = TRUE)
+  }
+  on <- function(name) sprintf("tidyaudit::audit_on(report = '%s', quiet = TRUE)", report(name))
+  step <- "d <- dplyr::filter(data.frame(k = 1:3), k > 1)"
+
+  # The script's own error option ends the session, and R runs `.Last()` on
+  # the way out just as it does when a script reaches its end.
+  opt <- pl_rscript(c(
+    "options(error = function() quit(save = 'no', status = 1))",
+    on("opt.html"), step, "stop('fatal words')", "never <- 1"
+  ))
+  expect_equal(opt$status, 1L)
+  expect_true(says("opt.html", '"failed":true'))
+  expect_true(says("opt.html", '"code":"error"'))
+  expect_true(says("opt.html", "fatal words"))
+
+  # The option written as an expression, quit() called by its full name, and
+  # a status of 0: an error that nothing handled fails the run all the same.
+  expr <- pl_rscript(c(
+    "options(error = quote(base::q(save = 'no', status = 0)))",
+    on("expr.html"), "x <- 1 + 'a'"
+  ))
+  expect_equal(expr$status, 0L)
+  expect_true(says("expr.html", '"failed":true'))
+  expect_true(says("expr.html", "non-numeric argument"))
+
+  # A `.Last()` of the script's own takes the place of the audit's, and the
+  # words of the error were seen before in a try().
+  own <- pl_rscript(c(
+    ".Last <- function() invisible(NULL)",
+    on("own.html"),
+    "f <- function() stop('same words')",
+    "r <- try(f(), silent = TRUE)",
+    "f()"
+  ))
+  expect_equal(own$status, 1L)
+  expect_true(says("own.html", '"failed":true'))
+  expect_true(says("own.html", "same words"))
+
+  # The same `.Last()` in a script that reaches its end.
+  fine <- pl_rscript(c(
+    ".Last <- function() invisible(NULL)",
+    on("fine.html"), "r <- try(stop('handled'), silent = TRUE)", step
+  ))
+  expect_equal(fine$status, 0L)
+  expect_true(says("fine.html", '"failed":false'))
+  expect_false(says("fine.html", '"code":"error"'))
+
+  # A script that ends the session with a status other than 0 says it failed.
+  status <- pl_rscript(c(
+    on("status.html"), step, "if (nrow(d) < 5) quit(save = 'no', status = 3)"
+  ))
+  expect_equal(status$status, 3L)
+  expect_true(says("status.html", '"failed":true'))
+  expect_true(says("status.html", "The script ended the session with status 3."))
+  expect_true(says("status.html", '"status":3'))
+  expect_false(says("status.html", "Error: The script"))
+
+  # One that ends it with 0 did not, even without `.Last()` being run.
+  left <- pl_rscript(c(
+    on("left.html"), step, "quit(save = 'no', status = 0, runLast = FALSE)", "never <- 1"
+  ))
+  expect_equal(left$status, 0L)
+  expect_true(says("left.html", '"failed":false'))
+
+  # An error option that lets the script carry on: the run ends well, and the
+  # error that nothing handled is reported.
+  carry <- pl_rscript(c(
+    "options(error = expression(NULL))",
+    on("carry.html"), "stop('skipped words')", step
+  ))
+  expect_equal(carry$status, 0L)
+  expect_true(says("carry.html", '"failed":false'))
+  expect_true(says("carry.html", '"code":"error_caught"'))
+  expect_true(says("carry.html", "skipped words"))
+
+  # audit_on() where no handler for the session can be registered: a halt is
+  # still told from an ending by `.Last()`.
+  inner <- pl_rscript(c(
+    sprintf("suppressMessages(%s)", on("inner.html")), step, "stop('inner words')"
+  ))
+  expect_equal(inner$status, 1L)
+  expect_true(says("inner.html", '"failed":true'))
+  expect_true(says("inner.html", "inner words"))
+
+  # The report goes where it was asked for when the script moves elsewhere,
+  # and the handlers of the session are as the script left them.
+  tidy <- pl_rscript(c(
+    sprintf("setwd('%s')", dir),
+    "globalCallingHandlers(error = function(e) NULL)",
+    "tidyaudit::audit_on(report = 'here.html', quiet = TRUE)",
+    step,
+    "setwd('sub')",
+    "tidyaudit::audit_off()",
+    "cat('handlers left:', length(globalCallingHandlers()), '\\n')"
+  ))
+  expect_equal(tidy$status, 0L)
+  expect_true(file.exists(report("here.html")))
+  expect_false(file.exists(file.path(dir, "sub", "here.html")))
+  expect_true(any(grepl("handlers left: 1", tidy$output, fixed = TRUE)))
+})
+
+test_that("a session that ends inside an audited script still leaves its audit", {
+  skip_on_cran()
+  skip_if_not_installed("jsonlite")
+  if (!is.null(asNamespace("tidyaudit")$.__DEVTOOLS__)) skip_if_not_installed("pkgload")
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  report <- function(name) file.path(dir, name)
+  says <- function(name, text) {
+    file.exists(report(name)) &&
+      grepl(text, paste(readLines(report(name), warn = FALSE), collapse = "\n"), fixed = TRUE)
+  }
+  script <- function(name, lines) {
+    writeLines(lines, file.path(dir, name))
+    file.path(dir, name)
+  }
+  quits <- "options(error = function() quit(save = 'no', status = 1))"
+  step <- "d <- dplyr::filter(data.frame(k = 1:3), k > 1)"
+  pipeline <- function(path, name) {
+    sprintf("tidyaudit::audit_pipeline('%s', report = '%s', quiet = TRUE)", path, report(name))
+  }
+
+  # audit_pipeline() never gets to finish: the error option ends the session.
+  steps <- script("steps.R", c(step, "stop('inside words')"))
+  run <- pl_rscript(c(quits, pipeline(steps, "steps.html")))
+  expect_equal(run$status, 1L)
+  expect_true(says("steps.html", '"failed":true'))
+  expect_true(says("steps.html", "inside words"))
+
+  # Nor does source(), for a script that audits itself.
+  tagged <- script("tagged.R", c(
+    sprintf("tidyaudit::audit_on(report = '%s', quiet = TRUE)", report("tagged.html")),
+    step, "stop('sourced words')"
+  ))
+  run <- pl_rscript(c(quits, sprintf("source('%s')", tagged)))
+  expect_equal(run$status, 1L)
+  expect_true(says("tagged.html", '"failed":true'))
+  expect_true(says("tagged.html", "sourced words"))
+
+  # A script that ends the session on purpose, with nothing wrong, after an
+  # error in a script it sourced and handled.
+  script("child.R", c("x <- 1", "stop('child words')"))
+  early <- script("early.R", c(
+    step,
+    sprintf("{ tryCatch(source('%s'), error = function(e) NULL); quit(save = 'no', status = 0) }",
+            file.path(dir, "child.R")),
+    "never <- 1"
+  ))
+  run <- pl_rscript(pipeline(early, "early.html"))
+  expect_equal(run$status, 0L)
+  expect_true(says("early.html", '"failed":false'))
+  expect_true(says("early.html", '"code":"error_caught"'))
+  expect_true(says("early.html", "child words"))
+
+  # One that ends it with a status other than 0.
+  bad <- script("bad.R", c(step, "quit(save = 'no', status = 2)"))
+  run <- pl_rscript(pipeline(bad, "bad.html"))
+  expect_equal(run$status, 2L)
+  expect_true(says("bad.html", '"failed":true'))
+  expect_true(says("bad.html", "status 2"))
 })

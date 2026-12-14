@@ -880,7 +880,7 @@ function renderOverview() {
   var h = '';
   if (meta.failed) {
     var stop = meta.error || {};
-    h += '<div class="banner card">' + sevDot('high') + '<div><b>The pipeline stopped with an error' + (stop.where ? ' at ' + esc(stop.where) : '') + '.</b> Everything up to that point is shown.' + (stop.message ? '<div class="mono" style="margin-top:4px">' + esc(stop.message) + '</div>' : '') + '</div></div>';
+    h += '<div class="banner card">' + sevDot('high') + '<div><b>' + (stop.status != null ? 'The script ended the session' : 'The pipeline stopped with an error') + (stop.where ? ' at ' + esc(stop.where) : '') + '.</b> Everything up to that point is shown.' + (stop.message ? '<div class="mono" style="margin-top:4px">' + esc(stop.message) + '</div>' : '') + '</div></div>';
   }
   h += '<div class="section"><div class="tiles">' +
     tile(fInt(scripts.length), scripts.length === 1 ? 'script' : 'scripts', fInt(stmts.length) + ' statements') +
@@ -1036,7 +1036,7 @@ function setTab(t) {
 }
 function init() {
   $('title').textContent = 'Pipeline audit: ' + (meta.name || '');
-  $('subtitle').textContent = (meta.created || '') + ' · tidyaudit ' + (meta.version || '') + (meta.failed ? ' · stopped with an error' : '');
+  $('subtitle').textContent = (meta.created || '') + ' · tidyaudit ' + (meta.version || '') + (meta.failed ? ((meta.error || {}).status != null ? ' · ended with status ' + meta.error.status : ' · stopped with an error') : '');
   var nt = nodes.filter(function (n) { return n.name && !n.nested_in; }).length;
   $('tabs').innerHTML = [['overview', 'Overview', flags.length ? flags.length + ' flags' : ''], ['pipeline', 'Pipeline', ''], ['tables', 'Tables', nt], ['steps', 'Code', stmts.length]].map(function (t) {
     return '<button class="tab" role="tab" data-tab="' + t[0] + '">' + t[1] + (t[2] !== '' ? '<span class="n">' + t[2] + '</span>' : '') + '</button>';

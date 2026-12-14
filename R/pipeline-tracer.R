@@ -54,6 +54,11 @@
   s$unwinding  <- character()
   s$fault      <- NULL
   s$failed     <- FALSE
+  # How the session is ending, when it ends with the audit still running: the
+  # status the script called quit() with, and the message of an error that
+  # nothing handled (kept only where R reports statements as they complete).
+  s$exit       <- NULL
+  s$top_error  <- NULL
   # Parent id -> ids of the nodes built from it, kept as nodes are added.
   s$children   <- new.env(hash = TRUE, parent = emptyenv())
   # Calls that returned a table which is not a data frame (a database query,
@@ -368,14 +373,31 @@
     return(.pl_missing)
   }
   if (is.call(expr)) {
-    literal <- !length(all.vars(expr)) &&
-      all(all.names(expr) %in% c("c", "list", "-", ":"))
-    if (literal) {
+    if (.pl_is_literal(expr)) {
       return(tryCatch(eval(expr, baseenv()), error = function(e) .pl_missing))
     }
     return(.pl_missing)
   }
   expr
+}
+
+# TRUE for constants as the parser writes them, combined with c(), list(), `-`
+# and `:` and nothing else. A value that was put into a call afterwards (by
+# do.call() or bquote(), say) does not count: an object with a class could
+# hand c() over to a method of the user's.
+.pl_is_literal <- function(expr) {
+  if (missing(expr)) return(FALSE)
+  if (!is.call(expr)) {
+    return(is.null(expr) ||
+             (is.atomic(expr) && length(expr) == 1L && is.null(attributes(expr))))
+  }
+  head <- expr[[1L]]
+  if (!is.symbol(head) || !as.character(head) %in% c("c", "list", "-", ":")) return(FALSE)
+  for (i in seq_along(expr)[-1L]) {
+    arg <- expr[[i]]
+    if (missing(arg) || !.pl_is_literal(arg)) return(FALSE)
+  }
+  TRUE
 }
 
 # The file a reader or writer was pointed at. Several base functions replace
@@ -384,7 +406,21 @@
 # a constant or a variable, and put together again only if nothing but base
 # path functions and plain values are involved (pipeline-pure.R). A path the
 # user's own function builds is left unknown rather than built twice.
+#
+# Not every reader is pointed at a file. Some are handed the data itself
+# (`text = `, a string of several lines, `I()`), others a command whose output
+# they read (`cmd = `). Those come back as a `tidyaudit_source` marker, or as
+# the value they are, and .pl_path_info() gives each a placeholder: what a
+# reader was handed is never recorded as if it were the name of a file.
 .pl_io_path <- function(rec, spec, frame, orig) {
+  if (identical(spec$class, "read")) {
+    given <- function(arg) {
+      (arg %in% names(formals(orig)) && !is.null(.pl_frame_get(frame, arg))) ||
+        !is.null(.pl_arg_expr(rec, orig, arg))
+    }
+    if (given("text")) return(.pl_not_file("inline"))
+    if (given("cmd")) return(.pl_not_file("command"))
+  }
   path <- .pl_frame_get(frame, spec$path)
   if (is.character(path) && length(path) == 1L) return(path)
   expr <- .pl_arg_expr(rec, orig, spec$path)
@@ -398,6 +434,9 @@
   }
   if (is.character(val) && length(val) == 1L) val else path
 }
+
+# Stands for an input that is not a file: "inline" or "command".
+.pl_not_file <- function(kind) structure(list(kind = kind), class = "tidyaudit_source")
 
 # Unevaluated `...` of a finished call, as a list of expressions. A trailing
 # comma, as in `filter(d, x > 1, )`, leaves an empty argument that the verbs
@@ -1213,11 +1252,30 @@
 
 # -- Input / output -----------------------------------------------------------
 
+# What a reader or writer was pointed at, as the audit records it.
+#
+# Only a file path or a URL names something that can be recognised when it
+# comes up again, and only those get a `key`. Data handed over in the call, a
+# connection, the console: each is a source of its own, with no key and a
+# placeholder to show. Their content is never kept, and two of them are never
+# taken for the same file because they happen to be the same kind of thing.
 .pl_path_info <- function(path) {
-  if (!is.character(path) || length(path) != 1L || is.na(path)) {
-    lab <- paste0("<", class(path)[[1L]], ">")
-    return(list(key = lab, display = lab, kind = "other"))
+  other <- function(display, kind = "other") list(key = NULL, display = display, kind = kind)
+  if (inherits(path, "tidyaudit_source")) {
+    return(other(if (identical(path$kind, "command")) "<command>" else "<inline data>",
+                 path$kind))
   }
+  # readr and its relatives read `I()`, raw bytes and any text holding a line
+  # break as the data itself; no file is named by text with a line break in it.
+  if (is.raw(path) || inherits(path, "AsIs") ||
+      (is.character(path) && any(grepl("[\r\n]", path)))) {
+    return(other("<inline data>", "inline"))
+  }
+  if (!is.character(path) || length(path) != 1L || is.na(path)) {
+    return(other(paste0("<", class(path)[[1L]], ">")))
+  }
+  # An empty name is how base writers are told to print.
+  if (!nzchar(path)) return(other("<console>"))
   if (grepl("^(https?|ftp|s3|gs)://", path)) {
     return(list(key = path, display = path, kind = "url"))
   }
@@ -1228,19 +1286,20 @@
 
 .pl_file <- function(s, path) {
   info <- .pl_path_info(path)
-  f <- s$files[[info$key]]
+  f <- if (is.null(info$key)) NULL else s$files[[info$key]]
   if (is.null(f)) {
-    f <- list(id = paste0("f", length(s$files) + 1L), key = info$key,
+    id <- paste0("f", length(s$files) + 1L)
+    f <- list(id = id, key = info$key %||% paste0("<", id, ">"),
               display = info$display, kind = info$kind,
               read_by = character(), written_by = character(),
               size = NA_real_, mtime = NA_character_)
   }
-  if (identical(info$kind, "file") && file.exists(info$key)) {
-    fi <- file.info(info$key)
+  if (identical(info$kind, "file") && file.exists(f$key)) {
+    fi <- file.info(f$key)
     f$size <- fi$size
     f$mtime <- format(fi$mtime, "%Y-%m-%d %H:%M:%S")
   }
-  s$files[[info$key]] <- f
+  s$files[[f$key]] <- f
   f
 }
 
@@ -1251,7 +1310,7 @@
   # Was this path an input before this write? (checked before the file record
   # is refreshed, and regardless of which script read it)
   info <- .pl_path_info(path)
-  known <- s$files[[info$key]]
+  known <- if (is.null(info$key)) NULL else s$files[[info$key]]
   overwrote <- !is.null(known) && length(known$read_by) > 0L
 
   id <- .pl_resolve(s, value, rec = rec, hint = .pl_arg_expr(rec, orig, spec$data))

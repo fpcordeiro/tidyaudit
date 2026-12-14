@@ -28,6 +28,20 @@ Capture data-frame lineage without per-step taps
   [`audit_stop()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_start.md)
   : Audit an Interactive Session
 
+## Pipeline Audit (experimental)
+
+Audit unmodified scripts: pipeline graph, statistics at every step, red
+flags
+
+- [`print(`*`<pipeline_audit>`*`)`](https://fpcordeiro.github.io/tidyaudit/reference/audit_pipeline.md)
+  [`audit_pipeline()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_pipeline.md)
+  : Audit a Data Pipeline Without Changing It
+- [`audit_on()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_on.md)
+  [`audit_off()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_on.md)
+  : Audit a Script From the Inside
+- [`audit_last()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_last.md)
+  : Retrieve the Most Recent Pipeline Audit
+
 ## Operation-Aware Taps
 
 Pipeline taps with enriched diagnostics

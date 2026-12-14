@@ -52,6 +52,12 @@
   accepts `na_matches`. Join taps honor that setting when computing
   match rates and statistics.
 - Filter diagnostics and taps support `.by` and `.preserve`.
+- [`validate_join()`](https://fpcordeiro.github.io/tidyaudit/reference/validate_join.md),
+  [`validate_primary_keys()`](https://fpcordeiro.github.io/tidyaudit/reference/validate_primary_keys.md),
+  [`compare_tables()`](https://fpcordeiro.github.io/tidyaudit/reference/compare_tables.md)
+  and the join taps count repeated keys from the grouping itself. Tables
+  with many distinct keys are checked several times faster, with the
+  same results.
 
 #### Bug fixes
 

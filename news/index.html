@@ -59,6 +59,8 @@
 <li>
 <code><a href="../reference/validate_join.html">validate_join()</a></code> accepts <code>na_matches</code>. Join taps honor that setting when computing match rates and statistics.</li>
 <li>Filter diagnostics and taps support <code>.by</code> and <code>.preserve</code>.</li>
+<li>
+<code><a href="../reference/validate_join.html">validate_join()</a></code>, <code><a href="../reference/validate_primary_keys.html">validate_primary_keys()</a></code>, <code><a href="../reference/compare_tables.html">compare_tables()</a></code> and the join taps count repeated keys from the grouping itself. Tables with many distinct keys are checked several times faster, with the same results.</li>
 </ul></div>
 <div class="section level4">
 <h4 id="bug-fixes-0-3-0">Bug fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-0-3-0"></a></h4>

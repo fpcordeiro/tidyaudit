@@ -17,13 +17,17 @@ audit_export(.trail, file = NULL)
 
   An
   [`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md)
-  object.
+  object, or the `pipeline_audit` returned by
+  [`audit_pipeline()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_pipeline.md),
+  which is written as a pipeline report instead.
 
 - file:
 
   Path to the output `.html` file. If `NULL` (the default), writes to a
   temporary file and opens it in the default browser via
-  [`utils::browseURL()`](https://rdrr.io/r/utils/browseURL.html).
+  [`utils::browseURL()`](https://rdrr.io/r/utils/browseURL.html). The
+  report of a pipeline audit is not written over one of the scripts that
+  ran or over a file the pipeline read or wrote.
 
 ## Value
 

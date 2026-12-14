@@ -58,13 +58,16 @@ it. Open it in any browser.</p>
 
 
 <dl><dt id="arg--trail">.trail<a class="anchor" aria-label="anchor" href="#arg--trail"></a></dt>
-<dd><p>An <code><a href="audit_trail.html">audit_trail()</a></code> object.</p></dd>
+<dd><p>An <code><a href="audit_trail.html">audit_trail()</a></code> object, or the <code>pipeline_audit</code> returned
+by <code><a href="audit_pipeline.html">audit_pipeline()</a></code>, which is written as a pipeline report instead.</p></dd>
 
 
 <dt id="arg-file">file<a class="anchor" aria-label="anchor" href="#arg-file"></a></dt>
 <dd><p>Path to the output <code>.html</code> file. If <code>NULL</code>
 (the default), writes to a temporary file and opens it in the default
-browser via <code><a href="https://rdrr.io/r/utils/browseURL.html" class="external-link">utils::browseURL()</a></code>.</p></dd>
+browser via <code><a href="https://rdrr.io/r/utils/browseURL.html" class="external-link">utils::browseURL()</a></code>. The report of a pipeline audit is not
+written over one of the scripts that ran or over a file the pipeline read
+or wrote.</p></dd>
 
 </dl></div>
     <div class="section level2">

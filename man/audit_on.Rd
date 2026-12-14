@@ -30,9 +30,17 @@ written otherwise.}
 
 \item{quiet}{Logical. If \code{TRUE}, do not print the summary when finished.}
 
-\item{values}{Logical. If \code{TRUE} (the default) the audit records some data
-values: the most frequent categories of text columns and examples of
-unmatched join keys. Set to \code{FALSE} to record metadata only.}
+\item{values}{Logical. If \code{TRUE} (the default) the audit records values
+from the data: the smallest and largest value, the quartiles and the
+total of each column, the most frequent categories of text columns,
+examples of unmatched join keys, and what warnings and errors say. Set to
+\code{FALSE} for an audit that records no value from the data: no cell, no
+minimum, maximum, mean, total or quartile, no category, no example and no
+message text. What remains are names, types, and counts and shares of
+rows. Findings that would quote a value are then stated without it, and
+the checks that compare totals or means are skipped. Column names are
+always recorded, including names that a step such as \code{pivot_wider()}
+makes out of values.}
 
 \item{keys}{Optional named list giving the columns that should identify
 the rows of a table, by the name the table has in the script, e.g.
@@ -72,7 +80,8 @@ line by line at the console.
 \details{
 Without an explicit \code{audit_off()}, the audit finishes when the sourced file
 ends or when the \code{Rscript} session exits. At the console, call
-\code{audit_off()} to finish.
+\code{audit_off()} to finish. A script that stops with an error leaves an audit
+as well, marked as failed.
 
 Under \code{Rscript} there is no browser to open, so pass \code{report} to say where
 the HTML file should go.

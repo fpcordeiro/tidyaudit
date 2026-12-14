@@ -28,6 +28,8 @@
 .pl$tags     <- new.env(parent = emptyenv())
 .pl$last     <- NULL
 .pl$attaching <- 0L
+# NULL, or the constants a deparsed call may show (see .pl_deparse()).
+.pl$literals <- NULL
 
 .pl_shim_name <- "tidyaudit:shims"
 
@@ -319,6 +321,9 @@
   assign("::", .pl_double_colon, envir = env)
   assign("source", .pl_source, envir = env)
   .pl$shim_env <- env
+  # Under Rscript the environment also tells how the session ends; see
+  # .pl_last().
+  if (isTRUE(.pl$session$watch_exit)) .pl_watch_exit()
   invisible(env)
 }
 

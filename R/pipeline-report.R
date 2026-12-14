@@ -26,6 +26,8 @@
     st$bound_before <- NULL
     st$seq0 <- NULL
     st$t0 <- NULL
+    st$error_at <- NULL
+    st$literals <- NULL
     # A statement keeps only the nodes that survived.
     st$nodes <- intersect(st$nodes, node_ids)
     st
@@ -62,6 +64,7 @@
     values = isTRUE(s$opts$values),
     keys = s$opts$keys,
     failed = isTRUE(s$failed),
+    error = NULL,
     foreign = s$foreign,
     foreign_n = s$foreign_n,
     displaced = s$displaced
@@ -70,10 +73,11 @@
   # user the rest of the audit.
   guard <- function(what, expr, otherwise = NULL) {
     tryCatch(expr, error = function(e) {
-      result$notes <<- c(result$notes, paste0(what, " failed: ", conditionMessage(e)))
+      result$notes <<- c(result$notes, .pl_note_text(s, paste0(what, " failed"), e))
       otherwise
     })
   }
+  if (isTRUE(s$failed)) result$error <- guard("locating the error", .pl_stopped_at(result, s$fault))
   if (!is.null(s$baseline)) {
     result$drift <- guard("comparison with the earlier run", .pl_drift(result, s$baseline))
   }
@@ -90,6 +94,20 @@
   result$examined <- guard("area summary", .pl_examined(result), list())
   result$coverage <- guard("coverage summary", .pl_coverage(result), list())
   structure(result, class = "pipeline_audit")
+}
+
+# Where a failed run stopped and what stopped it: the innermost statement the
+# error was seen in, or the script when no statement of it ever ran.
+.pl_stopped_at <- function(x, fault) {
+  message <- fault$message %||% "Stopped before completing."
+  where <- ""
+  if (!is.null(fault$stmt)) {
+    where <- .pl_stmt_where(x, x$statements[[fault$stmt]])
+  } else if (!is.null(fault$script)) {
+    where <- x$scripts[[fault$script]]$name %||% ""
+    if (startsWith(where, "<")) where <- ""
+  }
+  list(where = where, message = message, stmt = fault$stmt, script = fault$script)
 }
 
 # Human name of a node: the variable it is bound to, or its place in a chain.
@@ -170,15 +188,12 @@ print.pipeline_audit <- function(x, n = 12L, ...) {
   cost <- .pl_fmt_secs(x$overhead)
   cli::cli_text("Ran in {ran} (audit overhead {cost})")
   if (isTRUE(x$failed)) {
-    failed <- Filter(function(st) !is.null(st$error), x$statements)
-    if (length(failed)) {
-      st <- failed[[length(failed)]]
-      where <- .pl_stmt_where(x, st)
-      if (nzchar(where)) {
-        cli::cli_alert_danger("Stopped at {where}: {st$error}")
-      } else {
-        cli::cli_alert_danger("Stopped: {st$error}")
-      }
+    where <- x$error$where %||% ""
+    why <- x$error$message %||% "Stopped before completing."
+    if (nzchar(where)) {
+      cli::cli_alert_danger("Stopped at {where}: {why}")
+    } else {
+      cli::cli_alert_danger("Stopped: {why}")
     }
   }
 
@@ -242,7 +257,7 @@ print.pipeline_audit <- function(x, n = 12L, ...) {
     meta = list(
       name = x$name, mode = x$mode, created = stamp(x$created),
       duration = x$duration, overhead = x$overhead, failed = isTRUE(x$failed),
-      values = isTRUE(x$values),
+      error = x$error, values = isTRUE(x$values),
       version = as.character(utils::packageVersion("tidyaudit")),
       r = R.version.string
     ),

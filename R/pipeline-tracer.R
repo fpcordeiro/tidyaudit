@@ -49,6 +49,20 @@
   s$paused     <- FALSE
   s$overhead   <- 0
   s$notes      <- character()
+  # Parent id -> ids of the nodes built from it, kept as nodes are added.
+  s$children   <- new.env(hash = TRUE, parent = emptyenv())
+  # Calls that returned a table which is not a data frame (a database query,
+  # an arrow or dtplyr object), and statements during which something masked
+  # the shims: both are gaps the report has to own up to.
+  s$foreign    <- list()
+  s$foreign_n  <- 0L
+  s$displaced  <- list()
+  # Console messages: off unless asked for, with the state they carry from
+  # one statement to the next.
+  s$messages   <- FALSE
+  s$say        <- list(seen = list(), written = list(),
+                       code = list(seeded = FALSE, told = FALSE),
+                       foreign_told = FALSE)
   s
 }
 
@@ -96,7 +110,27 @@
   rec <- s$stack[[i]]
   # Anything above the matched record exited without its hook; drop it.
   s$stack <- s$stack[seq_len(i - 1L)]
-  if (inherits(value, "tidyaudit_missing")) return(invisible(NULL))
+  if (inherits(value, "tidyaudit_missing")) {
+    .pl_abandon(s, rec$seq0)
+    return(invisible(NULL))
+  }
+
+  # A call that did not return a data frame needs nothing more: a set
+  # operation on two vectors, a reader handing back a model. One that returned
+  # some other kind of table (a database query, an arrow or dtplyr object) is
+  # counted, so the report can say those steps were not examined.
+  if (!is.data.frame(value)) {
+    kind <- .pl_specs[[key]]$class
+    if (!identical(kind, "write")) {
+      if (!identical(kind, "read") && is.object(value) && !is.atomic(value)) {
+        .pl_note_foreign(s, key, value)
+      }
+      if (i > 1L) {
+        s$stack[[i - 1L]]$child <- s$stack[[i - 1L]]$child + (.pl_now() - rec$t0)
+      }
+      return(invisible(NULL))
+    }
+  }
 
   s$paused <- TRUE
   on.exit(s$paused <- FALSE, add = TRUE)
@@ -111,6 +145,39 @@
   s$overhead <- s$overhead + (t2 - t1)
   if (i > 1L) {
     s$stack[[i - 1L]]$child <- s$stack[[i - 1L]]$child + (t2 - rec$t0)
+  }
+  invisible(NULL)
+}
+
+# A tracked call stopped before returning. The tracked calls that built its
+# inputs while it ran did complete, but their results went nowhere: they are
+# kept in the record and left out of the findings and the console messages.
+.pl_abandon <- function(s, seq0) {
+  if (s$node_seq <= seq0) return(invisible(NULL))
+  for (k in seq.int(seq0 + 1L, s$node_seq)) {
+    id <- .pl_node_id(k)
+    node <- s$nodes[[id]]
+    # Tables adopted along the way (pkg is NA) are real and stay as they are.
+    if (is.null(node) || is.na(node$pkg) || isTRUE(node$abandoned)) next
+    node$abandoned <- TRUE
+    s$nodes[[id]] <- node
+  }
+  invisible(NULL)
+}
+
+# Tables the audit cannot look inside, by the class that says what they are.
+.pl_foreign_classes <- c("tbl_lazy", "dtplyr_step", "arrow_dplyr_query",
+                         "ArrowTabular", "Dataset")
+
+.pl_note_foreign <- function(s, key, value) {
+  s$foreign_n <- s$foreign_n + 1L
+  if (length(s$foreign) < 200L) {
+    cls <- class(value)
+    hit <- .pl_foreign_classes[.pl_foreign_classes %in% cls]
+    s$foreign[[length(s$foreign) + 1L]] <- list(
+      stmt = s$stmt, op = .pl_specs[[key]]$fn,
+      class = if (length(hit)) hit[[1L]] else cls[[1L]]
+    )
   }
   invisible(NULL)
 }
@@ -774,6 +841,9 @@
   for (a in unique(fp$col_addr)) {
     assign(a, c(s$cols[[a]], id), envir = s$cols)
   }
+  for (p in unique(parents)) {
+    assign(p, c(s$children[[p]], id), envir = s$children)
+  }
 
   stmt <- s$stmts[[s$stmt]]
   stmt$nodes <- c(stmt$nodes, id)
@@ -787,6 +857,8 @@
 # Statements nest when a script sources another script, hence the stack.
 .pl_stmt_begin <- function(s, expr = NULL, code = NULL, line1 = NA_integer_,
                            line2 = NA_integer_, calls = NULL) {
+  # Nothing has run since the last statement ended, so nothing was missed.
+  if (identical(.pl$session, s)) tryCatch(.pl_reseat_shims(), error = function(e) NULL)
   s$stmt_seq <- s$stmt_seq + 1L
   id <- paste0("s", s$stmt_seq)
   s$stmts[[id]] <- list(
@@ -821,12 +893,28 @@
   .pl_keep_seed(tryCatch(.pl_scan(s), error = function(e) {
     .pl_note(s, paste0("statement scan failed: ", conditionMessage(e)))
   }))
+  .pl_keep_seed(tryCatch(.pl_after_stmt(s, id), error = function(e) {
+    .pl_note(s, paste0("statement follow-up failed: ", conditionMessage(e)))
+  }))
   s$overhead <- s$overhead + (.pl_now() - t1)
   s$paused <- was_paused
 
   s$stmt_stack <- utils::head(s$stmt_stack, -1L)
   s$stmt <- if (length(s$stmt_stack)) s$stmt_stack[[length(s$stmt_stack)]] else NULL
   invisible(id)
+}
+
+# Once a statement is reconciled: make sure the shims are still on top of the
+# search path, and say what the statement did if messages are on.
+.pl_after_stmt <- function(s, sid) {
+  if (identical(.pl$session, s)) {
+    masked <- .pl_reseat_shims()
+    if (length(masked)) {
+      s$displaced[[length(s$displaced) + 1L]] <- list(stmt = sid, masked = masked)
+    }
+  }
+  if (isTRUE(s$messages)) .pl_say(s, sid)
+  invisible(NULL)
 }
 
 # Bind variable names to nodes and adopt whatever the hooks did not see.

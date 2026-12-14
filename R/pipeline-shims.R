@@ -138,13 +138,18 @@
 })
 
 # The spec key that owns function object `fn` under `name`, or NULL. Identity
-# is checked against the namespace, so re-exports resolve to their source and
-# unrelated functions of the same name are ignored.
+# is checked against what the package provides under that name, so unrelated
+# functions of the same name are ignored.
 .pl_owner <- function(name, fn) {
   for (key in .pl_by_name[[name]]) {
     pkg <- .pl_specs[[key]]$pkg
     if (!isNamespaceLoaded(pkg)) next
     orig <- get0(name, envir = asNamespace(pkg), inherits = FALSE)
+    # A function the package re-exports is not defined in its namespace:
+    # dplyr's union(), intersect() and setdiff() come from generics.
+    if (is.null(orig)) {
+      orig <- tryCatch(getExportedValue(pkg, name), error = function(e) NULL)
+    }
     if (!is.null(orig) && identical(orig, fn)) return(key)
   }
   NULL
@@ -245,7 +250,7 @@
 # The instrumented stand-in for `val` if it is a function we follow.
 .pl_stand_in <- function(name, val) {
   if (is.null(.pl$session)) return(val)
-  if (name %in% .pl_attachers && identical(val, get(name, envir = baseenv()))) {
+  if (name %in% .pl_attachers && .pl_is_attacher(name, val)) {
     return(.pl_attacher_for(name, val))
   }
   key <- .pl_owner(name, val)
@@ -257,6 +262,16 @@
 # and R prints exactly the masking messages it would have printed. They are
 # put back on top afterwards.
 .pl_attachers <- c("library", "require")
+
+# The conflicted package puts its own library() and require() in front of
+# base's. They re-attach conflicted's environment at the top of the search
+# path when they finish, so the shims have to go back on top after them too.
+.pl_is_attacher <- function(name, fn) {
+  if (identical(fn, get(name, envir = baseenv()))) return(TRUE)
+  if (!is.function(fn) || is.primitive(fn)) return(FALSE)
+  home <- tryCatch(environmentName(topenv(environment(fn))), error = function(e) "")
+  identical(home, "conflicted")
+}
 
 .pl_attacher_for <- function(name, fn) {
   key <- paste0("base::", name)
@@ -318,6 +333,32 @@
     }
   }, error = function(e) NULL)
   invisible(NULL)
+}
+
+# Anything can attach an environment in front of the shims once they are in
+# place: attach(), devtools::load_all(), a package that manages the search
+# path. Tracked names it defines would then be called without being seen. The
+# shims are therefore put back on top at every statement boundary. Returns the
+# tracked names that were masked in the meantime, so that the gap can be
+# reported; character(0) when nothing was hidden.
+.pl_reseat_shims <- function() {
+  if (is.null(.pl$session) || .pl$attaching > 0L) return(character())
+  path <- search()
+  pos <- match(.pl_shim_name, path)
+  if (identical(pos, 2L)) return(character())
+  masked <- character()
+  if (is.na(pos)) {
+    # Detached altogether: nothing was being followed.
+    masked <- "every tracked function"
+  } else {
+    tracked <- names(.pl_by_name)
+    for (k in seq.int(2L, pos - 1L)) {
+      masked <- c(masked, intersect(tracked, ls(pos.to.env(k), all.names = TRUE)))
+    }
+  }
+  .pl_detach_shims()
+  .pl_attach_shims()
+  unique(masked)
 }
 
 .pl_tracked_pkgs <- function() {

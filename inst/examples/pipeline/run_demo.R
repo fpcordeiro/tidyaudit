@@ -17,6 +17,8 @@ audit <- tidyaudit::audit_pipeline(
   name = "orders pipeline (demo)",
   # What should identify the rows of each table, by its name in the scripts.
   keys = list(customers = "customer_id", orders = "order_id", regions = "state"),
+  # Report while the scripts run: one line per join and filter, plus findings.
+  messages = TRUE,
   report = file.path(demo_dir, "pipeline-audit.html")
 )
 setwd(old_wd)

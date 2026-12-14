@@ -66,6 +66,13 @@
 #'   object returned then, or the path of one saved with [saveRDS()]. Tables
 #'   are compared by name with that run, and changes in columns, types, row
 #'   counts, categories and missing values are flagged.
+#' @param messages Logical. If `TRUE`, the audit reports as the code runs:
+#'   after each statement it prints one line for every join and every filter,
+#'   and one for anything else that raised a finding of high or medium
+#'   severity. Steps with nothing to report stay silent. The lines come from
+#'   the same rules as the report. For `audit_on()`, the default `NULL` means
+#'   `TRUE` when statements are typed at the console of an interactive
+#'   session and `FALSE` when a script is run.
 #' @param ... Advanced options overriding the profiling defaults, e.g.
 #'   `sample_above = 1e6` or `max_stmt_nodes = 500`.
 #'
@@ -97,7 +104,8 @@
 audit_pipeline <- function(scripts, name = NULL, report = NULL,
                            open = interactive(), env = NULL, chdir = FALSE,
                            echo = FALSE, quiet = FALSE, values = TRUE,
-                           keys = NULL, baseline = NULL, ...) {
+                           keys = NULL, baseline = NULL, messages = FALSE,
+                           ...) {
   code <- substitute(scripts)
   block <- is.call(code) && identical(code[[1L]], quote(`{`))
   if (block) {
@@ -119,6 +127,7 @@ audit_pipeline <- function(scripts, name = NULL, report = NULL,
     cli::cli_abort("{.arg env} must be an environment or {.val NULL}.")
   }
   .pl_check_report(report, scripts)
+  messages <- .pl_messages(messages)
   if (is.null(name)) {
     name <- if (block) "code block" else {
       paste0(paste(utils::head(basename(scripts), 3L), collapse = " + "),
@@ -132,6 +141,7 @@ audit_pipeline <- function(scripts, name = NULL, report = NULL,
   s$report <- report
   s$open <- open
   s$quiet <- quiet
+  s$messages <- messages
   # A failing pipeline still yields a report of everything up to the error,
   # and the error itself then surfaces unchanged.
   finished <- FALSE
@@ -167,6 +177,12 @@ audit_pipeline <- function(scripts, name = NULL, report = NULL,
 #' Under `Rscript` there is no browser to open, so pass `report` to say where
 #' the HTML file should go.
 #'
+#' Typed at the console, `audit_on()` also reports as you work: each join and
+#' each filter you run prints one line saying what it did to the rows, and
+#' anything else that raises a finding says so. Use `messages = FALSE` to
+#' keep the console quiet, and `open = FALSE` if no report should open when
+#' the audit ends.
+#'
 #' @inheritParams audit_pipeline
 #'
 #' @returns `audit_on()` returns `NULL` invisibly. `audit_off()` returns the
@@ -186,12 +202,15 @@ audit_pipeline <- function(scripts, name = NULL, report = NULL,
 #' @export
 audit_on <- function(name = NULL, report = NULL, open = interactive(),
                      quiet = FALSE, values = TRUE, keys = NULL,
-                     baseline = NULL, ...) {
+                     baseline = NULL, messages = NULL, ...) {
   env <- parent.frame()
   frame <- .pl_source_frame()
   file <- if (is.null(frame)) .pl_rscript_file() else .pl_source_file(frame)
   if (is.null(name)) name <- if (is.null(file)) "session" else basename(file)
   .pl_check_report(report, file)
+  # Typed at the console, as opposed to written in a script that is being run.
+  console <- is.null(frame) && interactive()
+  messages <- .pl_messages(messages, console = console)
 
   s <- .pl_start(name, mode = "tags", env = env,
                  opts = .pl_opts(values = values, keys = keys, ...),
@@ -199,6 +218,12 @@ audit_on <- function(name = NULL, report = NULL, open = interactive(),
   s$report <- report
   s$open <- open
   s$quiet <- quiet
+  s$messages <- messages
+  if (console && messages && !isTRUE(quiet)) {
+    cli::cli_alert_info(
+      "Auditing this session. Joins, filters and findings are reported as you go; {.fn audit_off} ends the audit."
+    )
+  }
 
   taken <- !is.null(frame) && .pl_takeover(s, frame, file)
   if (!taken) {
@@ -628,8 +653,10 @@ audit_last <- function() .pl$last
     if (!is.null(sid)) {
       .pl_stmt_end(s, expr)
       stmt <- s$stmts[[sid]]
-      # Statements that touched no data frame are not worth listing.
-      if (!length(stmt$nodes) && !length(stmt$assigned)) {
+      # Statements that touched no data frame are not worth listing, unless
+      # the checks on code need them (a seed being set, for one).
+      if (!length(stmt$nodes) && !length(stmt$assigned) &&
+          !.pl_code_matters(stmt$code)) {
         rm(list = sid, envir = s$stmts)
       }
     }

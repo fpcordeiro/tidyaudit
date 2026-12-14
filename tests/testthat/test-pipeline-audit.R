@@ -738,3 +738,22 @@ test_that("a tagged script can ask for messages", {
   expect_match(line, "\\.R:3 ")
   expect_match(line, "1 because the condition was NA", fixed = TRUE)
 })
+
+test_that("a tracked name that nothing defines fails as it does without the audit", {
+  skip_if("package:vroom" %in% search())
+  plain <- function(expr) {
+    tryCatch(eval(expr, pl_env()), error = function(e) conditionMessage(e))
+  }
+  env <- pl_env()
+  path <- pl_script(c(
+    "as_variable <- tryCatch(vroom_write, error = function(e) conditionMessage(e))",
+    "as_call <- tryCatch(vroom_write(1), error = function(e) conditionMessage(e))",
+    "d <- dplyr::filter(data.frame(v = 1:3), v > 1)"
+  ))
+  on.exit(unlink(path), add = TRUE)
+  audit <- suppressMessages(audit_pipeline(path, env = env, open = FALSE, quiet = TRUE))
+  expect_identical(env$as_variable, plain(quote(vroom_write)))
+  expect_identical(env$as_call, plain(quote(vroom_write(1))))
+  expect_equal(pl_named(audit, "d")$op, "filter")
+  expect_true(pl_clean())
+})

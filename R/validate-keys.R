@@ -21,8 +21,16 @@
   } else {
     # across() would reject otherwise valid key names such as "..1".
     names(key_data) <- paste0("key", seq_along(key_data))
-    counts <- dplyr::count(key_data, dplyr::across(dplyr::everything()),
-                           name = count_name, .drop = TRUE)
+    # The grouping already holds the rows of every group. Counting with
+    # count() would evaluate n() once per key, and group_size() would
+    # dispatch once per key; both dominate the cost of a table with many
+    # distinct keys.
+    grouped <- dplyr::group_by(key_data, dplyr::across(dplyr::everything()),
+                               .drop = TRUE)
+    counts <- dplyr::group_keys(grouped)
+    counts[[count_name]] <- lengths(unclass(dplyr::group_rows(grouped)),
+                                    use.names = FALSE)
+    counts <- dplyr::dplyr_reconstruct(counts, key_data)
     names(counts) <- c(names(unique_keys), count_name)
   }
   duplicates <- counts[counts[[count_name]] > 1L, , drop = FALSE]

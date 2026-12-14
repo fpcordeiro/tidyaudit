@@ -235,3 +235,19 @@ test_that("grouping for counts preserves names with special meanings in dplyr", 
   expect_identical(duplicates[1:2], d[1L, ])
   expect_identical(duplicates$n, 2L)
 })
+
+test_that("repeated keys are counted as dplyr::count() counts them", {
+  df <- data.frame(
+    i = c(2L, 1L, 2L, NA, NA, 3L, 1L),
+    f = factor(c("b", "a", "b", NA, NA, "a", "a"), levels = c("a", "unused", "b")),
+    d = as.Date("2024-01-01") + c(1, 0, 1, NA, NA, 2, 0)
+  )
+  for (data in list(df, dplyr::as_tibble(df))) {
+    for (keys in list("i", "f", c("f", "i"), c("d", "i", "f"))) {
+      counted <- dplyr::count(data[keys], dplyr::across(dplyr::everything()), name = "n")
+      pk <- suppressWarnings(validate_primary_keys(data, keys))
+      expect_identical(pk$duplicate_keys, counted[counted$n > 1L, , drop = FALSE])
+      expect_identical(pk$n_duplicate_keys, sum(counted$n > 1L))
+    }
+  }
+})

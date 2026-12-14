@@ -34,6 +34,9 @@
 * `validate_join()` accepts `na_matches`. Join taps honor that setting
   when computing match rates and statistics.
 * Filter diagnostics and taps support `.by` and `.preserve`.
+* `validate_join()`, `validate_primary_keys()`, `compare_tables()` and the
+  join taps count repeated keys from the grouping itself. Tables with many
+  distinct keys are checked several times faster, with the same results.
 
 ### Bug fixes
 

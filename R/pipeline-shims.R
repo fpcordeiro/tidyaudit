@@ -227,7 +227,11 @@
 # What `name` would resolve to without the shims, instrumented if tracked.
 .pl_lookup <- function(name, env) {
   from <- parent.env(env)
-  val <- get0(name, envir = from, inherits = TRUE)
+  val <- get0(name, envir = from, inherits = TRUE, ifnotfound = .pl_missing)
+  if (inherits(val, "tidyaudit_missing")) {
+    # Whatever defined the name when the shims went up is gone since.
+    stop(sprintf("object '%s' not found", name), call. = FALSE)
+  }
   if (!is.function(val)) {
     # A variable shadows the function. Calls skip non-functions, so answer
     # with the function a call would reach; a plain variable reference never
@@ -301,7 +305,12 @@
   # attach() only does for NULL; the bindings are then defined in place.
   attach_fn <- get("attach", envir = baseenv())
   env <- attach_fn(NULL, pos = 2L, name = .pl_shim_name, warn.conflicts = FALSE)
+  rest <- parent.env(env)
   for (name in c(names(.pl_by_name), .pl_attachers)) {
+    # A name nothing on the search path defines gets no stand-in, so that a
+    # reference to it fails exactly as it does without the audit. The shims
+    # are rebuilt whenever a package is attached, which is when that changes.
+    if (!exists(name, envir = rest, inherits = TRUE)) next
     local({
       nm <- name
       makeActiveBinding(nm, function() .pl_lookup(nm, env), env)

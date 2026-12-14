@@ -304,23 +304,38 @@
   }
   by_expr <- tryCatch(substitute(.by, frame), error = function(e) NULL)
   if (!is.null(by_expr) && !identical(by_expr, quote(.by))) return(diag)
-  # Reading the conditions back evaluates whatever is injected into them:
-  # `!!`, `{{ }}`, the subscript of `.data[[ ]]`, and a name written with
-  # braces, which no condition should have.
+  # A name written with braces, which no condition should have, is evaluated
+  # when the conditions are read back.
   if (any(nzchar(names(exprs) %||% ""))) return(diag)
-  why <- .pl_unquoted(exprs, rec)
-  if (!is.null(why)) {
-    diag$na_unchecked <- why
+  # The conditions are first captured as they were written, which runs
+  # nothing, to see what reading them back in full would run: `!!`, `{{ }}`
+  # and the subscript of `.data[[ ]]` are evaluated at that moment.
+  quos <- .pl_capture(frame, rlang::enquos0)
+  if (is.null(quos)) return(diag)
+  quos <- quos[!vapply(quos, rlang::quo_is_missing, logical(1L))]
+  if (!length(quos) || any(nzchar(names(quos) %||% ""))) return(diag)
+  injected <- .pl_unquoted(quos)
+  if (!is.null(injected$why)) {
+    diag$na_unchecked <- injected$why
     return(diag)
   }
-  quos <- tryCatch(eval(quote(rlang::enquos(...)), frame), error = function(e) NULL)
-  if (is.null(quos) || any(nzchar(names(quos)))) return(diag)
+  if (injected$found) {
+    # What is injected is there for the taking, so now it is taken; unless a
+    # method the script defines for a basic type could get in the way.
+    if (.pl_user_methods(c(list(rec$caller), lapply(quos, rlang::quo_get_env)))) {
+      diag$na_unchecked <- "a method defined in the script"
+      return(diag)
+    }
+    quos <- .pl_capture(frame, rlang::enquos)
+    if (is.null(quos) || !length(quos) || any(nzchar(names(quos) %||% ""))) return(diag)
+  }
   # Judged as they will run: after injection, each in its own environment.
   why <- .pl_pure(unname(as.list(quos)), rec$caller, .pl_pure_fns, data = x)
   if (!isTRUE(why)) {
     diag$na_unchecked <- why
     return(diag)
   }
+  quos <- unname(as.list(quos))
   names(quos) <- paste0(".pl_p", seq_along(quos))
   res <- tryCatch(
     suppressWarnings(suppressMessages(dplyr::transmute(x, !!!quos))),
@@ -336,8 +351,10 @@
   diag$na_dropped <- sum(any_na & !any_false)
   if (diag$na_dropped > 0L) {
     px <- s$nodes[[node$parents[[1L]]]]
-    vars <- unique(unlist(lapply(seq_along(exprs), function(i) {
-      if (anyNA(preds[[i]])) all.vars(exprs[[i]]) else character()
+    # The columns each condition reads, taken from the condition as it ran:
+    # written through a helper, it reads `{{ cond }}` and names no column.
+    vars <- unique(unlist(lapply(seq_along(quos), function(i) {
+      if (anyNA(preds[[i]])) all.vars(rlang::quo_get_expr(quos[[i]])) else character()
     })))
     vars <- intersect(vars, px$col_names)
     diag$na_columns <- Filter(Negate(is.null), lapply(vars, function(v) {
@@ -346,6 +363,13 @@
     }))
   }
   diag
+}
+
+# The `...` of a finished call, captured by `capture` (rlang::enquos0() or
+# rlang::enquos()) in the frame that holds them. The function is put into the
+# call itself, so that nothing in the user's code is looked up to find it.
+.pl_capture <- function(frame, capture) {
+  tryCatch(eval(as.call(list(capture, quote(...))), frame), error = function(e) NULL)
 }
 
 .pl_diag_rows <- function(s, spec, node, inputs, value, frame = NULL) {
@@ -594,7 +618,7 @@
   text_reader <- (identical(spec$pkg, "readr") &&
                     spec$fn %in% c("read_csv", "read_csv2", "read_tsv", "read_delim")) ||
     identical(spec$pkg, "utils")
-  if (text_reader && is.character(path) && length(path) == 1L &&
+  if (text_reader && identical(.pl_path_info(path)$kind, "file") &&
       file.exists(path) && !isTRUE(diag$types_declared)) {
     raw <- tryCatch(
       suppressWarnings(suppressMessages(.pl_peek_text(spec, frame, rec, orig))),

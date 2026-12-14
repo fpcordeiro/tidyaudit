@@ -55,7 +55,8 @@
 #' @param name Optional name for the audit. Defaults to the script name(s).
 #' @param report Path of the HTML report to write. With `NULL` (the default)
 #'   the report goes to a temporary file in interactive sessions and is not
-#'   written otherwise.
+#'   written otherwise. A relative path is taken from the working directory at
+#'   the time of the call, whatever the scripts do to it afterwards.
 #' @param open Logical. Open the report in a browser when it is written.
 #' @param env Environment in which to evaluate the scripts. Defaults to a new
 #'   child of the global environment.
@@ -73,7 +74,11 @@
 #'   rows. Findings that would quote a value are then stated without it, and
 #'   the checks that compare totals or means are skipped. Column names are
 #'   always recorded, including names that a step such as `pivot_wider()`
-#'   makes out of values.
+#'   makes out of values, and so are the paths of the files read and written.
+#'   Data handed to a reader in the call itself, as in `read_csv(I(text))`, is
+#'   never recorded as a path, with or without `values`. Findings taken over
+#'   from a `baseline` are worded as that audit recorded them, so a baseline
+#'   made with values can bring values into the comparison.
 #' @param keys Optional named list giving the columns that should identify
 #'   the rows of a table, by the name the table has in the script, e.g.
 #'   `list(orders = "order_id", lines = c("order_id", "line"))`. Each time a
@@ -146,7 +151,10 @@ audit_pipeline <- function(scripts, name = NULL, report = NULL,
   if (!is.environment(env)) {
     cli::cli_abort("{.arg env} must be an environment or {.val NULL}.")
   }
-  .pl_check_report(report, scripts)
+  report <- .pl_check_report(report, scripts)
+  # Where each script is, taken now: one of them may change the working
+  # directory before the next is read.
+  paths <- normalizePath(scripts, winslash = "/", mustWork = FALSE)
   messages <- .pl_messages(messages)
   if (is.null(name)) {
     name <- if (block) "code block" else {
@@ -177,7 +185,10 @@ audit_pipeline <- function(scripts, name = NULL, report = NULL,
   if (block) {
     .pl_run_block(s, code, env, echo = echo)
   } else {
-    for (file in scripts) .pl_run_script(s, file, env, echo = echo, chdir = chdir)
+    for (i in seq_along(scripts)) {
+      .pl_run_script(s, .pl_script_path(scripts[[i]], paths[[i]]), env, echo = echo,
+                     chdir = chdir, label = scripts[[i]])
+    }
   }
   finished <- TRUE
   invisible(.pl_deliver(.pl_finish(s), report, open, quiet))
@@ -198,7 +209,14 @@ audit_pipeline <- function(scripts, name = NULL, report = NULL,
 #' Without an explicit `audit_off()`, the audit finishes when the sourced file
 #' ends or when the `Rscript` session exits. At the console, call
 #' `audit_off()` to finish. A script that stops with an error leaves an audit
-#' as well, marked as failed.
+#' as well, marked as failed. So does one that ends the session itself, with
+#' `quit()` or through its own `options(error = )`: that audit is marked as
+#' failed when an error went unhandled or the exit status is not 0.
+#'
+#' To see errors that nothing handles, `audit_on()` written as a statement of
+#' its own in a script run with `Rscript` registers a handler for the session
+#' (see [globalCallingHandlers()]) and removes it when the audit ends. Any
+#' other handlers are left as they were.
 #'
 #' Under `Rscript` there is no browser to open, so pass `report` to say where
 #' the HTML file should go.
@@ -233,7 +251,8 @@ audit_on <- function(name = NULL, report = NULL, open = interactive(),
   frame <- .pl_source_frame()
   file <- if (is.null(frame)) .pl_rscript_file() else .pl_source_file(frame)
   if (is.null(name)) name <- if (is.null(file)) "session" else basename(file)
-  .pl_check_report(report, file)
+  path <- if (is.null(frame)) file else .pl_source_path(frame, file)
+  report <- .pl_check_report(report, path)
   # Typed at the console, as opposed to written in a script that is being run.
   console <- is.null(frame) && interactive()
   messages <- .pl_messages(messages, console = console)
@@ -251,7 +270,7 @@ audit_on <- function(name = NULL, report = NULL, open = interactive(),
     )
   }
 
-  taken <- !is.null(frame) && .pl_takeover(s, frame, file)
+  taken <- !is.null(frame) && .pl_takeover(s, frame, file, path)
   if (!taken) {
     .pl_script_begin(s, file %||% "<session>", n_stmts = NA_integer_)
     .pl_stmt_begin(s)
@@ -259,12 +278,13 @@ audit_on <- function(name = NULL, report = NULL, open = interactive(),
     s$callback <- TRUE
     if (!interactive()) {
       # Under Rscript nothing marks the end of the script but the session
-      # closing, so finish from a finalizer. Whether the session closes because
-      # the script ended or because an error halted it is told by `.Last()`.
+      # closing, and R reports a statement only once it has completed. So the
+      # audit watches for errors that nothing handles, and for whether R ran
+      # `.Last()` on its way out; see .pl_session_exit().
       s$watch_exit <- TRUE
       s$errmsg <- geterrmessage()
       .pl_watch_exit()
-      reg.finalizer(s, .pl_session_exit, onexit = TRUE)
+      .pl_watch_errors(s)
     }
   }
   invisible(NULL)
@@ -306,9 +326,12 @@ audit_last <- function() .pl$last
 # -- Session lifecycle --------------------------------------------------------
 
 # The report must be an HTML file of its own: a mistyped argument must never
-# overwrite one of the scripts being audited.
+# overwrite one of the scripts being audited. Returns the path made absolute.
+# The report is written when the audit ends, and by then the script may have
+# changed the working directory, or source(chdir = TRUE) may have gone back to
+# the one it started from; a relative path would then name another file.
 .pl_check_report <- function(report, scripts = NULL) {
-  if (is.null(report)) return(invisible(NULL))
+  if (is.null(report)) return(NULL)
   call <- rlang::caller_env()
   if (!is.character(report) || length(report) != 1L || is.na(report) ||
       !tolower(tools::file_ext(report)) %in% c("html", "htm")) {
@@ -318,12 +341,28 @@ audit_last <- function() .pl$last
     cli::cli_abort("The folder for {.arg report} does not exist: {.path {dirname(report)}}",
                    call = call)
   }
-  same <- normalizePath(report, mustWork = FALSE) %in%
-    normalizePath(as.character(scripts), mustWork = FALSE)
+  report <- .pl_abs_path(report)
+  same <- report %in% normalizePath(as.character(scripts), winslash = "/", mustWork = FALSE)
   if (any(same)) {
     cli::cli_abort("{.arg report} must not be one of the scripts.", call = call)
   }
-  invisible(NULL)
+  report
+}
+
+# The absolute path of a file that may not exist yet, in a folder that does.
+# normalizePath() alone returns such a path as it was given.
+.pl_abs_path <- function(path) {
+  dir <- normalizePath(dirname(path), winslash = "/", mustWork = FALSE)
+  paste0(sub("/+$", "", dir), "/", basename(path))
+}
+
+# The path to read a script from: the one it was given by for as long as that
+# still leads to the same file, so that messages and source references name it
+# the way the user did, and its absolute path once it does not.
+.pl_script_path <- function(given, absolute) {
+  same <- file.exists(given) &&
+    identical(normalizePath(given, winslash = "/", mustWork = FALSE), absolute)
+  if (same) given else absolute
 }
 
 .pl_check_keys <- function(keys, call = rlang::caller_env()) {
@@ -368,6 +407,10 @@ audit_last <- function() .pl$last
   }
   s <- .pl_new_session(name, mode, env, opts)
   s$baseline <- baseline
+  # A session that closes while the audit is running takes the audit with it:
+  # the script called quit(), its error option did, or, under Rscript, it
+  # simply reached its end.
+  if (!interactive()) reg.finalizer(s, .pl_session_exit, onexit = TRUE)
   # Data frames that already exist are inputs to explain only if used.
   for (nm in .pl_env_names(env)) {
     val <- get0(nm, envir = env, inherits = FALSE)
@@ -388,6 +431,11 @@ audit_last <- function() .pl$last
   if (isTRUE(s$callback)) {
     try(removeTaskCallback("tidyaudit-pipeline"), silent = TRUE)
   }
+  .pl_unwatch_errors(s)
+  # A run that ends without having failed handled whatever failed inside it,
+  # even if the statement that did the handling never got to complete (it
+  # called audit_off(), or quit()).
+  if (!isTRUE(s$failed)) .pl_caught(s)
   .pl_tag_rest_end(s)
   open <- s$stmt_stack
   while (length(s$stmt_stack)) .pl_stmt_end(s)
@@ -460,8 +508,8 @@ audit_last <- function() .pl$last
 # Run one script, statement by statement. Returns what the last statement
 # returned, as withVisible() gives it, or NULL for a script without any: the
 # value source() hands back.
-.pl_run_script <- function(s, file, env, echo = FALSE, chdir = FALSE) {
-  id <- .pl_script_begin(s, file, n_stmts = NA_integer_)
+.pl_run_script <- function(s, file, env, echo = FALSE, chdir = FALSE, label = file) {
+  id <- .pl_script_begin(s, label, n_stmts = NA_integer_)
   done <- FALSE
   # However this is left, the script is closed: a caller that handles the
   # error carries on in its own script, not in this one.
@@ -689,14 +737,17 @@ audit_last <- function() .pl$last
 }
 
 # The run is over and did not get to its end. `message` is used when nothing
-# more specific is known about why.
-.pl_fail <- function(s, message = NULL) {
+# more specific is known about why. `status` is given when no error stopped
+# the run and the script ended the session itself, with that exit status: the
+# report then says so, and does not call it an error.
+.pl_fail <- function(s, message = NULL, status = NULL) {
   if (!identical(.pl$session, s)) return(invisible(NULL))
   if (is.null(s$fault)) {
     sid <- s$stmt
     stmt <- if (is.null(sid)) NULL else s$stmts[[sid]]
+    known <- !is.null(stmt) && !is.null(stmt$error)
     if (!is.null(stmt)) {
-      if (is.null(stmt$error)) stmt$error <- message %||% "Stopped before completing."
+      if (!known) stmt$error <- message %||% "Stopped before completing."
       s$stmts[[sid]] <- stmt
       if (!is.null(stmt$script) && !is.null(s$scripts[[stmt$script]])) {
         s$scripts[[stmt$script]]$status <- "failed"
@@ -706,6 +757,7 @@ audit_last <- function() .pl$last
       .pl_fault(s, script = s$script,
                 message = message %||% "Stopped before completing.")
     }
+    if (!known && !is.null(status) && !is.null(s$fault)) s$fault$status <- status
   }
   s$failed <- TRUE
   invisible(NULL)
@@ -745,6 +797,19 @@ audit_last <- function() .pl$last
   if (is.character(file) && length(file) == 1L) file else NULL
 }
 
+# Where that file is, seen from the folder the session is in now. With
+# `chdir = TRUE`, source() has moved into the script's folder and keeps the one
+# it came from in `owd`; the name it was given is relative to that one.
+.pl_source_path <- function(frame, file) {
+  if (is.null(file)) return(NULL)
+  owd <- get0("owd", envir = frame, inherits = FALSE)
+  if (is.character(owd) && length(owd) == 1L && !is.na(owd)) {
+    from <- file.path(owd, file)
+    if (file.exists(from)) return(normalizePath(from, winslash = "/", mustWork = FALSE))
+  }
+  file
+}
+
 .pl_rscript_file <- function() {
   arg <- grep("^--file=", commandArgs(FALSE), value = TRUE)
   if (length(arg)) sub("^--file=", "", arg[[1L]]) else NULL
@@ -755,7 +820,7 @@ audit_last <- function() .pl$last
 # remaining entries with calls back into tidyaudit gives per-statement control
 # without re-running anything. Returns FALSE when the frame does not look as
 # expected, in which case the caller falls back to a task callback.
-.pl_takeover <- function(s, frame, file) {
+.pl_takeover <- function(s, frame, file, path = file) {
   exprs <- get0("exprs", envir = frame, inherits = FALSE)
   i <- get0("i", envir = frame, inherits = FALSE)
   if (!is.expression(exprs) || !is.numeric(i) || length(i) != 1L) return(FALSE)
@@ -763,8 +828,8 @@ audit_last <- function() .pl$last
 
   srcrefs <- attr(exprs, "srcref")
   parsed <- exprs
-  if (is.null(srcrefs) && !is.null(file) && file.exists(file)) {
-    again <- tryCatch(parse(file, keep.source = TRUE), error = function(e) NULL)
+  if (is.null(srcrefs) && !is.null(path) && file.exists(path)) {
+    again <- tryCatch(parse(path, keep.source = TRUE), error = function(e) NULL)
     if (length(again) == n) {
       parsed <- again
       srcrefs <- attr(again, "srcref")
@@ -889,11 +954,23 @@ audit_last <- function() .pl$last
     if (!is.null(sid)) {
       # It completed, so a script that failed inside it was handled there.
       .pl_caught(s)
+      # An error that nothing handled was raised since the last statement
+      # completed, and here is another one completing: the session's error
+      # option let the script carry on. R reports an error before it runs
+      # that option, so a report that has not changed means the error was
+      # only signalled and stopped nothing.
+      passed <- s$top_error
+      if (identical(geterrmessage(), s$top_error_was)) passed <- NULL
+      s$top_error <- NULL
       .pl_stmt_end(s, expr)
       stmt <- s$stmts[[sid]]
+      if (!is.null(passed)) {
+        stmt$passed <- passed
+        s$stmts[[sid]] <- stmt
+      }
       # Statements that touched no data frame are not worth listing, unless
       # the checks on code need them (a seed being set, for one).
-      if (!length(stmt$nodes) && !length(stmt$assigned) &&
+      if (!length(stmt$nodes) && !length(stmt$assigned) && is.null(passed) &&
           !.pl_code_matters(stmt$code)) {
         rm(list = sid, envir = s$stmts)
       }
@@ -904,14 +981,13 @@ audit_last <- function() .pl$last
   TRUE
 }
 
-# -- Rscript: telling a script that ended from one that was halted ------------
+# -- A session that closes while the audit is running ---------------------------
 
 # R calls `.Last()` when a session ends in an orderly way and skips it when an
-# error halts a script. Nothing else that can be seen from inside the session
-# tells the two endings apart, so while a script is audited under Rscript the
-# audit's own environment on the search path provides a `.Last()` that leaves
-# a mark. One defined in the global environment takes precedence over it, as
-# it always does; one further along the search path is called from here.
+# error halts a script. While a script is audited under Rscript the audit's
+# own environment on the search path provides a `.Last()` that leaves a mark.
+# One defined in the global environment takes precedence over it, as it always
+# does; one further along the search path is called from here.
 .pl_last <- function() {
   s <- .pl$session
   if (!is.null(s)) s$clean_exit <- TRUE
@@ -927,25 +1003,147 @@ audit_last <- function() .pl$last
   invisible(NULL)
 }
 
+# Under Rscript the audit learns of a statement only when it has completed, so
+# an error that stops one would go unseen. A calling handler registered for
+# the whole session sees every error that no other handler takes, at the
+# moment it is raised and before R decides what to do about it: halt, or run
+# the script's own error option, which may end the session in good order
+# (`quit()` runs `.Last()` like any other ending) or let the script carry on.
+.pl_on_error <- function(e) {
+  s <- .pl$session
+  if (is.null(s) || !isTRUE(s$watch_errors)) return(invisible(NULL))
+  tryCatch({
+    s$top_error <- .pl_cnd_text(s, e)
+    # What R last reported, before it reports this one: see .pl_task_callback().
+    s$top_error_was <- geterrmessage()
+  }, error = function(err) NULL)
+  invisible(NULL)
+}
+
+# R only registers such a handler while no other handler is in force, and
+# answers anything else with an error that cannot be caught without making it
+# certain. Handlers are set up by functions that stay on the call stack for as
+# long as they apply (tryCatch(), suppressMessages(), ...), so none is in
+# force when every call on the stack is the audit's own. audit_on() written as
+# a statement of its own, which is how it is meant to be used, is that case.
+.pl_only_ours <- function() {
+  ns <- topenv(environment(.pl_only_ours))
+  for (k in seq_len(sys.nframe())) {
+    if (!identical(topenv(environment(sys.function(k))), ns)) return(FALSE)
+  }
+  TRUE
+}
+
+.pl_watching <- function() {
+  vapply(globalCallingHandlers(), identical, logical(1L), .pl_on_error)
+}
+
+.pl_watch_errors <- function(s) {
+  if (!.pl_only_ours()) return(invisible(FALSE))
+  if (!any(.pl_watching())) globalCallingHandlers(error = .pl_on_error)
+  s$watch_errors <- TRUE
+  invisible(TRUE)
+}
+
+# Takes the handler down again, leaving any others as they were. Where that
+# is not possible it stays, and does nothing without an audit to report to.
+.pl_unwatch_errors <- function(s) {
+  if (!isTRUE(s$watch_errors)) return(invisible(NULL))
+  s$watch_errors <- FALSE
+  if (!.pl_only_ours()) return(invisible(NULL))
+  known <- globalCallingHandlers()
+  mine <- .pl_watching()
+  if (!any(mine)) return(invisible(NULL))
+  globalCallingHandlers(NULL)
+  if (!all(mine)) globalCallingHandlers(known[!mine])
+  invisible(NULL)
+}
+
+# quit() and q() were called from the script; `exit` holds the status and
+# whether `.Last()` is to run, or NULL when the session did not end after all.
+.pl_quitting <- function(exit) {
+  s <- .pl$session
+  if (!is.null(s)) s$exit <- exit
+  invisible(NULL)
+}
+
 # The session is closing with the audit still running.
 .pl_session_exit <- function(s) {
   if (!identical(.pl$session, s)) return(invisible(NULL))
   try({
-    if (!isTRUE(s$clean_exit)) .pl_exit_failed(s)
+    end <- .pl_exit_verdict(.pl_exit_facts(s))
+    if (end$failed) .pl_fail(s, end$message, end$status)
     .pl_deliver(.pl_finish(s), s$report, FALSE, s$quiet)
   }, silent = TRUE)
   invisible(NULL)
 }
 
-# `.Last()` never ran: an error halted the script, or something ended the
-# session with quit(runLast = FALSE). The statement that was running did not
-# complete either way, and the run is reported as stopped.
-.pl_exit_failed <- function(s) {
-  msg <- .pl_errmsg_text(s)
-  # A `.Last()` of the user's own runs in place of the audit's, and then the
-  # missing mark proves nothing. Only a new error message does.
-  own <- exists(".Last", envir = globalenv(), inherits = FALSE)
-  if (own && is.null(msg)) return(invisible(NULL))
-  .pl_fail(s, msg %||% "The session ended before this statement finished.")
-  invisible(NULL)
+# What can be known, as the session closes, about why it does.
+.pl_exit_facts <- function(s) {
+  callback <- isTRUE(s$callback)
+  list(
+    # Statements are reported by R as they complete (Rscript), as opposed to
+    # being run by the audit, which then sees their errors itself.
+    callback = callback,
+    # The message of an error that nothing handled and that no statement has
+    # completed since.
+    error = if (callback) s$top_error else .pl_error_in_flight(s),
+    # The exit status the script asked for, if it ended the session itself.
+    status = .pl_exit_status(s$exit),
+    last_ran = isTRUE(s$clean_exit),
+    own_last = exists(".Last", envir = globalenv(), inherits = FALSE),
+    # The message of the error R last reported, when there is a new one since
+    # the last statement completed.
+    message = if (callback) .pl_errmsg_text(s) else NULL
+  )
+}
+
+# Did the run fail, and what is there to say about it? In order of how much
+# each fact proves:
+#
+# 1. An error that nothing handled ends the run as failed, whatever the
+#    script's error option did next and whatever status it left with.
+# 2. A script that ends the session itself says how with the status: anything
+#    but 0 is a failure.
+# 3. Where the audit runs the statements itself, nothing else ends a session
+#    in the middle of one, so the rest applies to Rscript only. There a
+#    session that R closed in good order ran `.Last()`, and one it halted did
+#    not. With a `.Last()` of the script's own in the way of the audit's, a
+#    new error message is the only sign left of a halt.
+.pl_exit_verdict <- function(f) {
+  failed <- function(message, status = NULL) {
+    list(failed = TRUE, message = message, status = status)
+  }
+  fine <- list(failed = FALSE, message = NULL, status = NULL)
+  if (!is.null(f$error)) return(failed(f$error))
+  if (!is.null(f$status)) {
+    if (f$status == 0L) return(fine)
+    text <- sprintf("The script ended the session with status %d.", f$status)
+    # Often the reason is an error the script handled by leaving.
+    if (!is.null(f$message)) text <- paste0(text, " The last error R reported: ", f$message)
+    return(failed(text, f$status))
+  }
+  if (!f$callback || f$last_ran) return(fine)
+  if (!f$own_last) {
+    return(failed(f$message %||% "The session ended before this statement finished."))
+  }
+  if (is.null(f$message)) fine else failed(f$message)
+}
+
+# The status quit() was called with, the way R reads it: anything that is not
+# a number counts as 0. NULL when the script did not call quit().
+.pl_exit_status <- function(exit) {
+  if (is.null(exit)) return(NULL)
+  status <- tryCatch(suppressWarnings(as.integer(exit$status)[1L]), error = function(e) NA)
+  if (length(status) != 1L || is.na(status)) 0L else status
+}
+
+# Where the audit runs the statements itself, each one notes the errors that
+# pass through it. One noted on the statement now running, and not followed
+# by the failure of a statement inside it, is an error nothing has handled.
+.pl_error_in_flight <- function(s) {
+  stmt <- if (is.null(s$stmt)) NULL else s$stmts[[s$stmt]]
+  if (is.null(stmt) || is.null(stmt$error) || is.null(stmt$error_at)) return(NULL)
+  if (!is.null(s$unwound_at) && stmt$error_at <= s$unwound_at) return(NULL)
+  stmt$error
 }

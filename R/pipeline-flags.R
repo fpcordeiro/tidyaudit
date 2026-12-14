@@ -122,10 +122,17 @@
 
   # One error stops a run, however many statements it unwinds on its way out.
   if (isTRUE(x$failed)) {
-    add(NULL, "high", "error", "run",
-        paste0("Error: ", .pl_trunc(x$error$message %||% "Stopped before completing.", 200L)),
-        "The pipeline stopped here. Everything before this point is in the report.",
-        where = x$error$where %||% "")
+    why <- .pl_trunc(x$error$message %||% "Stopped before completing.", 200L)
+    if (is.null(x$error$status)) {
+      add(NULL, "high", "error", "run", paste0("Error: ", why),
+          "The pipeline stopped here. Everything before this point is in the report.",
+          where = x$error$where %||% "")
+    } else {
+      # No error stopped it: the script left, and said with the status how.
+      add(NULL, "high", "error", "run", why,
+          "The script ended the session here, with a status that says the run did not succeed. Everything before this point is in the report.",
+          where = x$error$where %||% "")
+    }
   }
   # An error that the calling code handled leaves the run standing and a
   # script unfinished.
@@ -147,6 +154,13 @@
           sprintf("%s stopped with an error, and the run carried on: %s", who,
                   .pl_trunc(gsub("\\s+", " ", st$error), 160L)),
           unfinished, where = where)
+    }
+    if (!is.null(st$passed)) {
+      add(NULL, "medium", "error_caught", "run",
+          sprintf("An error went unhandled, and the script carried on: %s",
+                  .pl_trunc(gsub("\\s+", " ", st$passed), 160L)),
+          "The session's error option let the script go on to its next statement. Whatever the one that stopped would have produced is missing from everything downstream.",
+          where = where)
     }
     if (length(st$warnings) && all(st$warnings == .pl_withheld)) {
       # Their text was not kept, so they cannot be told apart: all are counted.

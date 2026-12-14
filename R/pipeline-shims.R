@@ -5,7 +5,9 @@
 # mechanism R uses when one attached package masks another:
 #
 # * An environment is attached at the top of the search path. It holds one
-#   active binding per tracked function name, plus a replacement for `::`.
+#   active binding per tracked function name, replacements for `::` and
+#   `source()`, and stand-ins for the few base functions the audit has to know
+#   about: `library()` and `require()`, `quit()` and `q()`.
 # * Each binding resolves, at lookup time, to whatever the user would have
 #   called without auditing. If that is a tracked function, the binding returns
 #   an instrumented clone; otherwise it returns the original untouched. So
@@ -259,6 +261,9 @@
   if (name %in% .pl_attachers && .pl_is_attacher(name, val)) {
     return(.pl_attacher_for(name, val))
   }
+  if (name %in% .pl_quitters && identical(val, get(name, envir = baseenv()))) {
+    return(.pl_quitter_for(name, val))
+  }
   key <- .pl_owner(name, val)
   if (is.null(key)) val else .pl_shim_for(key, val)
 }
@@ -288,6 +293,31 @@
   shim
 }
 
+# quit() and q() are followed so that a script that ends the session says how:
+# with which status, and whether `.Last()` is to run. See .pl_session_exit().
+.pl_quitters <- c("quit", "q")
+
+.pl_quitter_for <- function(name, fn) {
+  key <- paste0("base::", name)
+  cached <- .pl$shims[[key]]
+  if (!is.null(cached) && identical(cached$orig, fn)) return(cached$shim)
+  # Something else has taken the place of base's function; leave it be.
+  if (!identical(names(formals(fn)), c("save", "status", "runLast"))) return(fn)
+  shim <- function(save, status, runLast) {
+    # Evaluated once each, in the order quit() itself takes them.
+    force(save)
+    force(status)
+    force(runLast)
+    .pl_quitting(list(status = status, runLast = runLast))
+    # Reached only when the session did not end after all.
+    on.exit(.pl_quitting(NULL), add = TRUE)
+    fn(save, status, runLast)
+  }
+  formals(shim) <- formals(fn)
+  .pl$shims[[key]] <- list(orig = fn, shim = shim)
+  shim
+}
+
 .pl_attach_enter <- function(key, frame, call, caller) {
   if (is.null(.pl$session)) return(invisible(NULL))
   .pl$attaching <- .pl$attaching + 1L
@@ -308,7 +338,7 @@
   attach_fn <- get("attach", envir = baseenv())
   env <- attach_fn(NULL, pos = 2L, name = .pl_shim_name, warn.conflicts = FALSE)
   rest <- parent.env(env)
-  for (name in c(names(.pl_by_name), .pl_attachers)) {
+  for (name in c(names(.pl_by_name), .pl_attachers, .pl_quitters)) {
     # A name nothing on the search path defines gets no stand-in, so that a
     # reference to it fails exactly as it does without the audit. The shims
     # are rebuilt whenever a package is attached, which is when that changes.

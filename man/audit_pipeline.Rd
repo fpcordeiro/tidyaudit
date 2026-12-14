@@ -39,7 +39,8 @@ audited in place: its assignments land in the calling environment.}
 
 \item{report}{Path of the HTML report to write. With \code{NULL} (the default)
 the report goes to a temporary file in interactive sessions and is not
-written otherwise.}
+written otherwise. A relative path is taken from the working directory at
+the time of the call, whatever the scripts do to it afterwards.}
 
 \item{open}{Logical. Open the report in a browser when it is written.}
 
@@ -63,7 +64,11 @@ message text. What remains are names, types, and counts and shares of
 rows. Findings that would quote a value are then stated without it, and
 the checks that compare totals or means are skipped. Column names are
 always recorded, including names that a step such as \code{pivot_wider()}
-makes out of values.}
+makes out of values, and so are the paths of the files read and written.
+Data handed to a reader in the call itself, as in \code{read_csv(I(text))}, is
+never recorded as a path, with or without \code{values}. Findings taken over
+from a \code{baseline} are worded as that audit recorded them, so a baseline
+made with values can bring values into the comparison.}
 
 \item{keys}{Optional named list giving the columns that should identify
 the rows of a table, by the name the table has in the script, e.g.

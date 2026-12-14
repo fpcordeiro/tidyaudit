@@ -97,7 +97,8 @@
 }
 
 # Where a failed run stopped and what stopped it: the innermost statement the
-# error was seen in, or the script when no statement of it ever ran.
+# error was seen in, or the script when no statement of it ever ran. `status`
+# is set when it was not an error but the script ending the session itself.
 .pl_stopped_at <- function(x, fault) {
   message <- fault$message %||% "Stopped before completing."
   where <- ""
@@ -107,7 +108,8 @@
     where <- x$scripts[[fault$script]]$name %||% ""
     if (startsWith(where, "<")) where <- ""
   }
-  list(where = where, message = message, stmt = fault$stmt, script = fault$script)
+  list(where = where, message = message, stmt = fault$stmt, script = fault$script,
+       status = fault$status)
 }
 
 # Human name of a node: the variable it is bound to, or its place in a chain.

@@ -64,8 +64,7 @@
 .pl_stmt_where <- function(x, st) {
   if (is.null(st)) return("")
   sc <- x$scripts[[st$script %||% ""]]
-  paste0(if (is.null(sc)) "" else sc$name,
-         if (is.null(st$line1) || is.na(st$line1)) "" else paste0(":", st$line1))
+  .pl_place(if (is.null(sc)) "" else sc$name, st$line1)
 }
 
 # Tables read from a file descend from whatever wrote that file earlier in the
@@ -102,26 +101,7 @@
   seen_quality <- list()
 
   for (node in x$nodes) {
-    if (!is.null(node$nested_in)) next
-    d <- node$diag
-    if (!is.null(d)) {
-      switch(
-        node$class,
-        join      = .pl_rules_join(node, d, add),
-        filter    = .pl_rules_filter(node, d, add),
-        drop_na   = ,
-        distinct  = ,
-        slice     = .pl_rules_rows(node, d, add),
-        mutate    = ,
-        fill      = .pl_rules_mutate(x, node, d, add),
-        summarise = .pl_rules_summarise(x, node, d, add),
-        bind      = .pl_rules_bind(node, d, add),
-        read      = .pl_rules_read(x, node, d, add),
-        NULL
-      )
-    }
-    .pl_rules_step(x, node, add)
-    seen_quality <- .pl_rules_columns(x, node, add, seen_quality)
+    seen_quality <- .pl_rules_node(x, node, add, seen_quality)
   }
 
   .pl_rules_files(x, add)
@@ -151,6 +131,36 @@
   flags <- flags[ord]
   for (i in seq_along(flags)) flags[[i]]$id <- paste0("g", i)
   flags
+}
+
+# Every rule that looks at a single step. Shared by the report, which runs it
+# over the finished audit, and by the console messages, which run it over the
+# steps of the statement that just ended. `x` only has to answer lookups by
+# id, so it can be a finished audit or a view of a running one. Returns the
+# updated record of column problems already reported upstream.
+.pl_rules_node <- function(x, node, add, seen) {
+  if (is.null(node) || !is.null(node$nested_in) || isTRUE(node$abandoned)) {
+    return(seen)
+  }
+  d <- node$diag
+  if (!is.null(d)) {
+    switch(
+      node$class,
+      join      = .pl_rules_join(node, d, add),
+      filter    = .pl_rules_filter(node, d, add),
+      drop_na   = ,
+      distinct  = ,
+      slice     = .pl_rules_rows(node, d, add),
+      mutate    = ,
+      fill      = .pl_rules_mutate(x, node, d, add),
+      summarise = .pl_rules_summarise(x, node, d, add),
+      bind      = .pl_rules_bind(node, d, add),
+      read      = .pl_rules_read(x, node, d, add),
+      NULL
+    )
+  }
+  .pl_rules_step(x, node, add)
+  .pl_rules_columns(x, node, add, seen)
 }
 
 
@@ -219,8 +229,9 @@
       }, character(1L)), collapse = "; "), ".")
     } else ""
     add(node, "high", "join_recoverable", "joins",
-        sprintf("%s: %s unmatched key%s (%s rows) would match after trimming spaces and ignoring case",
-                type, .pl_n(rec$n_keys), .pl_s(rec$n_keys), .pl_n(rec$n_rows)),
+        sprintf("%s: %s unmatched key%s (%s row%s) would match after trimming spaces and ignoring case",
+                type, .pl_n(rec$n_keys), .pl_s(rec$n_keys), .pl_n(rec$n_rows),
+                .pl_s(rec$n_rows)),
         paste0("The keys name the same thing but are not written the same way.", ex,
                " Standardise both sides before joining."),
         columns = d$by_x)
@@ -810,24 +821,7 @@
 
 .pl_rules_files <- function(x, add) {
   written <- list()
-  for (io in x$io) {
-    if (!identical(io$type, "write")) next
-    f <- x$files[[io$file]]
-    node <- x$nodes[[io$node]]
-    where <- .pl_stmt_where(x, x$statements[[io$stmt %||% ""]])
-    if (isTRUE(io$overwrote_input)) {
-      add(node, "high", "raw_overwritten", "files",
-          sprintf("%s() overwrote `%s`, a file this pipeline read as input", io$op, f$display),
-          "The original contents are gone: the pipeline can no longer be re-run from the same raw data.",
-          where = where)
-    } else if (!is.null(written[[io$file]])) {
-      add(node, "medium", "written_twice", "files",
-          sprintf("`%s` is written twice in one run", f$display),
-          sprintf("First at %s. Only the second version survives.", written[[io$file]]),
-          where = where)
-    }
-    written[[io$file]] <- where
-  }
+  for (io in x$io) written <- .pl_rule_write(x, io, add, written)
   paths <- unique(unlist(lapply(x$files, function(f) {
     if (identical(f$kind, "file") && grepl("^(/|~|[A-Za-z]:[\\\\/])", f$display)) f$display
   })))
@@ -841,31 +835,75 @@
   invisible(NULL)
 }
 
+# One write, judged against the reads and writes that came before it.
+# `written` maps a file to where it was last written; the updated map is
+# returned.
+.pl_rule_write <- function(x, io, add, written) {
+  if (!identical(io$type, "write")) return(written)
+  f <- x$files[[io$file]]
+  node <- x$nodes[[io$node]]
+  where <- .pl_stmt_where(x, x$statements[[io$stmt %||% ""]])
+  if (isTRUE(io$overwrote_input)) {
+    add(node, "high", "raw_overwritten", "files",
+        sprintf("%s() overwrote `%s`, a file this pipeline read as input", io$op, f$display),
+        "The original contents are gone: the pipeline can no longer be re-run from the same raw data.",
+        where = where)
+  } else if (!is.null(written[[io$file]])) {
+    add(node, "medium", "written_twice", "files",
+        sprintf("`%s` is written twice in one run", f$display),
+        if (nzchar(written[[io$file]])) {
+          sprintf("First at %s. Only the second version survives.", written[[io$file]])
+        } else {
+          "Only the second version survives."
+        },
+        where = where)
+  }
+  written[[io$file]] <- where
+  written
+}
+
 # Checks on the code itself, read from the statements that ran.
 .pl_rules_code <- function(x, add) {
-  seeded <- FALSE
-  told <- FALSE
-  draws <- "\\b(sample|sample_n|sample_frac|slice_sample|runif|rnorm|rbinom|rpois|rexp|sample\\.int)\\s*\\("
+  state <- list(seeded = FALSE, told = FALSE)
   for (st in x$statements) {
-    code <- st$code
-    if (is.null(code) || is.na(code)) next
-    code <- gsub("#[^\n]*", "", code)
-    where <- .pl_stmt_where(x, st)
-    if (grepl("\\bset\\.seed\\s*\\(", code)) seeded <- TRUE
-    if (!seeded && !told && grepl(draws, code, perl = TRUE)) {
-      told <- TRUE
-      add(NULL, "medium", "unseeded_random", "repro",
-          "Random numbers are drawn before any set.seed()",
-          "The result differs from run to run, so it cannot be reproduced or compared with an earlier run.",
-          where = where)
-    }
-    if (grepl("\\bsetwd\\s*\\(", code)) {
-      add(NULL, "info", "setwd", "repro",
-          "setwd() ties the script to one machine's folders",
-          "Paths relative to the project root keep it portable.", where = where)
-    }
+    state <- .pl_rule_code(st, state, add, .pl_stmt_where(x, st))
   }
   invisible(NULL)
+}
+
+.pl_random_draws <- "\\b(sample|sample_n|sample_frac|slice_sample|runif|rnorm|rbinom|rpois|rexp|sample\\.int)\\s*\\("
+
+# TRUE when a statement matters to the checks on code even though it touched
+# no data frame: it sets a seed, draws random numbers or changes directory.
+# Such statements are kept when the others are dropped from a console audit,
+# or the report would not know that a seed had been set.
+.pl_code_matters <- function(code) {
+  if (is.null(code) || length(code) != 1L || is.na(code)) return(FALSE)
+  code <- gsub("#[^\n]*", "", code)
+  grepl("\\b(set\\.seed|setwd)\\s*\\(", code) ||
+    grepl(.pl_random_draws, code, perl = TRUE)
+}
+
+# One statement, given whether a seed was set and whether the missing seed
+# has been reported already; the updated state is returned.
+.pl_rule_code <- function(st, state, add, where) {
+  code <- st$code
+  if (is.null(code) || is.na(code)) return(state)
+  code <- gsub("#[^\n]*", "", code)
+  if (grepl("\\bset\\.seed\\s*\\(", code)) state$seeded <- TRUE
+  if (!state$seeded && !state$told && grepl(.pl_random_draws, code, perl = TRUE)) {
+    state$told <- TRUE
+    add(NULL, "medium", "unseeded_random", "repro",
+        "Random numbers are drawn before any set.seed()",
+        "The result differs from run to run, so it cannot be reproduced or compared with an earlier run.",
+        where = where)
+  }
+  if (grepl("\\bsetwd\\s*\\(", code)) {
+    add(NULL, "info", "setwd", "repro",
+        "setwd() ties the script to one machine's folders",
+        "Paths relative to the project root keep it portable.", where = where)
+  }
+  state
 }
 
 
@@ -921,6 +959,26 @@
     add("sampled",
         sprintf("Distribution figures for %d large table state%s come from a sample of rows. Counts, ranges and totals are exact.",
                 length(sampled), .pl_s(length(sampled))))
+  }
+  if (length(x$foreign)) {
+    n <- x$foreign_n %||% length(x$foreign)
+    classes <- unique(vapply(x$foreign, function(e) e$class %||% "?", character(1L)))
+    add("foreign",
+        sprintf("%s call%s worked on tables that are not data frames (%s). A lazy or remote table is examined only from the point where it is collected into memory.",
+                .pl_n(n), .pl_s(n), paste(classes, collapse = ", ")),
+        unique(vapply(x$foreign, function(e) {
+          trimws(paste0(.pl_stmt_where(x, x$statements[[e$stmt %||% ""]]), "  ", e$op, "()"))
+        }, character(1L))))
+  }
+  if (length(x$displaced)) {
+    masked <- unique(unlist(lapply(x$displaced, `[[`, "masked")))
+    add("displaced",
+        sprintf("During %d statement%s something attached an environment in front of the audit's own. Calls to the functions it also defines (%s) may be missing from that point to the end of the statement.",
+                length(x$displaced), .pl_s(length(x$displaced)),
+                paste(utils::head(masked, 6L), collapse = ", ")),
+        unique(vapply(x$displaced, function(e) {
+          .pl_stmt_where(x, x$statements[[e$stmt %||% ""]])
+        }, character(1L))))
   }
   hidden <- length(x$nodes) - length(visible)
   if (hidden) {

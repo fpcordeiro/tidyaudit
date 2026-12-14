@@ -19,6 +19,7 @@ audit_pipeline(
   values = TRUE,
   keys = NULL,
   baseline = NULL,
+  messages = FALSE,
   ...
 )
 }
@@ -66,6 +67,14 @@ missing values.}
 object returned then, or the path of one saved with \code{\link[=saveRDS]{saveRDS()}}. Tables
 are compared by name with that run, and changes in columns, types, row
 counts, categories and missing values are flagged.}
+
+\item{messages}{Logical. If \code{TRUE}, the audit reports as the code runs:
+after each statement it prints one line for every join and every filter,
+and one for anything else that raised a finding of high or medium
+severity. Steps with nothing to report stay silent. The lines come from
+the same rules as the report. For \code{audit_on()}, the default \code{NULL} means
+\code{TRUE} when statements are typed at the console of an interactive
+session and \code{FALSE} when a script is run.}
 }
 \value{
 A \code{pipeline_audit} object, invisibly. Print it for a summary, or

@@ -507,3 +507,234 @@ test_that("the report path is checked before anything runs", {
                "does not exist")
   expect_true(pl_clean())
 })
+
+# ---- Console messages, set operations, masked stand-ins, lazy tables --------
+
+# What the audit prints while a script runs with `messages = TRUE`.
+pl_said <- function(lines, ...) {
+  path <- pl_script(lines)
+  old <- options(cli.width = 500L)
+  on.exit({
+    options(old)
+    unlink(path)
+  }, add = TRUE)
+  cli::cli_fmt(suppressWarnings(
+    audit_pipeline(path, open = FALSE, quiet = TRUE, messages = TRUE, ...)
+  ))
+}
+
+test_that("messages report joins, filters and findings as the script runs", {
+  said <- pl_said(c(
+    "orders <- data.frame(id = 1:6, cust = c('a', 'b', 'b', 'c', 'A ', 'z'), amount = c(1, 2, NA, 4, 5, 6))",
+    "custs <- data.frame(cust = c('a', 'b', 'b', 'c'), region = c('N', 'S', 'S', 'E'))",
+    "joined <- dplyr::left_join(orders, custs, by = 'cust')",
+    "kept <- dplyr::filter(joined, amount > 1)",
+    "more <- dplyr::arrange(dplyr::mutate(kept, twice = amount * 2), id)",
+    "all <- dplyr::filter(orders, id > 0)"
+  ))
+  expect_true(pl_clean())
+
+  join <- grep("left_join: 6 rows in, 8 out", said, value = TRUE, fixed = TRUE)
+  expect_length(join, 1L)
+  expect_match(join, "2 rows added because key values repeat in both tables", fixed = TRUE)
+  expect_match(join, "2 rows (33.3%) found no match in `custs`", fixed = TRUE)
+  # Each line says where in the script it comes from.
+  expect_match(join, "\\.R:3 ")
+
+  # A finding the join line does not state gets a line of its own; one it
+  # does state is not repeated.
+  expect_true(any(grepl("would match after trimming spaces", said, fixed = TRUE)))
+  expect_false(any(grepl("through repeated matches", said, fixed = TRUE)))
+
+  expect_true(any(grepl(
+    "filter: dropped 3 of 8 rows (37.5%), 2 because the condition was NA (missing values in `amount`)",
+    said, fixed = TRUE
+  )))
+  expect_true(any(grepl("filter: kept all 6 rows.", said, fixed = TRUE)))
+  # Findings about a table name the table.
+  expect_true(any(grepl("orders: `cust` has 1 value written more than one way", said, fixed = TRUE)))
+  # Steps with nothing to report stay silent.
+  expect_false(any(grepl("mutate|arrange", said)))
+})
+
+test_that("messages are off unless asked for, and the default follows the console", {
+  path <- pl_script(c(
+    "d <- data.frame(k = c(1, 2, NA))",
+    "e <- dplyr::filter(d, k > 1)"
+  ))
+  on.exit(unlink(path), add = TRUE)
+  expect_length(cli::cli_fmt(audit_pipeline(path, open = FALSE, quiet = TRUE)), 0L)
+  expect_true(.pl_messages(NULL, console = TRUE))
+  expect_false(.pl_messages(NULL, console = FALSE))
+  expect_false(.pl_messages(FALSE, console = TRUE))
+  expect_error(audit_pipeline(path, messages = "yes"), "messages")
+  expect_true(pl_clean())
+})
+
+test_that("every kind of join and filter gets one line that fits what happened", {
+  said <- pl_said(c(
+    "x <- data.frame(k = c(1, 2, 3, 4), v = 1:4)",
+    "y <- data.frame(k = c(1, 2, 2, 9), w = 5:8)",
+    "one <- dplyr::left_join(x, data.frame(k = 1:4, z = 4:1), by = 'k')",
+    "inner <- dplyr::inner_join(x, y, by = 'k')",
+    "right <- dplyr::right_join(x, y, by = 'k')",
+    "semi <- dplyr::semi_join(x, y, by = 'k')",
+    "anti <- dplyr::anti_join(x, y, by = 'k')",
+    "cross <- dplyr::cross_join(x, y)",
+    "none <- dplyr::filter(x, v > 10)",
+    "apart <- dplyr::inner_join(x, data.frame(k = 7:8, z = 1:2), by = 'k')"
+  ))
+  has <- function(text) any(grepl(text, said, fixed = TRUE))
+  expect_true(has("left_join: 4 rows in, 4 out. Every row matched once."))
+  expect_true(has("inner_join: 4 rows in, 3 out. 1 row added because `y` repeats 1 key value; 2 rows (50.0%) found no match in `y` and were dropped."))
+  expect_true(has("right_join: 4 rows in, 4 out. 2 rows (50.0%) found no match in `y` and were dropped; 1 row of `y` found no match in `x`."))
+  expect_true(has("semi_join: kept 2 of 4 rows, those with a match in `y`."))
+  expect_true(has("anti_join: kept 2 of 4 rows, those without a match in `y`."))
+  expect_true(has("cross_join: 4 x 4 = 16 rows."))
+  expect_true(has("filter: dropped all 4 rows."))
+  expect_true(has("inner_join: 4 rows in, 0 out. No key matched."))
+})
+
+test_that("set operations on tables are traced and those on vectors are left alone", {
+  env <- pl_env()
+  path <- pl_script(c(
+    "a <- data.frame(k = 1:3)",
+    "b <- data.frame(k = 2:5)",
+    "u <- dplyr::union(a, b)",
+    "i <- dplyr::intersect(a, b)",
+    "d <- dplyr::setdiff(a, b)",
+    "v <- dplyr::union(1:3, 2:5)"
+  ))
+  on.exit(unlink(path), add = TRUE)
+  audit <- suppressMessages(audit_pipeline(path, env = env, open = FALSE, quiet = TRUE))
+  for (name in c("u", "i", "d")) {
+    node <- pl_named(audit, name)
+    expect_equal(node$class, "setop", info = name)
+    expect_equal(node$parents, c(pl_named(audit, "a")$id, pl_named(audit, "b")$id), info = name)
+  }
+  expect_identical(env$v, 1:5)
+  expect_equal(nrow(env$u), 5L)
+  expect_length(audit$notes, 0L)
+})
+
+test_that("stand-ins pushed down the search path are put back and the gap is reported", {
+  attached <- "package:dplyr" %in% search()
+  on.exit({
+    if ("pl:front" %in% search()) detach("pl:front", character.only = TRUE)
+    if (!attached && "package:dplyr" %in% search()) detach("package:dplyr")
+  }, add = TRUE)
+  audit <- pl_run(c(
+    "suppressPackageStartupMessages(library(dplyr))",
+    "d <- data.frame(v = c(1, 5, 9))",
+    "one <- filter(d, v > 1)",
+    # Stands for anything that attaches in front of the audit: attach(), a
+    # package that manages the search path, devtools::load_all().
+    "attach(list(filter = dplyr::filter), name = 'pl:front', warn.conflicts = FALSE)",
+    "two <- filter(d, v > 5)",
+    "detach('pl:front')"
+  ))
+  expect_true(pl_clean())
+  expect_equal(pl_named(audit, "one")$op, "filter")
+  expect_equal(pl_named(audit, "two")$op, "filter")
+  gap <- Filter(function(g) identical(g$kind, "displaced"), audit$coverage)
+  expect_length(gap, 1L)
+  expect_match(gap[[1L]]$text, "filter", fixed = TRUE)
+})
+
+test_that("verbs on tables that are not data frames pass through and are reported as a gap", {
+  registerS3method("filter", "pl_lazy_tbl", function(.data, ...) .data,
+                   envir = asNamespace("dplyr"))
+  env <- pl_env()
+  path <- pl_script(c(
+    "q <- structure(list(sql = 'select 1'), class = 'pl_lazy_tbl')",
+    "q2 <- dplyr::filter(q, a > 1)",
+    "d <- dplyr::filter(data.frame(a = 1:3), a > 1)"
+  ))
+  old <- options(cli.width = 500L)
+  on.exit({
+    options(old)
+    unlink(path)
+  }, add = TRUE)
+  said <- cli::cli_fmt(
+    audit_pipeline(path, env = env, open = FALSE, quiet = TRUE, messages = TRUE)
+  )
+  audit <- audit_last()
+  expect_identical(env$q2, env$q)
+  expect_equal(vapply(audit$nodes, `[[`, character(1L), "class"),
+               c(n1 = "source", n2 = "filter"))
+  gap <- Filter(function(g) identical(g$kind, "foreign"), audit$coverage)
+  expect_length(gap, 1L)
+  expect_match(gap[[1L]]$text, "pl_lazy_tbl", fixed = TRUE)
+  expect_true(any(grepl("filter() worked on a table that is not a data frame (pl_lazy_tbl)",
+                        said, fixed = TRUE)))
+  expect_length(audit$notes, 0L)
+})
+
+test_that("console statements are not labelled with a placeholder file name", {
+  expect_identical(.pl_place("<session>", NA_integer_), "")
+  expect_identical(.pl_place("<session>", NULL), "")
+  expect_identical(.pl_place("clean.R", NA_integer_), "clean.R")
+  expect_identical(.pl_place("clean.R", 12L), "clean.R:12")
+})
+
+test_that("a statement that would print many lines keeps the most serious and counts the rest", {
+  said <- pl_said(c(
+    "d <- data.frame(v = 1:4)",
+    "for (limit in 11:20) gone <- dplyr::filter(d, v > limit)"
+  ))
+  expect_equal(sum(grepl("filter: dropped all 4 rows.", said, fixed = TRUE)), 8L)
+  expect_true(any(grepl("and 2 more for this statement", said, fixed = TRUE)))
+  # Silenced like any other message.
+  path <- pl_script(c("d <- data.frame(v = 1:4)", "e <- dplyr::filter(d, v > 2)"))
+  on.exit(unlink(path), add = TRUE)
+  expect_silent(suppressMessages(
+    audit_pipeline(path, open = FALSE, quiet = TRUE, messages = TRUE)
+  ))
+})
+
+test_that("statements the code checks rely on are recognised", {
+  expect_true(.pl_code_matters("set.seed(42)"))
+  expect_true(.pl_code_matters("setwd('data')"))
+  expect_true(.pl_code_matters("x <- runif(3)"))
+  expect_false(.pl_code_matters("x <- 1 + 1"))
+  expect_false(.pl_code_matters("y <- 2  # set.seed(1) later"))
+  expect_false(.pl_code_matters(NA_character_))
+  expect_false(.pl_code_matters(NULL))
+})
+
+test_that("steps whose result went into a call that failed are not reported", {
+  said <- pl_said(c(
+    "d <- data.frame(v = c(1, NA, 3))",
+    "res <- tryCatch(dplyr::mutate(dplyr::filter(d, v > 0), w = no_such_thing), error = function(e) NULL)",
+    "ok <- dplyr::filter(d, v > 2)"
+  ))
+  audit <- audit_last()
+  filters <- Filter(function(n) identical(n$op, "filter"), audit$nodes)
+  expect_length(filters, 2L)
+  expect_true(isTRUE(filters[[1L]]$abandoned))
+  expect_null(filters[[2L]]$abandoned)
+  # One line and one finding: for the filter whose result was kept.
+  expect_equal(sum(grepl("filter: dropped", said, fixed = TRUE)), 1L)
+  expect_true(any(grepl("filter: dropped 2 of 3 rows", said, fixed = TRUE)))
+  expect_equal(sum(pl_codes(audit) == "filter_na"), 1L)
+  expect_length(audit$notes, 0L)
+})
+
+test_that("a tagged script can ask for messages", {
+  path <- pl_script(c(
+    "tidyaudit::audit_on(open = FALSE, quiet = TRUE, messages = TRUE)",
+    "a <- data.frame(x = c(1, NA, 3))",
+    "b <- dplyr::filter(a, x > 0)"
+  ))
+  old <- options(cli.width = 500L)
+  on.exit({
+    options(old)
+    unlink(path)
+  }, add = TRUE)
+  said <- cli::cli_fmt(source(path, local = pl_env()))
+  expect_true(pl_clean())
+  line <- grep("filter: dropped 1 of 3 rows", said, value = TRUE, fixed = TRUE)
+  expect_length(line, 1L)
+  expect_match(line, "\\.R:3 ")
+  expect_match(line, "1 because the condition was NA", fixed = TRUE)
+})

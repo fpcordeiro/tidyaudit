@@ -13,6 +13,7 @@ audit_on(
   values = TRUE,
   keys = NULL,
   baseline = NULL,
+  messages = NULL,
   ...
 )
 
@@ -44,6 +45,14 @@ object returned then, or the path of one saved with \code{\link[=saveRDS]{saveRD
 are compared by name with that run, and changes in columns, types, row
 counts, categories and missing values are flagged.}
 
+\item{messages}{Logical. If \code{TRUE}, the audit reports as the code runs:
+after each statement it prints one line for every join and every filter,
+and one for anything else that raised a finding of high or medium
+severity. Steps with nothing to report stay silent. The lines come from
+the same rules as the report. For \code{audit_on()}, the default \code{NULL} means
+\code{TRUE} when statements are typed at the console of an interactive
+session and \code{FALSE} when a script is run.}
+
 \item{...}{Advanced options overriding the profiling defaults, e.g.
 \code{sample_above = 1e6} or \code{max_stmt_nodes = 500}.}
 }
@@ -67,6 +76,12 @@ ends or when the \code{Rscript} session exits. At the console, call
 
 Under \code{Rscript} there is no browser to open, so pass \code{report} to say where
 the HTML file should go.
+
+Typed at the console, \code{audit_on()} also reports as you work: each join and
+each filter you run prints one line saying what it did to the rows, and
+anything else that raises a finding says so. Use \code{messages = FALSE} to
+keep the console quiet, and \code{open = FALSE} if no report should open when
+the audit ends.
 }
 \examples{
 \dontrun{

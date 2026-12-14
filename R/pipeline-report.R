@@ -61,7 +61,10 @@
     notes = s$notes,
     values = isTRUE(s$opts$values),
     keys = s$opts$keys,
-    failed = isTRUE(s$failed)
+    failed = isTRUE(s$failed),
+    foreign = s$foreign,
+    foreign_n = s$foreign_n,
+    displaced = s$displaced
   )
   # Each stage is guarded on its own: a rule that fails must not cost the
   # user the rest of the audit.
@@ -108,7 +111,8 @@
   repeat {
     next_ids <- kids[[id]]
     next_ids <- next_ids[vapply(next_ids, function(k) {
-      identical(x$nodes[[k]]$parents[[1L]], id)
+      kid <- x$nodes[[k]]
+      !is.null(kid) && length(kid$parents) > 0L && identical(kid$parents[[1L]], id)
     }, logical(1L))]
     if (length(next_ids) != 1L || next_ids %in% seen) return(NULL)
     id <- next_ids[[1L]]
@@ -132,9 +136,14 @@
   st <- x$statements[[node$stmt %||% ""]]
   if (is.null(st)) return("")
   sc <- x$scripts[[st$script %||% ""]]
-  file <- if (is.null(sc)) "" else sc$name
-  line <- node$line %||% st$line1
-  if (is.null(line) || is.na(line)) file else paste0(file, ":", line)
+  .pl_place(if (is.null(sc)) "" else sc$name, node$line %||% st$line1)
+}
+
+# "script.R:12". Code typed at the console has neither a file nor a line, and
+# is better left unlabelled than called "<session>" on every row.
+.pl_place <- function(file, line) {
+  if (!is.null(line) && !is.na(line)) return(paste0(file, ":", line))
+  if (startsWith(file, "<")) "" else file
 }
 
 #' @rdname audit_pipeline
@@ -164,10 +173,12 @@ print.pipeline_audit <- function(x, n = 12L, ...) {
     failed <- Filter(function(st) !is.null(st$error), x$statements)
     if (length(failed)) {
       st <- failed[[length(failed)]]
-      sc <- x$scripts[[st$script %||% ""]]
-      where <- paste0(if (is.null(sc)) "" else sc$name,
-                      if (is.na(st$line1)) "" else paste0(":", st$line1))
-      cli::cli_alert_danger("Stopped at {where}: {st$error}")
+      where <- .pl_stmt_where(x, st)
+      if (nzchar(where)) {
+        cli::cli_alert_danger("Stopped at {where}: {st$error}")
+      } else {
+        cli::cli_alert_danger("Stopped: {st$error}")
+      }
     }
   }
 

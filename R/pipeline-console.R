@@ -202,8 +202,8 @@
     sprintf("%s: %s rows in, %s out", type, .pl_n(d$n_x), .pl_n(d$n_out))
   }
   if (is.null(d$relation)) {
-    why <- if (is.null(d$note)) "" else ": the join condition is not a plain equality"
-    return(paste0(head, ". Matches were not checked", why, "."))
+    why <- d$why %||% if (!is.null(d$note)) "the join condition is not a plain equality"
+    return(paste0(head, ". Matches were not checked", if (!is.null(why)) paste0(": ", why), "."))
   }
   if (identical(d$relation, "no matches")) return(paste0(head, ". No key matched."))
   if (filtering) {

@@ -10,13 +10,16 @@
 .pl_default_opts <- function() {
   list(
     # Above this many rows, distribution statistics (quantiles, distinct
-    # counts, top values, string checks) use an evenly spaced sample. Row
-    # counts, missing counts, ranges, sums and means stay exact.
+    # counts, top values, string checks) use an evenly spaced sample, and the
+    # counts they give are scaled up to the column and reported as estimates.
+    # Row counts, missing counts, ranges, sums and means stay exact.
     sample_above   = 200000L,
     sample_size    = 100000L,
     top_n          = 8L,
-    # Record data values (top categories, example keys) in the report. Set to
-    # FALSE for a metadata-only audit.
+    # Record data values in the audit: the smallest and largest value, the
+    # quartiles and totals of each column, its most frequent categories,
+    # example keys, and what warnings and errors say. Set to FALSE for an audit
+    # that holds names, types, and counts and shares of rows, and no value.
     values         = TRUE,
     max_stmt_nodes = 150L,
     max_parents    = 12L,
@@ -113,25 +116,33 @@
   p$n_na <- n_na
   if (n == 0L || n_na == n) return(p)
 
+  values <- isTRUE(opts$values)
   sampled <- n > opts$sample_above
+  scale <- 1
   if (sampled) {
     idx <- unique(round(seq(1, n, length.out = opts$sample_size)))
     xs <- x[idx]
     xs <- xs[!miss[idx]]
     p$approx <- TRUE
+    # A count taken in the sample stands for this many times as many rows.
+    if (length(xs)) scale <- (n - n_na) / length(xs)
   } else {
     xs <- if (n_na) x[!miss] else x
   }
+  # Rows in the column, from rows counted in the sample: an estimate.
+  est <- function(k) if (sampled) round(k * scale) else k
 
   if (is.numeric(x) && !is.factor(x)) {
     p$kind <- "num"
     v <- if (n_na) x[!miss] else x
     v <- as.numeric(v)
     rng <- range(v)
-    p$min <- rng[[1L]]
-    p$max <- rng[[2L]]
-    p$mean <- mean(v)
-    p$sum <- p$mean * length(v)
+    if (values) {
+      p$min <- rng[[1L]]
+      p$max <- rng[[2L]]
+      p$mean <- mean(v)
+      p$sum <- p$mean * length(v)
+    }
     p$n_zero <- sum(v == 0)
     p$n_neg <- sum(v < 0)
     p$n_inf <- sum(is.infinite(v))
@@ -142,12 +153,25 @@
     fin <- xs[is.finite(xs)]
     if (length(fin)) {
       qs <- stats::quantile(fin, c(0.25, 0.5, 0.75), names = FALSE)
-      p$q25 <- qs[[1L]]
-      p$median <- qs[[2L]]
-      p$q75 <- qs[[3L]]
+      if (values) {
+        p$q25 <- qs[[1L]]
+        p$median <- qs[[2L]]
+        p$q75 <- qs[[3L]]
+      }
       p$whole <- all(fin == floor(fin))
       # Whole numbers this large are identifiers that a double cannot hold.
       p$inexact <- is.double(x) && p$whole && max(abs(fin)) > 2^53
+      # What the rules need to know about the values is settled here, where
+      # the values are, so that it is known even when they are not recorded: a
+      # largest value written only with nines and far above the rest, values
+      # that are otherwise not negative, a smallest one that is a usual code
+      # for "missing".
+      top <- rng[[2L]]
+      p$nines <- is.finite(top) && top >= 99 &&
+        grepl("^9+$", format(top, scientific = FALSE)) &&
+        top > 3 * max(abs(qs[[3L]]), 1)
+      p$mostly_positive <- qs[[1L]] >= 0
+      p$code_min <- rng[[1L]] %in% c(-1, -9, -99, -999, -9999, -99999)
     }
     p$n_distinct <- dplyr::n_distinct(xs)
     if (!sampled) p$unique <- n_na == 0L && p$n_distinct == n
@@ -167,6 +191,9 @@
     }
     p$n_distinct <- length(vals)
     if (!sampled) p$unique <- n_na == 0L && p$n_distinct == n
+    # From here on `counts` are rows of the column: exact, or estimated from
+    # the rows of the sample.
+    counts <- est(counts)
     p$n_empty <- sum(counts[vals == ""])
     padded <- grepl("^[[:space:]]|[[:space:]]$", vals, perl = TRUE)
     p$n_padded <- sum(counts[padded])
@@ -236,8 +263,10 @@
     v <- if (n_na) x[!miss] else x
     rng <- range(v)
     fmt <- if (inherits(x, "Date")) "%Y-%m-%d" else "%Y-%m-%d %H:%M:%S"
-    p$min <- format(rng[[1L]], fmt)
-    p$max <- format(rng[[2L]], fmt)
+    if (values) {
+      p$min <- format(rng[[1L]], fmt)
+      p$max <- format(rng[[2L]], fmt)
+    }
     now <- if (inherits(x, "Date")) Sys.Date() else Sys.time()
     old <- if (inherits(x, "Date")) as.Date("1900-01-01") else
       as.POSIXct("1900-01-01", tz = "UTC")

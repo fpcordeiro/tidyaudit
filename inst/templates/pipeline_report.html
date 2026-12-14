@@ -712,11 +712,12 @@ function diagHtml(n) {
       ['Dropped because NA', d.na_dropped != null ? fInt(d.na_dropped) : null]]);
     if (d.n_in) h += meter('Rows kept', 100 * d.n_out / d.n_in);
   } else if (n.cls === 'summarise') {
-    h += kv([['Rows', fInt(d.n_in) + ' → ' + fInt(d.n_out) + ' group' + (d.n_out === 1 ? '' : 's')], ['Grouped by', A(d.keys).length ? codeList(d.keys) : 'nothing (one row)']]);
+    h += kv([['Rows', fInt(d.n_in) + ' → ' + fInt(d.n_out) + ' group' + (d.n_out === 1 ? '' : 's')], ['Grouped by', d.keys_unknown ? 'could not be read from the call' : (A(d.keys).length ? codeList(d.keys) : 'nothing (one row)')]]);
   } else if (n.cls === 'read') {
     h += kv([['Column types', d.types_declared === true ? 'declared in the call' : d.types_declared === false ? 'guessed by the parser' : null], ['Parsing problems', d.problems != null ? fInt(d.problems) : null]]);
   } else if (n.cls === 'bind') {
-    h += kv([['Inputs', fInt(d.n_inputs) + ' tables (' + A(d.rows).map(fInt).join(' + ') + ' rows)']]);
+    h += kv([['Inputs', d.unread ? fInt(d.n_inputs) + ' argument' + (d.n_inputs === 1 ? '' : 's') + ', ' + fInt(d.unread) + ' of which could not be followed' : fInt(d.n_inputs) + ' tables (' + A(d.rows).map(fInt).join(' + ') + ' rows)'],
+      ['Rows from inputs that were not followed', d.unaccounted ? fInt(d.unaccounted) : null]]);
   }
   if (A(d.exprs).length) {
     h += '<table class="t" style="margin-top:8px"><tr><th>Column</th><th>Expression</th></tr>';
@@ -746,7 +747,7 @@ function changesHtml(n) {
 function colSummary(p) {
   if (!p) return '';
   if (p.kind === 'num') {
-    if (p.min == null) return '<span class="muted">all missing</span>';
+    if (p.min == null) return '<span class="muted">' + (meta.values === false ? 'values not recorded' : 'all missing') + '</span>';
     var span = p.max - p.min, bar = '';
     if (typeof p.q25 === 'number' && span > 0) {
       var a = 100 * (p.q25 - p.min) / span, b = 100 * (p.q75 - p.min) / span, m = 100 * (p.median - p.min) / span;
@@ -758,18 +759,21 @@ function colSummary(p) {
     var top = p.top ? A(p.top.values).slice(0, 3).map(function (v, i) { return esc(v === '' ? '(empty)' : v) + ' <span class="muted">' + fInt(A(p.top.counts)[i]) + '</span>'; }).join(' · ') : '';
     return top || '<span class="muted">' + fInt(p.n_distinct) + ' distinct</span>';
   }
-  if (p.kind === 'date') return esc(p.min) + ' → ' + esc(p.max);
+  if (p.kind === 'date') return p.min == null ? '<span class="muted">values not recorded</span>' : esc(p.min) + ' → ' + esc(p.max);
   if (p.kind === 'lgl') return 'TRUE ' + fInt(p.n_true);
   if (p.kind === 'nested') return '<span class="muted">nested values</span>';
   return '';
 }
 function colDetail(p, nrow) {
-  var h = '';
+  var h = '', est = p.approx ? ' <span class="muted">(estimate)</span>' : '';
+  if (p.kind === 'num' && p.min == null && p.n_zero != null) {
+    h += kv([['Zeros', fInt(p.n_zero)], ['Negative', fInt(p.n_neg)], ['Distinct', p.n_distinct == null ? null : fInt(p.n_distinct) + (p.approx ? ' (in sample)' : '')]]);
+  }
   if (p.kind === 'num' && p.min != null) {
     h += kv([['Min', fNum(p.min)], ['Q1', fNum(p.q25)], ['Median', fNum(p.median)], ['Mean', fNum(p.mean)], ['Q3', fNum(p.q75)], ['Max', fNum(p.max)], ['Sum', fNum(p.sum)], ['Zeros', fInt(p.n_zero)], ['Negative', fInt(p.n_neg)]]);
   }
   if (p.kind === 'chr') {
-    h += kv([['Distinct', fInt(p.n_distinct) + (p.approx ? ' (in sample)' : '')], ['Empty strings', fInt(p.n_empty)], ['Padded with spaces', fInt(p.n_padded)], ['Written more than one way', p.n_variant_groups ? fInt(p.n_variant_groups) + ' values' : null]]);
+    h += kv([['Distinct', fInt(p.n_distinct) + (p.approx ? ' (in sample)' : '')], ['Empty strings', fInt(p.n_empty) + est], ['Padded with spaces', fInt(p.n_padded) + est], ['Written more than one way', p.n_variant_groups ? fInt(p.n_variant_groups) + ' values' : null]]);
     if (p.top) {
       var mx = Math.max.apply(null, A(p.top.counts).concat([1]));
       h += '<div class="bars" style="margin-top:8px">';
@@ -778,9 +782,10 @@ function colDetail(p, nrow) {
     }
     A(p.variants).forEach(function (g) { h += '<p class="muted" style="margin:6px 0 0">Same value, written differently: ' + A(g.values).map(function (v, i) { return '<code>' + esc(JSON.stringify(v)) + '</code> ' + fInt(A(g.counts)[i]); }).join(' · ') + '</p>'; });
   }
-  if (p.kind === 'date') h += kv([['Earliest', esc(p.min)], ['Latest', esc(p.max)], ['In the future', fInt(p.n_future)], ['Before 1900', fInt(p.n_ancient)], ['Distinct', fInt(p.n_distinct)]]);
+  if (p.kind === 'date') h += kv([['Earliest', p.min == null ? null : esc(p.min)], ['Latest', p.max == null ? null : esc(p.max)], ['In the future', fInt(p.n_future)], ['Before 1900', fInt(p.n_ancient)], ['Distinct', fInt(p.n_distinct)]]);
   if (p.kind === 'lgl') h += kv([['TRUE', fInt(p.n_true)], ['FALSE', fInt(nrow - (p.n_na || 0) - p.n_true)]]);
-  if (p.approx) h += '<p class="muted">Distribution figures come from an evenly spaced sample of rows.</p>';
+  if (p.approx) h += '<p class="muted">Quartiles, distinct counts and the counts of text values come from an evenly spaced sample of rows. Counts were scaled up to the whole column and are estimates.</p>';
+  if (meta.values === false && (p.kind === 'num' || p.kind === 'date' || p.kind === 'chr')) h += '<p class="muted">This audit was run with <code>values = FALSE</code>: it records counts, and nothing read from a cell.</p>';
   return h || '<span class="muted">No further detail.</span>';
 }
 function columnsTable(n) {
@@ -798,11 +803,12 @@ function columnsTable(n) {
 }
 // Facts about a table state that are not about one column.
 function stateFacts(n) {
-  var rows = [], k = n.key, p = n.parents.length ? N[n.parents[0]] : null;
-  if (k) {
+  var rows = [], p = n.parents.length ? N[n.parents[0]] : null;
+  var keyed = (n.key ? [n.key] : []).concat(Object.keys(n.more_keys || {}).map(function (nm) { return n.more_keys[nm]; }));
+  keyed.forEach(function (k) {
     var why = A(k.absent).length ? 'column missing: ' + codeList(k.absent) : (k.valid ? 'identifies every row' : [k.duplicates ? fInt(k.duplicates) + ' repeated value' + (k.duplicates === 1 ? '' : 's') : '', A(k.missing).length ? 'missing values in ' + codeList(k.missing) : ''].filter(Boolean).join(', '));
-    rows.push(['Declared key', codeList(k.columns) + ' \u00b7 ' + (k.valid ? '<span class="sev" style="color:var(--good-ink)"><span class="dot ok">\u2713</span>' + why + '</span>' : '<span class="sev high">' + sevDot('high') + why + '</span>')]);
-  }
+    rows.push(['Declared key' + (keyed.length > 1 && k.name ? ' of <code>' + esc(k.name) + '</code>' : ''), codeList(k.columns) + ' \u00b7 ' + (k.valid ? '<span class="sev" style="color:var(--good-ink)"><span class="dot ok">\u2713</span>' + why + '</span>' : '<span class="sev high">' + sevDot('high') + why + '</span>')]);
+  });
   if (n.dup_rows != null) rows.push(['Repeated rows', n.dup_rows ? fInt(n.dup_rows) + ' (' + fPct(n.dup_rows / n.nrow) + ')' : 'none']);
   if (state.track) {
     var v = total(n, state.track), w = p ? total(p, state.track) : null;
@@ -873,8 +879,8 @@ function renderOverview() {
   var cnt = sevCounts(flags);
   var h = '';
   if (meta.failed) {
-    var bad = stmts.filter(function (s) { return s.error; }).pop();
-    h += '<div class="banner card">' + sevDot('high') + '<div><b>The pipeline stopped with an error.</b> Everything up to that point is shown.' + (bad ? '<div class="mono" style="margin-top:4px">' + esc(bad.error) + '</div>' : '') + '</div></div>';
+    var stop = meta.error || {};
+    h += '<div class="banner card">' + sevDot('high') + '<div><b>The pipeline stopped with an error' + (stop.where ? ' at ' + esc(stop.where) : '') + '.</b> Everything up to that point is shown.' + (stop.message ? '<div class="mono" style="margin-top:4px">' + esc(stop.message) + '</div>' : '') + '</div></div>';
   }
   h += '<div class="section"><div class="tiles">' +
     tile(fInt(scripts.length), scripts.length === 1 ? 'script' : 'scripts', fInt(stmts.length) + ' statements') +
@@ -1012,7 +1018,7 @@ function renderSteps() {
       var more = String(s.code || '').indexOf('\n') >= 0;
       var res = A(s.assigned).map(function (a) { return '<code>' + esc(a) + '</code>'; }).join(', ');
       var ops = ns.filter(function (n) { return !n.nested_in; }).map(function (n) { return stepParts(n).verb; });
-      var mark = s.error ? sevDot('high', s.error) : (A(s.warnings).length ? sevDot('info', A(s.warnings).join('\n')) : '');
+      var mark = s.error ? sevDot(s.caught ? 'medium' : 'high', s.error + (s.caught ? ' (handled by the code that called this script)' : '')) : (A(s.warnings).length ? sevDot('info', A(s.warnings).join('\n')) : '');
       var tgt = ns.length ? ' class="click" data-sel="node:' + ns[ns.length - 1].id + '"' : '';
       h += '<tr' + tgt + '><td class="num muted">' + (s.line1 || '') + '</td><td><code title="' + esc(s.code) + '">' + esc(first.length > 76 ? first.slice(0, 75) + '…' : first) + (more ? ' <span class="muted">…</span>' : '') + '</code>' + (s.error ? '<div class="sev high" style="margin-top:3px">' + esc(s.error) + '</div>' : '') + '</td><td>' + res + '</td><td class="muted mono">' + esc(ops.slice(0, 6).join(' → ')) + (ops.length > 6 ? ' …' : '') + '</td><td class="num muted">' + fDur(s.duration) + '</td><td>' + mark + '</td></tr>';
     });
@@ -1043,6 +1049,8 @@ function init() {
   var trackable = Object.keys(seenCols).filter(function (c) { return seenCols[c] > 1; }).sort(function (a, b) { return seenCols[b] - seenCols[a] || a.localeCompare(b); });
   $('track').innerHTML = '<option value="">rows (default)</option>' + trackable.map(function (c) { return '<option value="' + esc(c) + '">' + esc(c) + '</option>'; }).join('');
   $('track').addEventListener('change', function () { state.track = this.value; renderPipeline(); renderAside(); });
+  // Totals are values: an audit run with values = FALSE has none to track.
+  if (meta.values === false) $('track').parentNode.style.display = 'none';
   $('trace').addEventListener('change', renderPipeline);
   $('legend').innerHTML = lg;
   renderOverview(); renderPipeline(); renderTables(); renderSteps();

@@ -53,9 +53,17 @@ the working directory, like \code{source(chdir = TRUE)}.}
 
 \item{quiet}{Logical. If \code{TRUE}, do not print the summary when finished.}
 
-\item{values}{Logical. If \code{TRUE} (the default) the audit records some data
-values: the most frequent categories of text columns and examples of
-unmatched join keys. Set to \code{FALSE} to record metadata only.}
+\item{values}{Logical. If \code{TRUE} (the default) the audit records values
+from the data: the smallest and largest value, the quartiles and the
+total of each column, the most frequent categories of text columns,
+examples of unmatched join keys, and what warnings and errors say. Set to
+\code{FALSE} for an audit that records no value from the data: no cell, no
+minimum, maximum, mean, total or quartile, no category, no example and no
+message text. What remains are names, types, and counts and shares of
+rows. Findings that would quote a value are then stated without it, and
+the checks that compare totals or means are skipped. Column names are
+always recorded, including names that a step such as \code{pivot_wider()}
+makes out of values.}
 
 \item{keys}{Optional named list giving the columns that should identify
 the rows of a table, by the name the table has in the script, e.g.
@@ -80,7 +88,10 @@ session and \code{FALSE} when a script is run.}
 A \code{pipeline_audit} object, invisibly. Print it for a summary, or
 pass it to \code{\link[=audit_export]{audit_export()}} to write the HTML report again. Its \code{flags}
 say what deserves a look; its \code{coverage} says what could not be checked,
-so an audit without flags is not proof that nothing is wrong.
+so an audit without flags is not proof that nothing is wrong. When the
+run stops with an error, the error surfaces as usual and the audit of
+everything up to that point is kept: \code{\link[=audit_last]{audit_last()}} returns it, with
+\code{failed} set to \code{TRUE} and \code{error} saying where it stopped.
 }
 \description{
 \strong{Experimental prototype.}
@@ -103,6 +114,15 @@ tracked functions at the top of the search path. Calls written in your
 scripts (\code{filter()}, \code{dplyr::left_join()}, \code{read_csv()}, ...) pass through
 them; the functions themselves, and any package that calls them internally,
 are untouched. Results are identical to an unaudited run.
+
+Nothing in the scripts is evaluated a second time, with one exception that
+cannot run code of yours. To count the rows a \code{filter()} dropped because
+its condition was \code{NA}, the condition is evaluated once more when
+everything it calls is a function of base R, dplyr, stringr or lubridate
+without side effects, and everything it reads is an ordinary column or
+variable. A condition that calls anything else is left alone, and the
+audit's \code{coverage} lists it as not checked. The tables your code produces
+are inspected much as printing them would inspect them.
 
 Data frames are followed by object identity, so pipes, nested calls, helper
 functions and loops are all traced. Changes made outside the tracked

@@ -49,6 +49,18 @@
          scientific = FALSE, trim = TRUE)
 }
 
+# A count of rows taken from column profile `p`. In a column too long to read
+# in full it was scaled up from a sample, and is given as the estimate it is.
+.pl_n_rows <- function(p, n) {
+  if (!isTRUE(p$approx)) return(.pl_n(n))
+  paste("about", .pl_n(signif(n, 3L)))
+}
+
+# A count of distinct things found in profile `p`: a sample can only miss some.
+.pl_n_found <- function(p, n) {
+  if (isTRUE(p$approx)) paste("at least", .pl_n(n)) else .pl_n(n)
+}
+
 .pl_cols_text <- function(cols, max = 4L) {
   cols <- paste0("`", cols, "`")
   if (length(cols) > max) {
@@ -74,7 +86,8 @@
   writers <- list()
   for (io in x$io) {
     if (identical(io$type, "write")) {
-      writers[[io$file]] <- c(writers[[io$file]], io$node)
+      # A write replaces what the file held, unless it appends to it.
+      writers[[io$file]] <- if (isTRUE(io$append)) c(writers[[io$file]], io$node) else io$node
     } else if (length(writers[[io$file]])) {
       via[[io$node]] <- writers[[io$file]]
     }
@@ -107,14 +120,40 @@
   .pl_rules_files(x, add)
   .pl_rules_code(x, add)
 
+  # One error stops a run, however many statements it unwinds on its way out.
+  if (isTRUE(x$failed)) {
+    add(NULL, "high", "error", "run",
+        paste0("Error: ", .pl_trunc(x$error$message %||% "Stopped before completing.", 200L)),
+        "The pipeline stopped here. Everything before this point is in the report.",
+        where = x$error$where %||% "")
+  }
+  # An error that the calling code handled leaves the run standing and a
+  # script unfinished.
+  unfinished <- "The rest of that script never ran. Whatever it would have produced is missing from everything downstream."
+  for (sc in x$scripts) {
+    if (isTRUE(sc$caught) && !is.null(sc$error)) {
+      add(NULL, "medium", "error_caught", "run",
+          sprintf("%s could not be read as R code, and the run carried on", sc$name),
+          paste0(unfinished, " The parser said: ", .pl_trunc(gsub("\\s+", " ", sc$error), 200L)),
+          where = .pl_place(sc$name, NULL))
+    }
+  }
   for (st in x$statements) {
     where <- .pl_stmt_where(x, st)
-    if (!is.null(st$error)) {
-      add(NULL, "high", "error", "run", paste0("Error: ", .pl_trunc(st$error, 200L)),
-          "The pipeline stopped here. Everything before this statement is in the report.",
-          where = where)
+    if (isTRUE(st$caught) && !is.null(st$error)) {
+      sc <- x$scripts[[st$script %||% ""]]
+      who <- if (is.null(sc) || startsWith(sc$name, "<")) "A script" else sc$name
+      add(NULL, "medium", "error_caught", "run",
+          sprintf("%s stopped with an error, and the run carried on: %s", who,
+                  .pl_trunc(gsub("\\s+", " ", st$error), 160L)),
+          unfinished, where = where)
     }
-    if (length(st$warnings)) {
+    if (length(st$warnings) && all(st$warnings == .pl_withheld)) {
+      # Their text was not kept, so they cannot be told apart: all are counted.
+      n <- length(st$warnings)
+      add(NULL, "info", "warning", "run",
+          sprintf("%d warning%s %s", n, .pl_s(n), .pl_withheld), NULL, where = where)
+    } else if (length(st$warnings)) {
       w <- unique(st$warnings)
       add(NULL, "info", "warning", "run",
           sprintf("%d warning%s: %s", length(w), .pl_s(length(w)),
@@ -211,11 +250,16 @@
   }
   na_x <- sum(vapply(d$keys_x, function(k) k$n_na %||% 0, numeric(1L)), na.rm = TRUE)
   na_y <- sum(vapply(d$keys_y, function(k) k$n_na %||% 0, numeric(1L)), na.rm = TRUE)
-  if (na_x > 0 && na_y > 0) {
+  # Said only of a join that does match them: the call may have ruled it out.
+  if (na_x > 0 && na_y > 0 && identical(d$na_matches, "na")) {
     add(node, "medium", "join_na_keys", "joins",
         sprintf("%s: both tables have missing keys (%s left, %s right), and NA matches NA",
                 type, .pl_n(na_x), .pl_n(na_y)),
-        "dplyr treats missing keys as equal by default, so rows with an unknown key are joined to each other. Use `na_matches = \"never\"` to prevent it.",
+        if (startsWith(type, "merge")) {
+          "merge() treats missing keys as equal by default, so rows with an unknown key are joined to each other. Use `incomparables = NA` to prevent it."
+        } else {
+          "dplyr treats missing keys as equal by default, so rows with an unknown key are joined to each other. Use `na_matches = \"never\"` to prevent it."
+        },
         columns = d$by_x)
   }
 
@@ -351,8 +395,8 @@
     differ <- d$conflicting %||% d$dropped
     if (isTRUE(d$keep_all) && !isTRUE(d$sorted) && differ > 0) {
       add(node, "medium", "distinct_arbitrary", "keys",
-          sprintf("distinct%s dropped %s row%s that differ from the one it kept, chosen by position",
-                  by, .pl_n(differ), .pl_s(differ)),
+          sprintf("distinct%s dropped %s row%s that %s from the one it kept, chosen by position",
+                  by, .pl_n(differ), .pl_s(differ), if (differ == 1) "differs" else "differ"),
           "With `.keep_all = TRUE` the first row of each key survives. Nothing sorted the rows first, so which values are kept depends on the order the data happened to arrive in.")
     } else {
       add(node, "info", "distinct", "keys",
@@ -373,12 +417,14 @@
         "Everything downstream of this step works on an empty table.")
   }
 
-  key <- node$key
-  if (!is.null(key)) {
+  # One check for each name the table goes by that has a declared key.
+  for (key in c(list(node$key), unname(node$more_keys))) {
+    if (is.null(key)) next
+    table <- key$name %||% node$name
     cols <- .pl_cols_text(key$columns)
     if (length(key$absent)) {
       add(node, "high", "key_absent", "keys",
-          sprintf("`%s` lacks its declared key column%s %s", node$name,
+          sprintf("`%s` lacks its declared key column%s %s", table,
                   .pl_s(length(key$absent)), .pl_cols_text(key$absent)),
           NULL, columns = key$absent)
     } else if (!isTRUE(key$valid)) {
@@ -391,7 +437,7 @@
         if (length(key$missing)) paste0("there are missing values in ", .pl_cols_text(key$missing))
       )
       add(node, "high", "key_invalid", "keys",
-          sprintf("%s does not identify the rows of `%s`", cols, node$name),
+          sprintf("%s does not identify the rows of `%s`", cols, table),
           paste0("Declared as the key of this table, but ", paste(why, collapse = " and "), "."),
           columns = key$columns)
     }
@@ -491,15 +537,22 @@
   for (tc in types) {
     before <- if (is.null(parent)) NULL else prof(parent, tc$column)
     after <- prof(node, tc$column)
-    # as.numeric() on a factor returns the position of each level.
+    seen <- Filter(function(m) identical(m$column, tc$column), d$modified)
+    # as.numeric() on a factor returns the position of each level. The step
+    # compared the two columns when it could; otherwise the range has to do.
     codes <- identical(tc$from, "factor") && identical(after$kind, "num") &&
-      isTRUE(after$whole) && isTRUE(after$min >= 1) &&
-      isTRUE(after$max <= (before$n_distinct %||% 0))
+      if (length(seen) && !is.null(seen[[1L]]$factor_codes)) {
+        isTRUE(seen[[1L]]$factor_codes)
+      } else {
+        isTRUE(after$whole) && isTRUE(after$min >= 1) &&
+          isTRUE(after$max <= (before$n_distinct %||% 0))
+      }
     if (codes) {
       explained <- c(explained, tc$column)
+      levels <- if (length(seen)) seen[[1L]]$n_levels else NULL
       add(node, "high", "factor_codes", "types",
           sprintf("`%s` went from factor to %s and now holds level numbers (1 to %s)",
-                  tc$column, tc$to, .pl_num(after$max)),
+                  tc$column, tc$to, .pl_num(levels %||% after$max)),
           "Converting a factor straight to a number gives the position of each level, not the number written in its label. Convert to character first.",
           columns = tc$column)
     } else if (!tc$column %in% explained) {
@@ -541,7 +594,7 @@
       ex <- if (length(p$variants)) paste0(" For example ", .pl_quote_vals(p$variants[[1L]]$values), ".") else ""
       add(node, "medium", "split_groups", "values",
           sprintf("%s groups by `%s`, which has %s value%s written more than one way",
-                  node$op, col, .pl_n(p$n_variant_groups), .pl_s(p$n_variant_groups)),
+                  node$op, col, .pl_n_found(p, p$n_variant_groups), .pl_s(p$n_variant_groups)),
           paste0("Each spelling gets its own group, so one category is reported as several.", ex),
           columns = col)
     }
@@ -574,15 +627,21 @@
   for (z in d$lost_zeros) {
     add(node, "high", "leading_zeros", "types",
         sprintf("`%s` was read as a number and lost its leading zeros", z$column),
-        paste0("In the file the values are written like ", .pl_quote_vals(z$examples %||% "0123"),
-               ". Declare the column as text when reading."),
+        paste0(if (length(z$examples)) {
+                 paste0("In the file the values are written like ", .pl_quote_vals(z$examples), ". ")
+               } else {
+                 "In the file the values start with zeros. "
+               }, "Declare the column as text when reading."),
         columns = z$column)
   }
   for (z in d$big_ints) {
     add(node, "high", "big_int", "types",
         sprintf("`%s` has more digits than a number can hold exactly", z$column),
-        paste0("Values such as ", .pl_quote_vals(z$examples %||% ""),
-               " are rounded when stored as doubles. Read the column as text."),
+        paste0(if (length(z$examples)) {
+                 paste0("Values such as ", .pl_quote_vals(z$examples), " are")
+               } else {
+                 "Values with 16 digits or more are"
+               }, " rounded when stored as doubles. Read the column as text."),
         columns = z$column)
   }
   if (isTRUE(d$problems > 0)) {
@@ -655,7 +714,9 @@
     if (entry && node$nrow > 1L && isTRUE(p$n_distinct == 1) && isTRUE(p$n_na == 0) &&
         once("constant")) {
       add(node, "info", "constant", "values",
-          sprintf("`%s` holds a single value in every row", col), NULL, columns = col)
+          sprintf("`%s` holds a single value in every row%s", col,
+                  if (isTRUE(p$approx)) " of the sample that was read" else ""),
+          NULL, columns = col)
     }
 
     if (identical(p$kind, "chr")) {
@@ -668,36 +729,41 @@
           } else ""
           add(node, "medium", "category_variants", "values",
               sprintf("`%s` has %s value%s written more than one way", col,
-                      .pl_n(p$n_variant_groups), .pl_s(p$n_variant_groups)),
+                      .pl_n_found(p, p$n_variant_groups), .pl_s(p$n_variant_groups)),
               paste0("They differ only by case or spacing, so they are counted as separate categories and will not match in joins.", ex),
               columns = col)
         }
       } else if (isTRUE(p$n_padded > 0) && once("padded")) {
         add(node, "info", "padded", "values",
             sprintf("`%s` has %s value%s with leading or trailing spaces", col,
-                    .pl_n(p$n_padded), .pl_s(p$n_padded)),
+                    .pl_n_rows(p, p$n_padded), .pl_s(p$n_padded)),
             NULL, columns = col)
       }
       if (isTRUE(p$n_na_like > 0) && once("na_words")) {
         shown <- if (length(p$na_like$values)) {
+          # Per value the counts are estimates too in a sampled column; the
+          # sentence already says "about".
+          each <- if (isTRUE(p$approx)) signif(p$na_like$counts, 3L) else p$na_like$counts
           paste0(": ", paste(sprintf("%s (%s)", encodeString(p$na_like$values, quote = '"'),
-                                     .pl_n(p$na_like$counts)), collapse = ", "))
+                                     .pl_n(each)), collapse = ", "))
         } else ""
         add(node, "medium", "na_words", "missing",
             sprintf("`%s` spells out missing values as text in %s row%s%s", col,
-                    .pl_n(p$n_na_like), .pl_s(p$n_na_like), shown),
+                    .pl_n_rows(p, p$n_na_like), .pl_s(p$n_na_like), shown),
             "R does not treat these as missing: is.na() is FALSE, and they count as a category of their own.",
             columns = col)
       }
       empties <- (p$n_empty %||% 0) + (p$n_blank %||% 0)
       if (empties > 0 && once("empty_strings")) {
         add(node, "info", "empty_strings", "missing",
-            sprintf("`%s` has %s empty or blank string%s", col, .pl_n(empties), .pl_s(empties)),
+            sprintf("`%s` has %s empty or blank string%s", col, .pl_n_rows(p, empties),
+                    .pl_s(empties)),
             "An empty string is not NA. Decide whether it means missing.", columns = col)
       }
       if (isTRUE(p$num_share >= 0.9 && p$num_share < 1) && once("text_number")) {
         add(node, "medium", "text_number", "types",
-            sprintf("`%s` is text, but %s of its values are numbers", col, .pl_pct(p$num_share)),
+            sprintf("`%s` is text, but %s%s of its values are numbers", col,
+                    if (isTRUE(p$approx)) "about " else "", .pl_pct(p$num_share)),
             if (length(p$not_numeric)) {
               paste0("The exceptions that keep it from being numeric include ",
                      .pl_quote_vals(p$not_numeric), ".")
@@ -718,8 +784,10 @@
     if (identical(p$kind, "num")) {
       if (isTRUE(p$inexact) && once("inexact")) {
         add(node, "high", "inexact_number", "types",
-            sprintf("`%s` holds whole numbers too large to be stored exactly (up to %s)",
-                    col, format(p$max, scientific = FALSE, big.mark = ",")),
+            sprintf("`%s` holds whole numbers too large to be stored exactly%s", col,
+                    if (is.null(p$max)) "" else {
+                      sprintf(" (up to %s)", format(p$max, scientific = FALSE, big.mark = ","))
+                    }),
             "Beyond 2^53 a double skips integers, so different identifiers can become the same number. Keep such columns as text.",
             columns = col)
       }
@@ -734,33 +802,44 @@
             sprintf("`%s` has %s NaN value%s", col, .pl_n(p$n_nan), .pl_s(p$n_nan)),
             "Usually zero divided by zero. R counts NaN as missing.", columns = col)
       }
-      if (isTRUE(is.finite(p$max)) && isTRUE(is.finite(p$q75))) {
-        nines <- p$max >= 99 && grepl("^9+$", format(p$max, scientific = FALSE)) &&
-          p$max > 3 * max(abs(p$q75), 1)
-        if (nines && once("sentinel_max")) {
-          add(node, "medium", "sentinel", "values",
+      # Whether the largest and smallest values look like codes was settled
+      # when the column was profiled; the values are quoted if they were kept.
+      if (isTRUE(p$nines) && once("sentinel_max")) {
+        add(node, "medium", "sentinel", "values",
+            if (is.null(p$max)) {
+              sprintf("`%s` has a maximum written only with nines, which looks like a placeholder", col)
+            } else {
               sprintf("`%s` has a maximum of %s, which looks like a placeholder", col,
-                      .pl_num(p$max)),
-              sprintf("Three quarters of the values are at or below %s. A code such as 999 standing in for \"missing\" will distort every mean and sum.",
-                      .pl_num(p$q75)),
-              columns = col)
-        }
+                      .pl_num(p$max))
+            },
+            paste0(if (is.null(p$q75)) {
+                     "Three quarters of the values are far below it."
+                   } else {
+                     sprintf("Three quarters of the values are at or below %s.", .pl_num(p$q75))
+                   },
+                   " A code such as 999 standing in for \"missing\" will distort every mean and sum."),
+            columns = col)
       }
       rare_neg <- isTRUE(p$n_neg > 0) && n_ok > 0 && p$n_neg / n_ok <= 0.05 &&
-        isTRUE(p$q25 >= 0)
-      code_like <- rare_neg && isTRUE(p$min %in% c(-1, -9, -99, -999, -9999, -99999))
-      if (code_like) {
+        isTRUE(p$mostly_positive)
+      if (rare_neg && isTRUE(p$code_min)) {
         if (once("sentinel_min")) {
           add(node, "medium", "sentinel", "values",
-              sprintf("`%s` has a minimum of %s, which looks like a placeholder", col, .pl_num(p$min)),
+              if (is.null(p$min)) {
+                sprintf("`%s` has a minimum that looks like a placeholder", col)
+              } else {
+                sprintf("`%s` has a minimum of %s, which looks like a placeholder", col,
+                        .pl_num(p$min))
+              },
               sprintf("%s value%s negative in a column that is otherwise positive.",
                       .pl_n(p$n_neg), if (p$n_neg == 1) " is" else "s are"),
               columns = col)
         }
       } else if (rare_neg && once("negatives")) {
         add(node, "info", "negatives", "values",
-            sprintf("`%s` is almost always positive but has %s negative value%s (min %s)",
-                    col, .pl_n(p$n_neg), .pl_s(p$n_neg), .pl_num(p$min)),
+            sprintf("`%s` is almost always positive but has %s negative value%s%s",
+                    col, .pl_n(p$n_neg), .pl_s(p$n_neg),
+                    if (is.null(p$min)) "" else sprintf(" (min %s)", .pl_num(p$min))),
             NULL, columns = col)
       }
       if (entry && isTRUE(p$whole) && !isTRUE(p$unique) &&
@@ -772,14 +851,16 @@
     if (identical(p$kind, "date")) {
       if (isTRUE(p$n_future > 0) && once("future")) {
         add(node, "medium", "future_date", "values",
-            sprintf("`%s` has %s date%s in the future (latest %s)", col, .pl_n(p$n_future),
-                    .pl_s(p$n_future), p$max),
+            sprintf("`%s` has %s date%s in the future%s", col, .pl_n(p$n_future),
+                    .pl_s(p$n_future),
+                    if (is.null(p$max)) "" else sprintf(" (latest %s)", p$max)),
             NULL, columns = col)
       }
       if (isTRUE(p$n_ancient > 0) && once("ancient")) {
         add(node, "medium", "ancient_date", "values",
-            sprintf("`%s` has %s date%s before 1900 (earliest %s)", col, .pl_n(p$n_ancient),
-                    .pl_s(p$n_ancient), p$min),
+            sprintf("`%s` has %s date%s before 1900%s", col, .pl_n(p$n_ancient),
+                    .pl_s(p$n_ancient),
+                    if (is.null(p$min)) "" else sprintf(" (earliest %s)", p$min)),
             "Dates this old are usually a default or a parsing accident.", columns = col)
       }
     }
@@ -845,10 +926,15 @@
   where <- .pl_stmt_where(x, x$statements[[io$stmt %||% ""]])
   if (isTRUE(io$overwrote_input)) {
     add(node, "high", "raw_overwritten", "files",
-        sprintf("%s() overwrote `%s`, a file this pipeline read as input", io$op, f$display),
-        "The original contents are gone: the pipeline can no longer be re-run from the same raw data.",
+        sprintf("%s() %s `%s`, a file this pipeline read as input", io$op,
+                if (isTRUE(io$append)) "added rows to" else "overwrote", f$display),
+        if (isTRUE(io$append)) {
+          "The file no longer holds what was read from it: run again, the pipeline starts from different data."
+        } else {
+          "The original contents are gone: the pipeline can no longer be re-run from the same raw data."
+        },
         where = where)
-  } else if (!is.null(written[[io$file]])) {
+  } else if (!is.null(written[[io$file]]) && !isTRUE(io$append)) {
     add(node, "medium", "written_twice", "files",
         sprintf("`%s` is written twice in one run", f$display),
         if (nzchar(written[[io$file]])) {
@@ -947,18 +1033,21 @@
   }
   conds <- Filter(function(n) !is.null(n$diag$na_unchecked), visible)
   if (length(conds)) {
+    # A bare name is a function the condition calls; anything else is spelled out.
+    why <- function(r) if (grepl("^[[:alnum:]._]+$", r)) paste0(r, "()") else r
     add("filter",
-        sprintf("%d filter%s not checked for rows dropped by NA: the condition calls a function that is not known to be free of side effects, and user code is never run twice.",
+        sprintf("%d filter%s not checked for rows dropped by NA. Counting them means evaluating the condition again, and that is only done when it cannot run code of yours a second time.",
                 length(conds), if (length(conds) == 1L) " was" else "s were"),
-        vapply(conds, function(n) paste0(at(n), "  [", n$diag$na_unchecked, "()]"), character(1L)))
+        vapply(conds, function(n) paste0(at(n), "  [", why(n$diag$na_unchecked), "]"),
+               character(1L)))
   }
   sampled <- Filter(function(n) {
     any(vapply(n$cols, function(id) isTRUE(x$columns[[id]]$approx), logical(1L)))
   }, visible)
   if (length(sampled)) {
     add("sampled",
-        sprintf("Distribution figures for %d large table state%s come from a sample of rows. Counts, ranges and totals are exact.",
-                length(sampled), .pl_s(length(sampled))))
+        sprintf("%d table state%s too large to read every value of. Quartiles, distinct counts and the checks on text values come from an evenly spaced sample of rows, and the counts they give are estimates. Row counts, missing values, ranges and totals are exact.",
+                length(sampled), if (length(sampled) == 1L) " is" else "s are"))
   }
   if (length(x$foreign)) {
     n <- x$foreign_n %||% length(x$foreign)
@@ -1046,7 +1135,7 @@
   n_class <- function(cls) sum(vapply(visible, function(n) n$class %in% cls, logical(1L)))
   kinds <- vapply(x$columns, function(p) p$kind %||% "other", character(1L))
   n_io <- function(type) sum(vapply(x$io, function(e) identical(e$type, type), logical(1L)))
-  n_keys <- sum(vapply(visible, function(n) !is.null(n$key), logical(1L)))
+  n_keys <- sum(vapply(visible, function(n) (!is.null(n$key)) + length(n$more_keys), numeric(1L)))
   entry <- n_class(c("read", "source", "collect"))
   plural <- function(n, word) sprintf("%s %s%s", .pl_n(n), word, .pl_s(n))
   list(

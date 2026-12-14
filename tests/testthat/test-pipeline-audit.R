@@ -155,7 +155,8 @@ test_that("changes made outside tracked verbs are adopted and linked", {
 })
 
 test_that("files link scripts, and overwriting an input is flagged", {
-  dir <- tempfile("pl-io-")
+  # The paths go into script text, where a backslash would start an escape.
+  dir <- normalizePath(tempfile("pl-io-"), winslash = "/", mustWork = FALSE)
   dir.create(dir)
   on.exit(unlink(dir, recursive = TRUE), add = TRUE)
   raw <- file.path(dir, "raw.csv")

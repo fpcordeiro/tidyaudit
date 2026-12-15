@@ -115,8 +115,8 @@ writeLines(c(
 trail <- audit_source(tmp)
 print(trail)
 #> 
-#> ── Audit Trail: "file1bc012a5d899.R" ───────────────────────────────────────────
-#> Created: 2026-12-14 22:54:12
+#> ── Audit Trail: "file1c4a693b090e.R" ───────────────────────────────────────────
+#> Created: 2026-12-15 03:10:44
 #> Snapshots: 2
 #> 
 #>   #  Label  Rows  Cols  NAs  Type

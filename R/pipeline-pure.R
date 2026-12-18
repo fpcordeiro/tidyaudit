@@ -164,8 +164,9 @@
 
 # A method does not have to be found by its name: registerS3method() and
 # .S3method() put it where R looks methods up, whatever variable holds it, if
-# any. TRUE when a method registered for a basic type is code of the user's,
-# FALSE when none is, and NA when that could not be found out.
+# any. FALSE when every method registered for a basic type is plainly a
+# package's own, TRUE when one is not, and NA when that could not be found
+# out.
 #
 # Nothing in those tables is evaluated to find out. R registers the methods
 # of a package as promises and fetches each one the first time it is called,
@@ -191,7 +192,7 @@
 #   code    for a method R has not fetched yet, the expression that will
 #           fetch it
 #   scope   the environment that expression is evaluated in, for the ones
-#           that are fetched by name (see .pl_user_promise())
+#           that are fetched by name (see .pl_package_promise())
 #   active  the names of bindings that run a function when read
 # A method registered again is another function, or another promise with
 # other code or an environment of its own, so two readings that are identical
@@ -262,14 +263,20 @@
   rlang::quo_get_env(eval(as.call(list(rlang::enquo0, as.name(name))), table))
 }
 
-# Is any of it code of the user's?
+# Is any of it something other than a package's own code?
+#
+# The question is asked this way round because a script's code does not have
+# to look like a script's. A method read with sys.source() into an
+# environment of its own leads to no script and to the global environment
+# never, and is still not a package's. So nothing is taken for a package's
+# that is not plainly one, and whatever is left over counts as the user's.
 .pl_registered_user <- function(seen) {
   for (pkg in names(seen)) {
     found <- seen[[pkg]]
     # Reading an active binding runs its function: not looked at, not trusted.
     if (length(found$active)) return(TRUE)
     for (method in found$plain) {
-      if (.pl_user_code(method)) return(TRUE)
+      if (!.pl_package_code(method)) return(TRUE)
     }
     table <- asNamespace(pkg)[[".__S3MethodsTable__."]]
     k <- 0L
@@ -281,46 +288,36 @@
         k <- k + 1L
         scope <- found$scope[[k]]
       }
-      if (.pl_user_promise(code, scope)) return(TRUE)
+      if (!.pl_package_promise(code, scope)) return(TRUE)
     }
   }
   FALSE
 }
 
-# A method that has not been fetched yet, judged by what will fetch it.
-#
-# R writes two kinds itself. A package's methods are fetched from where the
-# package keeps its code (`lazyLoadDBfetch(...)`), or by name from the
-# environment they were registered from (`get(method, envir = home)`); the
-# second is also what registerS3method() makes of a method given by name, and
-# then `home` is wherever the script called it. Anything else was put there
-# by hand, and is the user's if it is evaluated in an environment of theirs.
-.pl_user_promise <- function(code, scope) {
-  if (!is.environment(scope)) return(FALSE)
-  by_name <- identical(code, quote(get(method, envir = home)))
-  if (by_name && exists("home", envir = scope, inherits = FALSE) &&
-      .pl_readable(scope, "home")) {
-    home <- get("home", envir = scope, inherits = FALSE)
-    return(is.environment(home) && .pl_user_scope(home))
-  }
-  .pl_user_scope(scope)
+# TRUE for a function a package defines in its own namespace, which is where
+# every method a package registers for a basic type is defined. One that
+# belongs to any other environment may be anybody's, whatever that
+# environment leads to.
+.pl_package_code <- function(fn) {
+  is.primitive(fn) || (is.function(fn) && isNamespace(environment(fn)))
 }
 
-# TRUE for an environment of the user's: it leads to the global environment
-# before it leads to a package.
-.pl_user_scope <- function(env) {
-  while (is.environment(env) && !identical(env, emptyenv())) {
-    if (identical(env, globalenv())) return(TRUE)
-    if (!.pl_user_env(env)) return(FALSE)
-    env <- parent.env(env)
+# A method that has not been fetched yet, judged by what will fetch it. TRUE
+# for the two kinds R writes itself, when they fetch from a package: from
+# where the package keeps its code (`lazyLoadDBfetch(...)`, set up by R's own
+# loader), or by name from the namespace it was registered from
+# (`get(method, envir = home)`). The second is also what registerS3method()
+# makes of a method given by name, and then `home` is wherever the script
+# said. Anything else was put there by hand.
+.pl_package_promise <- function(code, scope) {
+  if (!is.environment(scope) || identical(scope, emptyenv())) return(FALSE)
+  if (.pl_fetched_by_r(code)) return(identical(parent.env(scope), .BaseNamespaceEnv))
+  if (!identical(code, quote(get(method, envir = home))) ||
+      !exists("home", envir = scope, inherits = FALSE) || !.pl_readable(scope, "home")) {
+    return(FALSE)
   }
-  FALSE
-}
-
-# TRUE for a function written in a script or at the console, as opposed to
-# one that belongs to a package.
-.pl_user_code <- function(fn) {
-  is.function(fn) && !is.primitive(fn) && .pl_user_scope(environment(fn))
+  home <- get("home", envir = scope, inherits = FALSE)
+  is.environment(home) && isNamespace(home)
 }
 
 # Can `exprs` be evaluated again without running code of the user's?

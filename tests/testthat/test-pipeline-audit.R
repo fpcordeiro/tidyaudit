@@ -3855,3 +3855,76 @@ test_that("a list is keyed only when an environment finds what the list finds", 
   env <- new.env()
   expect_identical(keyed(env), env)
 })
+
+test_that("rows lost to NA are counted the same whatever the conditions carry along", {
+  lines <- c(
+    "d <- data.frame(id = 1:12, a = c(1, NA, 3, 4, NA, 6, 7, 8, NA, 10, 11, 12),",
+    "                b = c(NA, 1, 1, 0, 0, NA, 1, 1, 1, 0, NA, 1))",
+    # A column that carries names hands them on to every condition on it.
+    "d$tagged <- stats::setNames(d$a, letters[1:12])",
+    "one <- dplyr::filter(d, a > 3)",
+    "two <- dplyr::filter(d, a > 3, b == 1)",
+    "three <- dplyr::filter(d, a > 3, b == 1, id != 8)",
+    "named <- dplyr::filter(d, tagged > 3, b == 1)",
+    "mixed <- dplyr::filter(d, tagged > 3, id != 8, b == 1)",
+    "whole <- dplyr::filter(d, id > 6)"
+  )
+  env <- pl_counted(lines)
+  d <- env$d
+  # By the definition: no condition FALSE, and one of them missing.
+  lost <- function(...) {
+    m <- cbind(...)
+    sum(rowSums(is.na(m)) > 0 & rowSums(!m, na.rm = TRUE) == 0)
+  }
+  got <- function(name) pl_named(env$audit, name)$diag$na_dropped
+  expect_identical(got("one"), lost(d$a > 3))
+  expect_identical(got("two"), lost(d$a > 3, d$b == 1))
+  expect_identical(got("two"), 4L)
+  expect_identical(got("three"), lost(d$a > 3, d$b == 1, d$id != 8))
+  expect_identical(got("named"), got("two"))
+  expect_identical(got("mixed"), got("three"))
+  expect_identical(got("whole"), 0L)
+  expect_identical(nrow(env$two), 3L)
+  for (name in c("one", "two", "three", "named", "mixed", "whole")) {
+    expect_null(pl_named(env$audit, name)$diag$na_unchecked, label = name)
+  }
+})
+
+test_that("the cells a mutate changed are counted the same for every kind of column", {
+  lines <- c(
+    "d <- data.frame(id = 1:8)",
+    "d$num <- c(1, 2, NA, NA, 5, NaN, 7, 8)",
+    "d$chr <- c('a', 'b', NA, NA, 'e', 'f', 'g', 'h')",
+    "d$fct <- factor(c('x', 'y', NA, NA, 'x', 'y', 'x', 'y'))",
+    "d$day <- as.Date('2024-01-01') + c(0, 1, NA, NA, 4, 5, 6, 7)",
+    "d$tag <- stats::setNames(c(1, 2, NA, NA, 5, 6, 7, 8), letters[1:8])",
+    "d$int <- c(1L, 2L, NA, NA, 5L, 6L, 7L, 8L)",
+    # Rows 1 and 7 change, row 3 is filled in, row 5 goes missing, row 4 stays
+    # missing, the others stay as they are.
+    "altered <- function(v, other) { v[c(1, 7)] <- other; v[3] <- other[1]; v[5] <- NA; v }",
+    "m <- dplyr::mutate(d, num = altered(num, c(10, 70)), chr = altered(chr, c('A', 'G')),",
+    "                   fct = altered(fct, factor(c('y', 'y'), levels = c('x', 'y'))),",
+    "                   day = altered(day, as.Date(c('2030-01-01', '2030-01-02'))),",
+    "                   tag = altered(tag, c(10, 70)), int = altered(int, c(10, 70)))"
+  )
+  env <- pl_counted(lines)
+  changed <- pl_named(env$audit, "m")$diag$modified
+  names(changed) <- vapply(changed, `[[`, character(1L), "column")
+  for (col in c("num", "chr", "fct", "day", "tag", "int")) {
+    a <- env$d[[col]]
+    b <- env$m[[col]]
+    if (is.factor(a)) {
+      a <- as.character(a)
+      b <- as.character(b)
+    }
+    # By the definition: not equal, and not missing on both sides.
+    same <- unname(as.vector(a == b))
+    by_hand <- sum(!(is.na(a) & is.na(b)) & !(same %in% TRUE))
+    expect_identical(changed[[col]]$n_changed, by_hand, label = col)
+    expect_identical(changed[[col]]$na_new, 1L, label = col)
+    expect_identical(changed[[col]]$na_filled, 1L, label = col)
+  }
+  # Two changed, one filled in, one lost; NaN is missing on both sides.
+  expect_identical(changed$num$n_changed, 4L)
+  expect_identical(changed$fct$n_changed, 4L)
+})

@@ -336,16 +336,27 @@
   ok <- vapply(preds, function(p) is.logical(p) && length(p) == n_in, logical(1L))
   if (!all(ok)) return(diag)
 
-  any_false <- Reduce(`|`, lapply(preds, function(p) !is.na(p) & !p))
-  any_na <- Reduce(`|`, lapply(preds, is.na))
+  # A row is kept when every condition is TRUE, dropped when one is FALSE, and
+  # lost to NA when none is FALSE and one is missing.
+  if (all(vapply(preds, .pl_bare_lgl, logical(1L)))) {
+    # Which is what `&` makes of plain logical vectors, in one pass.
+    every <- Reduce(`&`, preds)
+    kept <- sum(every, na.rm = TRUE)
+    lost <- sum(is.na(every))
+  } else {
+    any_false <- Reduce(`|`, lapply(preds, function(p) !is.na(p) & !p))
+    any_na <- Reduce(`|`, lapply(preds, is.na))
+    kept <- sum(!any_false & !any_na)
+    lost <- sum(any_na & !any_false)
+  }
   # The conditions as worked out here must keep the rows the filter kept. If
   # they do not, they are not the conditions that ran, and nothing is said
   # about them.
-  if (sum(!any_false & !any_na) != n_out) {
+  if (kept != n_out) {
     diag$na_unchecked <- "a condition that could not be worked out again"
     return(diag)
   }
-  diag$na_dropped <- sum(any_na & !any_false)
+  diag$na_dropped <- lost
   if (diag$na_dropped > 0L) {
     px <- s$nodes[[node$parents[[1L]]]]
     # The columns each condition reads, taken from the condition as it ran:
@@ -405,6 +416,12 @@
 }
 
 
+# TRUE for a logical vector and nothing more: no class whose methods could
+# answer for it, no names or dimensions to carry along. What `&` and `|` make
+# of such vectors is settled by their values alone.
+.pl_bare_lgl <- function(x) is.logical(x) && is.null(attributes(x))
+
+
 # -- Column-changing verbs ----------------------------------------------------
 
 .pl_diag_mutate <- function(s, spec, node, inputs, value, frame) {
@@ -446,7 +463,16 @@
         b <- as.character(b)
       }
       eq <- suppressWarnings(a == b)
-      out$n_changed <- sum(!(eq %in% TRUE) & !(na_a & na_b))
+      # A cell changed unless the two values are equal or both are missing.
+      both <- na_a & na_b
+      out$n_changed <- if (.pl_bare_lgl(eq) && .pl_bare_lgl(both) && !anyNA(both) &&
+                           length(eq) == length(both)) {
+        # Counted from the cells that did not change: `|` is TRUE for exactly
+        # those, when both sides are plain logical vectors.
+        length(eq) - sum(eq | both, na.rm = TRUE)
+      } else {
+        sum(!(eq %in% TRUE) & !both)
+      }
     }
     # Values that existed and are now missing: the fingerprint of a failed
     # conversion such as as.numeric("N/A").

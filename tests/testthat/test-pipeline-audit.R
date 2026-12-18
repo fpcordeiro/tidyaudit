@@ -1205,7 +1205,7 @@ test_that("a trailing comma in a call does not cost the step its diagnostics", {
 })
 
 # Run lines with Rscript, with tidyaudit available as it is in this session.
-pl_rscript <- function(lines) {
+pl_rscript <- function(lines, timeout = 0) {
   ns <- asNamespace("tidyaudit")
   head <- character()
   if (!is.null(ns$.__DEVTOOLS__)) {
@@ -1221,7 +1221,7 @@ pl_rscript <- function(lines) {
   }, add = TRUE)
   out <- suppressWarnings(system2(file.path(R.home("bin"), "Rscript"),
                                   c("--vanilla", shQuote(path)),
-                                  stdout = TRUE, stderr = TRUE))
+                                  stdout = TRUE, stderr = TRUE, timeout = timeout))
   list(status = attr(out, "status") %||% 0L, output = out)
 }
 
@@ -2975,4 +2975,362 @@ test_that("the time the audit reports for itself includes putting the result tog
   audit <- pl_run("d <- data.frame(a = 1)")
   expect_gte(audit$overhead, 0.3)
   expect_gte(audit$duration, audit$overhead)
+})
+
+
+# ---- Scripts and scopes the audit must not lose, and reading again without running or waiting ----
+
+test_that("a script handed on to source() is a script of the pipeline all the same", {
+  dir <- pl_dir()
+  on.exit({
+    unlink(dir, recursive = TRUE)
+    suppressWarnings(rm(list = c("pl_probe_x", "pl_probe_y"), envir = globalenv()))
+  }, add = TRUE)
+  at <- function(...) file.path(dir, ...)
+  run <- function(script, report = NULL, ...) {
+    suppressMessages(audit_pipeline(at(script), report = if (!is.null(report)) at(report),
+                                    open = FALSE, quiet = TRUE, env = pl_env(), ...))
+  }
+  writeLines("y <- data.frame(b = 1:2)", at("child.R"))
+  # Arguments the audit hands on to source(): a fourth one, and one by name.
+  # And source() by its full name, which is the same function.
+  writeLines(sprintf("source('%s', TRUE, FALSE, FALSE)", at("child.R")), at("fourth.R"))
+  writeLines(sprintf("source('%s', encoding = 'UTF-8')", at("child.R")), at("named.R"))
+  writeLines(sprintf("base::source('%s')", at("child.R")), at("spelled.R"))
+  writeLines(sprintf("base::source('%s', print.eval = FALSE)", at("child.R")), at("both.R"))
+  for (script in c("fourth.R", "named.R", "spelled.R", "both.R")) {
+    audit <- run(script)
+    full <- unlist(lapply(audit$scripts, `[[`, "full"), use.names = FALSE)
+    expect_true(normalizePath(at("child.R"), winslash = "/") %in% full)
+    expect_false(audit$failed)
+  }
+
+  # It runs where the scripts of the pipeline run, not in the global
+  # environment, whatever else the call says.
+  assign("pl_probe_x", 1000, envir = globalenv())
+  writeLines("pl_probe_y <- pl_probe_x + 1", at("adds.R"))
+  writeLines(c("pl_probe_x <- 10",
+               sprintf("source('%s', encoding = 'UTF-8')", at("adds.R")),
+               sprintf("source('%s', print.eval = FALSE)", at("adds.R")),
+               sprintf("base::source('%s')", at("adds.R"))), at("scoped.R"))
+  env <- pl_env()
+  suppressMessages(audit_pipeline(at("scoped.R"), env = env, open = FALSE, quiet = TRUE))
+  expect_equal(env$pl_probe_y, 11)
+  expect_false(exists("pl_probe_y", envir = globalenv(), inherits = FALSE))
+  expect_equal(get("pl_probe_x", envir = globalenv()), 1000)
+
+  # An argument source() never looks at is not evaluated here either.
+  writeLines(sprintf("source('%s', max.deparse.length = stop('never asked for'))", at("child.R")),
+             at("lazy.R"))
+  expect_false(run("lazy.R")$failed)
+
+  # So the report is not written over it, under whatever name.
+  made <- isTRUE(suppressWarnings(file.symlink(at("child.R"), at("to-child.html"))))
+  skip_if_not(made, "symbolic links cannot be made here")
+  for (script in c("fourth.R", "named.R", "spelled.R", "both.R")) {
+    expect_warning(audit <- run(script, "to-child.html"), "would replace it")
+    expect_null(audit$report)
+    expect_equal(readLines(at("child.R")), "y <- data.frame(b = 1:2)")
+  }
+})
+
+test_that("the report replaces nothing but an earlier report", {
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  at <- function(...) file.path(dir, ...)
+  writeLines("x <- dplyr::filter(data.frame(a = 1:3), a > 1)", at("job.R"))
+  run <- function(script, report) {
+    suppressMessages(audit_pipeline(at(script), report = at(report), open = FALSE,
+                                    quiet = TRUE, env = pl_env()))
+  }
+  # Somebody's page.
+  writeLines("<html><body>my notes</body></html>", at("notes.html"))
+  expect_warning(audit <- run("job.R", "notes.html"), "is not an audit report")
+  expect_null(audit$report)
+  expect_equal(readLines(at("notes.html")), "<html><body>my notes</body></html>")
+  expect_error(audit_export(audit, at("notes.html")), "would replace it")
+
+  # An empty file, and the report of an earlier run, are replaced.
+  file.create(at("empty.html"))
+  expect_match(readLines(run("job.R", "empty.html")$report, n = 1L), "DOCTYPE", fixed = TRUE)
+  expect_match(readLines(run("job.R", "empty.html")$report, n = 1L), "DOCTYPE", fixed = TRUE)
+
+  # A script run by means the audit does not follow is not known to be one,
+  # and is still not replaced.
+  writeLines("z <- 1", at("unseen.R"))
+  writeLines(sprintf("sys.source('%s', envir = environment())", at("unseen.R")), at("main.R"))
+  made <- isTRUE(suppressWarnings(file.symlink(at("unseen.R"), at("to-unseen.html"))))
+  skip_if_not(made, "symbolic links cannot be made here")
+  expect_warning(audit <- run("main.R", "to-unseen.html"), "would replace it")
+  expect_equal(readLines(at("unseen.R")), "z <- 1")
+})
+
+test_that("an argument handed on through `...` is read where it was written", {
+  dir <- pl_dir()
+  on.exit({
+    unlink(dir, recursive = TRUE)
+    suppressWarnings(rm(list = c("pl_probe_path", "pl_probe_key"), envir = globalenv()))
+  }, add = TRUE)
+  csv <- file.path(dir, "codes.csv")
+  writeLines(c("zip,v", "00123,1", "04567,2"), csv)
+  # Variables of the session that share a name with a helper's argument.
+  assign("pl_probe_path", "PL-PROBE-NOT-A-PATH", envir = globalenv())
+  assign("pl_probe_key", "other", envir = globalenv())
+  lines <- c(
+    "readit <- function(...) read.table(..., header = TRUE, sep = ',')",
+    "loadit <- function(pl_probe_path) readit(pl_probe_path)",
+    sprintf("codes <- loadit('%s')", csv),
+    "d1 <- data.frame(k = 1:3, other = c(1, 1, 2))",
+    "d2 <- data.frame(k = c(1, 2, 2), other = c(1, 1, 9), w = 1)",
+    "joiner <- function(a, b, ...) merge(a, b, ...)",
+    "joined <- (function(pl_probe_key) joiner(d1, d2, by = pl_probe_key))('k')",
+    "a <- data.frame(k = 1:5)",
+    "b <- data.frame(k = 1:7)",
+    "p <- data.frame(k = 1)",
+    "q <- data.frame(k = 2:3)",
+    "stack <- function(...) dplyr::bind_rows(...)",
+    "both <- (function(a, b) stack(a, b))(p, q)"
+  )
+  for (values in c(TRUE, FALSE)) {
+    audit <- pl_run(lines, values = values)
+    text <- pl_report_text(audit)
+    expect_false(grepl("PL-PROBE-NOT-A-PATH", text, fixed = TRUE))
+    shown <- vapply(audit$files, `[[`, character(1L), "display")
+    expect_false(any(grepl("PL-PROBE", shown, fixed = TRUE)))
+    # The keys of the merge are the ones it was given, not the session's.
+    expect_equal(pl_named(audit, "joined")$diag$by_x, "k")
+    # The tables bound are the ones handed down, not their namesakes.
+    both <- pl_named(audit, "both")
+    expect_equal(both$parents, c(pl_named(audit, "p")$id, pl_named(audit, "q")$id))
+    expect_equal(both$diag$rows, c(1L, 2L))
+  }
+  # The label still shows what the helper was given.
+  expect_match(pl_named(audit, "both")$label, "bind_rows(a, b)", fixed = TRUE)
+})
+
+test_that("a table named in an expression is found where the expression was written", {
+  audit <- pl_run(c(
+    "ref <- data.frame(k = 1:3, r = 1)",
+    "other <- data.frame(k = 1:3, o = 2)",
+    "d <- data.frame(k = 1:3)",
+    # The helper's argument shares its name with a table of the script.
+    "f <- function(ref) dplyr::left_join(d, utils::head(ref, 2), by = 'k')",
+    "out <- f(other)"
+  ))
+  out <- pl_named(audit, "out")
+  right <- audit$nodes[[out$parents[[2L]]]]
+  expect_equal(right$parents, pl_named(audit, "other")$id)
+  expect_false(pl_named(audit, "ref")$id %in% right$parents)
+})
+
+test_that("looking for registered methods runs nothing and fetches nothing", {
+  table <- asNamespace("stats")[[".__S3MethodsTable__."]]
+  skip_if(exists("median.difftime", envir = table, inherits = FALSE))
+  drop <- function() {
+    if (exists("median.difftime", envir = table, inherits = FALSE)) {
+      rm(list = "median.difftime", envir = table)
+    }
+  }
+  on.exit(drop(), add = TRUE)
+  checked <- c("d <- data.frame(x = c(1, NA, 3))", "out <- dplyr::filter(d, x > 1)")
+
+  # A method R has not fetched yet stays unfetched, and code waiting in such
+  # a binding is not run to find out whose it is.
+  env <- pl_counted(c(
+    "delayedAssign('median.difftime', { n <- n + 1L; function(x, ...) 5 },",
+    "              assign.env = asNamespace('stats')[['.__S3MethodsTable__.']])",
+    checked
+  ))
+  expect_equal(env$n, 0L)
+  expect_true(rlang::env_binding_are_lazy(table, "median.difftime"))
+  expect_equal(pl_named(env$audit, "out")$diag$na_unchecked, "a method defined in the script")
+  drop()
+
+  # Registered by the name of a function of the script: R keeps that as a
+  # promise too.
+  env <- pl_counted(c(
+    "middle <- function(x, ...) { n <<- n + 1L; stats::median(unclass(x), na.rm = TRUE) }",
+    "registerS3method('median', 'difftime', 'middle')",
+    "d <- data.frame(gap = as.difftime(c(1, 5, NA, 9), units = 'days'))",
+    "out <- dplyr::filter(d, as.numeric(gap) > median(gap))"
+  ))
+  expect_equal(env$n, 1L)
+  expect_equal(pl_named(env$audit, "out")$diag$na_unchecked, "a method defined in the script")
+  drop()
+
+  # Without any of that, the check is made, and what it left unfetched in
+  # the tables is still unfetched.
+  waiting <- function() {
+    sum(vapply(loadedNamespaces(), function(pkg) {
+      tbl <- asNamespace(pkg)[[".__S3MethodsTable__."]]
+      if (is.environment(tbl)) sum(rlang::env_binding_are_lazy(tbl)) else 0L
+    }, numeric(1L)))
+  }
+  before <- waiting()
+  audit <- pl_run(checked)
+  expect_equal(pl_named(audit, "out")$diag$na_dropped, 1L)
+  expect_equal(waiting(), before)
+  expect_length(audit$notes, 0L)
+})
+
+test_that("the first filter of a fresh session is checked like any other", {
+  skip_on_cran()
+  if (!is.null(asNamespace("tidyaudit")$.__DEVTOOLS__)) skip_if_not_installed("pkgload")
+  fresh <- pl_rscript(c(
+    "tidyaudit::audit_on(open = FALSE, quiet = TRUE)",
+    "d <- data.frame(x = c(1, NA, 3))",
+    "k <- dplyr::filter(d, x > 1)",
+    "a <- tidyaudit::audit_off()",
+    "step <- Filter(function(n) identical(n$op, 'filter'), a$nodes)[[1L]]",
+    "cat('lost to NA:', step$diag$na_dropped, '\\n')",
+    "cat('notes:', length(a$notes), '\\n')"
+  ))
+  expect_equal(fresh$status, 0L)
+  expect_true(any(grepl("lost to NA: 1", fresh$output, fixed = TRUE)))
+  expect_true(any(grepl("notes: 0", fresh$output, fixed = TRUE)))
+})
+
+test_that("reading a file again evaluates nothing it was given", {
+  dir <- pl_dir()
+  on.exit({
+    unlink(dir, recursive = TRUE)
+    options(pl.probe = NULL)
+  }, add = TRUE)
+  two <- file.path(dir, "two.txt")
+  csv <- file.path(dir, "two.csv")
+  writeLines(c("1 2", "3 4"), two)
+  writeLines(c("a,b", "1,2"), csv)
+  options(pl.probe = NULL)
+  lines <- c(
+    # A call held as data: read.table() takes its two parts for two names.
+    "cn <- quote(options(pl.probe = 1))",
+    sprintf("d <- read.table('%s', col.names = cn)", two),
+    sprintf("e <- read.csv('%s', col.names = cn)", csv),
+    "seen <- getOption('pl.probe')"
+  )
+  plain <- pl_counted(lines, audited = FALSE)
+  expect_null(getOption("pl.probe"))
+  env <- pl_counted(lines)
+  expect_null(getOption("pl.probe"))
+  expect_null(env$seen)
+  expect_identical(names(env$d), names(plain$d))
+  expect_identical(names(env$e), names(plain$e))
+  expect_length(env$audit$notes, 0L)
+})
+
+test_that("a file is read again only as far as it was read the first time", {
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  csv <- file.path(dir, "codes.csv")
+  writeLines(c("zip,v", "11111,1", "00123,2", "04567,3"), csv)
+  audit <- pl_run(c(
+    sprintf("f <- '%s'", csv),
+    "one <- read.csv(f, nrows = 1)",
+    "tab <- read.table(f, header = TRUE, sep = ',', nrows = 1)",
+    "all <- read.csv(f)"
+  ))
+  lost <- function(name) length(pl_named(audit, name)$diag$lost_zeros)
+  # The rows with leading zeros were never read into these tables.
+  expect_equal(lost("one"), 0L)
+  expect_equal(lost("tab"), 0L)
+  expect_equal(lost("all"), 1L)
+  shown <- Filter(function(f) !identical(f$table, "all"), audit$flags)
+  expect_false(any(grepl("00123", unlist(shown), fixed = TRUE)))
+
+  # readr keeps leading zeros as text; what it loses is digits.
+  skip_if_not_installed("readr")
+  ids <- file.path(dir, "ids.csv")
+  writeLines(c("id,v", "1,1", "12345678901234567890,2", "98765432109876543210,3"), ids)
+  audit <- pl_run(c(
+    sprintf("f <- '%s'", ids),
+    "first <- readr::read_csv(f, n_max = 1, show_col_types = FALSE)",
+    "whole <- readr::read_csv(f, show_col_types = FALSE)"
+  ))
+  long <- function(name) length(pl_named(audit, name)$diag$big_ints)
+  expect_equal(long("first"), 0L)
+  expect_equal(long("whole"), 1L)
+  shown <- Filter(function(f) !identical(f$table, "whole"), audit$flags)
+  expect_false(any(grepl("1234567890", unlist(shown), fixed = TRUE)))
+})
+
+test_that("column types given to read.csv() are types that were declared", {
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  csv <- file.path(dir, "codes.csv")
+  writeLines(c("zip,v", "00123,1"), csv)
+  audit <- pl_run(c(
+    sprintf("f <- '%s'", csv),
+    "guessed <- read.csv(f)",
+    # read.csv() hands `colClasses` on to read.table() in `...`.
+    "named <- read.csv(f, colClasses = c(zip = 'character'))",
+    "text <- read.delim(f, sep = ',', colClasses = 'character')",
+    "pick <- function() 'character'",
+    "called <- read.csv(f, colClasses = pick())",
+    "direct <- read.table(f, header = TRUE, sep = ',', colClasses = 'character')"
+  ))
+  guessed <- vapply(Filter(function(f) identical(f$code, "types_guessed"), audit$flags),
+                    `[[`, character(1L), "table")
+  expect_identical(guessed, "guessed")
+  expect_true(pl_named(audit, "named")$diag$types_declared)
+  expect_true(pl_named(audit, "called")$diag$types_declared)
+  expect_identical(pl_named(audit, "named")$nrow, 1L)
+})
+
+test_that("only a file that stays where it is counts as one to read again", {
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  regular <- tidyaudit:::.pl_regular_file
+  full <- file.path(dir, "full.csv")
+  empty <- file.path(dir, "empty.csv")
+  writeLines("a,b", full)
+  file.create(empty)
+  expect_true(regular(full))
+  expect_false(regular(empty))
+  expect_false(regular(dir))
+  expect_false(regular(file.path(dir, "not-there.csv")))
+  expect_false(regular(NA_character_))
+
+  skip_on_os("windows")
+  pipe <- file.path(dir, "pipe.csv")
+  skip_if_not(identical(suppressWarnings(system2("mkfifo", shQuote(pipe))), 0L),
+              "named pipes cannot be made here")
+  expect_false(regular(pipe))
+  # Nor is one opened to compare it with another file: that would wait for
+  # somebody to write to it.
+  expect_false(tidyaudit:::.pl_same_file(pipe, empty))
+})
+
+test_that("a pipe is read once: as a table, and as a script", {
+  skip_on_cran()
+  skip_on_os("windows")
+  if (!is.null(asNamespace("tidyaudit")$.__DEVTOOLS__)) skip_if_not_installed("pkgload")
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  data <- file.path(dir, "data.csv")
+  code <- file.path(dir, "code.R")
+  skip_if_not(identical(suppressWarnings(system2("mkfifo", shQuote(data))), 0L),
+              "named pipes cannot be made here")
+  system2("mkfifo", shQuote(code))
+  feed <- function(text, into) {
+    sprintf("system(\"printf '%s' > '%s' &\")", text, into)
+  }
+  # Whoever wrote to the pipe has gone by the time the table is back, so
+  # reading it a second time would wait for ever.
+  table <- pl_rscript(c(
+    "tidyaudit::audit_on(open = FALSE, quiet = TRUE)",
+    feed("zip,v\\\\n00123,1\\\\n04567,2\\\\n", data),
+    sprintf("d <- suppressWarnings(read.csv('%s'))", data),
+    "a <- tidyaudit::audit_off()",
+    "cat('rows:', nrow(d), 'steps:', length(a$nodes), '\\n')"
+  ), timeout = 60)
+  expect_equal(table$status, 0L)
+  expect_true(any(grepl("rows: 2 steps: 1", table$output, fixed = TRUE)))
+
+  script <- pl_rscript(c(
+    feed("x <- dplyr::filter(data.frame(a = 1:3), a > 1)\\\\n", code),
+    sprintf("a <- suppressWarnings(tidyaudit::audit_pipeline('%s', open = FALSE, quiet = TRUE))", code),
+    "cat('statements:', length(a$statements), 'failed:', a$failed, '\\n')"
+  ), timeout = 60)
+  expect_equal(script$status, 0L)
+  expect_true(any(grepl("statements: 1 failed: FALSE", script$output, fixed = TRUE)))
 })

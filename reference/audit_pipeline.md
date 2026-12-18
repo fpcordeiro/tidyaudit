@@ -206,40 +206,40 @@ writeLines(c(
 ), script)
 audit <- audit_pipeline(script, open = FALSE)
 #> 
-#> ── Pipeline audit: "file18e14b85fe86.R" ────────────────────────────────────────
+#> ── Pipeline audit: "file180b11795589.R" ────────────────────────────────────────
 #> 4 statements · 4 tables · 4 steps
-#> Ran in 128 ms (audit overhead 120 ms)
+#> Ran in 148 ms (audit overhead 141 ms)
 #> 
 #> Flags: 2 high · 4 medium · 1 info
-#> ✖ file18e14b85fe86.R:5 left_join: 1 unmatched key (1 row) would match after
+#> ✖ file180b11795589.R:5 left_join: 1 unmatched key (1 row) would match after
 #> trimming spaces and ignoring case
-#> ✖ file18e14b85fe86.R:5 left_join added 1 row through repeated matches on `cust`
+#> ✖ file180b11795589.R:5 left_join added 1 row through repeated matches on `cust`
 #> (4 in, 5 out)
-#> ! file18e14b85fe86.R:1 `cust` has 1 value written more than one way
-#> ! file18e14b85fe86.R:3 `custs` has 1 row that repeats another row exactly
+#> ! file180b11795589.R:1 `cust` has 1 value written more than one way
+#> ! file180b11795589.R:3 `custs` has 1 row that repeats another row exactly
 #> (33.3%)
-#> ! file18e14b85fe86.R:4 filter dropped 1 row because the condition was NA
+#> ! file180b11795589.R:4 filter dropped 1 row because the condition was NA
 #> (amount > 15)
-#> ! file18e14b85fe86.R:5 left_join: 3 of 4 rows (75.0%) found no match
-#> ℹ file18e14b85fe86.R:4 `cust` has 1 value with leading or trailing spaces
+#> ! file180b11795589.R:5 left_join: 3 of 4 rows (75.0%) found no match
+#> ℹ file180b11795589.R:4 `cust` has 1 value with leading or trailing spaces
 audit
 #> 
-#> ── Pipeline audit: "file18e14b85fe86.R" ────────────────────────────────────────
+#> ── Pipeline audit: "file180b11795589.R" ────────────────────────────────────────
 #> 4 statements · 4 tables · 4 steps
-#> Ran in 128 ms (audit overhead 120 ms)
+#> Ran in 148 ms (audit overhead 141 ms)
 #> 
 #> Flags: 2 high · 4 medium · 1 info
-#> ✖ file18e14b85fe86.R:5 left_join: 1 unmatched key (1 row) would match after
+#> ✖ file180b11795589.R:5 left_join: 1 unmatched key (1 row) would match after
 #> trimming spaces and ignoring case
-#> ✖ file18e14b85fe86.R:5 left_join added 1 row through repeated matches on `cust`
+#> ✖ file180b11795589.R:5 left_join added 1 row through repeated matches on `cust`
 #> (4 in, 5 out)
-#> ! file18e14b85fe86.R:1 `cust` has 1 value written more than one way
-#> ! file18e14b85fe86.R:3 `custs` has 1 row that repeats another row exactly
+#> ! file180b11795589.R:1 `cust` has 1 value written more than one way
+#> ! file180b11795589.R:3 `custs` has 1 row that repeats another row exactly
 #> (33.3%)
-#> ! file18e14b85fe86.R:4 filter dropped 1 row because the condition was NA
+#> ! file180b11795589.R:4 filter dropped 1 row because the condition was NA
 #> (amount > 15)
-#> ! file18e14b85fe86.R:5 left_join: 3 of 4 rows (75.0%) found no match
-#> ℹ file18e14b85fe86.R:4 `cust` has 1 value with leading or trailing spaces
+#> ! file180b11795589.R:5 left_join: 3 of 4 rows (75.0%) found no match
+#> ℹ file180b11795589.R:4 `cust` has 1 value with leading or trailing spaces
 
 # The same for a block of code, with a declared key:
 audit_pipeline({
@@ -249,7 +249,7 @@ audit_pipeline({
 #> 
 #> ── Pipeline audit: "code block" ────────────────────────────────────────────────
 #> 2 statements · 2 tables · 2 steps
-#> Ran in 12 ms (audit overhead 7 ms)
+#> Ran in 11 ms (audit overhead 7 ms)
 #> 
 #> Flags: 1 high · 0 medium · 0 info
 #> ✖ `sku` does not identify the rows of `items`

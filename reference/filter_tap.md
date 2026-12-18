@@ -170,7 +170,7 @@ result <- df |>
 print(trail)
 #> 
 #> ── Audit Trail: "filter_example" ───────────────────────────────────────────────
-#> Created: 2026-12-18 18:23:34
+#> Created: 2026-12-18 20:49:20
 #> Snapshots: 2
 #> 
 #>   #  Label     Rows  Cols  NAs  Type                        
@@ -193,7 +193,7 @@ result2 <- df |>
 print(trail2)
 #> 
 #> ── Audit Trail: "filter_out_example" ───────────────────────────────────────────
-#> Created: 2026-12-18 18:23:34
+#> Created: 2026-12-18 20:49:20
 #> Snapshots: 2
 #> 
 #>   #  Label         Rows  Cols  NAs  Type                        

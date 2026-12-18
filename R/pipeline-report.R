@@ -71,12 +71,23 @@
     displaced = s$displaced
   )
   # Each stage is guarded on its own: a rule that fails must not cost the
-  # user the rest of the audit.
+  # user the rest of the audit. What a stage warns about is no more the
+  # script's than what the audit warned about while the script ran, and is
+  # kept with the notes in the same way; see .pl_own_code().
   guard <- function(what, expr, otherwise = NULL) {
-    tryCatch(expr, error = function(e) {
-      result$notes <<- c(result$notes, .pl_note_text(s, paste0(what, " failed"), e))
-      otherwise
-    })
+    withCallingHandlers(
+      tryCatch(expr, error = function(e) {
+        result$notes <<- c(result$notes, .pl_note_text(s, paste0(what, " failed"), e))
+        otherwise
+      }),
+      warning = function(w) {
+        note <- .pl_note_text(s, paste0(what, " gave a warning"), w)
+        if (!note %in% result$notes && length(result$notes) < 50L) {
+          result$notes <<- c(result$notes, note)
+        }
+        tryInvokeRestart("muffleWarning")
+      }
+    )
   }
   if (isTRUE(s$failed)) result$error <- guard("locating the error", .pl_stopped_at(result, s$fault))
   if (!is.null(s$baseline)) {

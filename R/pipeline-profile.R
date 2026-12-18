@@ -234,7 +234,13 @@
     # From here on `counts` are rows of the column: exact, or estimated from
     # the rows of the sample.
     counts <- est(counts)
-    p$n_empty <- sum(counts[vals == ""])
+    # A factor can have a missing value among its levels. It is a value like
+    # the others and is counted with them, but a comparison with it has no
+    # answer: it is not an empty string, and no more in the way of a number
+    # than an empty string is.
+    absent <- is.na(vals)
+    empty <- !absent & vals == ""
+    p$n_empty <- sum(counts[empty])
     # R warns here about text that is not valid in its encoding, and what
     # follows fails on it or goes its own way. The shorter routes below are
     # for text R reads without a word, in a vector without a class, and of
@@ -248,7 +254,7 @@
     p$n_padded <- sum(counts[padded])
 
     # Nothing but the characters trimws() takes off.
-    blank <- vals != "" & if (plain) {
+    blank <- !empty & if (plain) {
       grepl("^[ \t\r\n]+$", vals, perl = TRUE)
     } else {
       !nzchar(trimws(vals))
@@ -257,7 +263,7 @@
 
     # Numbers stored as text, usually because of a stray "N/A" or "-".
     num <- suppressWarnings(as.numeric(vals))
-    is_num <- !is.na(num) | vals == ""
+    is_num <- !is.na(num) | empty | absent
     p$num_share <- sum(counts[is_num]) / sum(counts)
 
     # Words that stand in for a missing value without being one.
@@ -301,7 +307,8 @@
     if (isTRUE(opts$values)) {
       ord <- utils::head(order(-counts), opts$top_n)
       p$top <- list(values = .pl_trunc(vals[ord]), counts = counts[ord])
-      if (p$num_share >= 0.9 && p$num_share < 1) {
+      # No share to speak of when none of the rows read holds a value.
+      if (isTRUE(p$num_share >= 0.9 && p$num_share < 1)) {
         bad <- order(-counts * !is_num)
         bad <- bad[!is_num[bad]]
         p$not_numeric <- .pl_trunc(utils::head(vals[bad], 4L), 30L)

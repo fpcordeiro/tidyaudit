@@ -732,7 +732,9 @@
   fresh <- character()
   for (j in seq_along(node$cols)) {
     p <- x$columns[[node$cols[[j]]]]
-    col <- node$col_names[[j]]
+    # A table without column names has none to read. Its columns go by the
+    # empty name, as those of a table whose names are all empty do.
+    col <- if (is.null(node$col_names)) "" else node$col_names[[j]]
     if (is.null(p)) next
     # TRUE the first time this problem shows up in this column's lineage.
     once <- function(code) {
@@ -808,7 +810,8 @@
             "R does not treat these as missing: is.na() is FALSE, and they count as a category of their own.",
             columns = col)
       }
-      empties <- (p$n_empty %||% 0) + (p$n_blank %||% 0)
+      # Whichever of the two counts is known.
+      empties <- sum(p$n_empty, p$n_blank, na.rm = TRUE)
       if (empties > 0 && once("empty_strings")) {
         add(node, "info", "empty_strings", "missing",
             sprintf("`%s` has %s empty or blank string%s", col, .pl_n_rows(p, empties),
@@ -875,7 +878,7 @@
                    " A code such as 999 standing in for \"missing\" will distort every mean and sum."),
             columns = col)
       }
-      rare_neg <- isTRUE(p$n_neg > 0) && n_ok > 0 && p$n_neg / n_ok <= 0.05 &&
+      rare_neg <- isTRUE(p$n_neg > 0) && isTRUE(n_ok > 0 && p$n_neg / n_ok <= 0.05) &&
         isTRUE(p$mostly_positive)
       if (rare_neg && isTRUE(p$code_min)) {
         if (once("sentinel_min")) {
@@ -1025,9 +1028,10 @@
 # An identifier that is unique for almost every row usually marks duplicates.
 .pl_near_unique <- function(node, col, p, add, once) {
   n_ok <- node$nrow - (p$n_na %||% 0)
-  if (isTRUE(p$approx) || n_ok < 2 || is.null(p$n_distinct)) return(invisible(NULL))
+  # Without both counts there is nothing to say.
+  if (isTRUE(p$approx) || !isTRUE(n_ok >= 2) || is.null(p$n_distinct)) return(invisible(NULL))
   ratio <- p$n_distinct / n_ok
-  if (ratio >= 0.9 && ratio < 1 && once("near_unique")) {
+  if (isTRUE(ratio >= 0.9 && ratio < 1) && once("near_unique")) {
     add(node, "medium", "near_unique", "keys",
         sprintf("`%s` is almost a key: %s row%s share a value with another row", col,
                 .pl_n(n_ok - p$n_distinct), .pl_s(n_ok - p$n_distinct)),

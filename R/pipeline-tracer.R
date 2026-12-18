@@ -96,6 +96,22 @@
 
 .pl_node_id <- function(seq) paste0("n", seq)
 
+# Run code of the audit's own in the middle of a script. A warning raised
+# there is not the script's, and left to travel on it would be taken for one:
+# recorded with the statement that is running, shown to whoever runs the
+# script, caught by a handler the script set up for its own calls, and made an
+# error by a session that turns warnings into errors. So it stops here and is
+# kept as a note, each different one once: something the audit looked at gave
+# it pause (text that is not valid in its encoding, a value too long to match
+# a pattern against), and what it reports about that may be incomplete.
+# `what` says what the audit was doing.
+.pl_own_code <- function(s, what, expr) {
+  withCallingHandlers(expr, warning = function(w) {
+    if (!.pl_note_text(s, what, w) %in% s$notes) .pl_note(s, what, w)
+    tryInvokeRestart("muffleWarning")
+  })
+}
+
 
 # -- Hooks --------------------------------------------------------------------
 
@@ -104,10 +120,12 @@
 .pl_hook_enter <- function(key, frame, call, caller) {
   s <- .pl$session
   if (is.null(s) || s$paused) return(invisible(NULL))
-  s$stack[[length(s$stack) + 1L]] <- list(
-    key = key, frame = frame, call = call, caller = caller,
-    seq0 = s$node_seq, t0 = .pl_now(), child = 0
-  )
+  .pl_own_code(s, paste0("warning while recording ", key), {
+    s$stack[[length(s$stack) + 1L]] <- list(
+      key = key, frame = frame, call = call, caller = caller,
+      seq0 = s$node_seq, t0 = .pl_now(), child = 0
+    )
+  })
   invisible(NULL)
 }
 
@@ -117,6 +135,14 @@
 .pl_hook_exit <- function(key, frame, value) {
   s <- .pl$session
   if (is.null(s) || s$paused) return(invisible(NULL))
+  # Read here, in the exit handler itself: that is where R says what the call
+  # returned.
+  force(value)
+  .pl_own_code(s, paste0("warning while recording ", key), .pl_call_exit(s, key, frame, value))
+  invisible(NULL)
+}
+
+.pl_call_exit <- function(s, key, frame, value) {
   i <- length(s$stack)
   while (i >= 1L && !identical(s$stack[[i]]$frame, frame)) i <- i - 1L
   if (i < 1L) return(invisible(NULL))
@@ -1133,8 +1159,23 @@
 # -- Statements ---------------------------------------------------------------
 
 # Statements nest when a script sources another script, hence the stack.
+#
+# Opening and closing a statement is work of the audit's own, done between
+# the statements of a script and, for a script run from another, in the
+# middle of one. What it warns about is kept from the script; see
+# .pl_own_code().
 .pl_stmt_begin <- function(s, expr = NULL, code = NULL, line1 = NA_integer_,
                            line2 = NA_integer_, calls = NULL) {
+  invisible(.pl_own_code(s, "warning at the start of a statement",
+                         .pl_stmt_open(s, expr, code, line1, line2, calls)))
+}
+
+.pl_stmt_end <- function(s, expr = NULL) {
+  invisible(.pl_own_code(s, "warning at the end of a statement", .pl_stmt_close(s, expr)))
+}
+
+.pl_stmt_open <- function(s, expr = NULL, code = NULL, line1 = NA_integer_,
+                          line2 = NA_integer_, calls = NULL) {
   # Nothing has run since the last statement ended, so nothing was missed.
   if (identical(.pl$session, s)) tryCatch(.pl_reseat_shims(), error = function(e) NULL)
   s$stmt_seq <- s$stmt_seq + 1L
@@ -1154,7 +1195,7 @@
   invisible(id)
 }
 
-.pl_stmt_end <- function(s, expr = NULL) {
+.pl_stmt_close <- function(s, expr = NULL) {
   id <- s$stmt
   if (is.null(id)) return(invisible(NULL))
   stmt <- s$stmts[[id]]

@@ -132,6 +132,13 @@
   diag$keys_y <- key_info(py, by$y)
 
   if (!isTRUE(s$opts$join_checks)) return(diag)
+  # Counting matches reads every key. A key column still on file is left to
+  # the script to read (see .pl_lazy()).
+  if (any(.pl_unread(x)[match(by$x, names(x))]) || any(.pl_unread(y)[match(by$y, names(y))])) {
+    diag$note <- "A key column was read lazily and is still on file; match rates are not computed."
+    diag$why <- "a key column is still on file, read lazily and not yet used"
+    return(diag)
+  }
 
   # Whether a missing key matches a missing key. dplyr says so with
   # `na_matches`, merge() with `incomparables`; both match them by default.
@@ -396,7 +403,9 @@
     diag$sorted <- identical(parent$class, "arrange")
     # Dropping an exact copy loses nothing. Only rows that differ from the
     # one kept make the choice matter.
-    if (diag$keep_all && as.double(nrow(x)) * ncol(x) <= s$opts$dup_cells) {
+    # It takes every value of every column: not while one is still on file.
+    if (diag$keep_all && as.double(nrow(x)) * ncol(x) <= s$opts$dup_cells &&
+        !any(.pl_unread(x))) {
       exact <- tryCatch(nrow(x) - nrow(dplyr::distinct(dplyr::ungroup(x))),
                         error = function(e) NULL)
       if (!is.null(exact)) diag$conflicting <- max(0L, diag$dropped - exact)
@@ -446,6 +455,9 @@
     b <- value[[col]]
     out <- list(column = col)
     if (!is.atomic(a) || !is.atomic(b) || length(a) != length(b)) return(out)
+    # A column that was replaced without being read is not read here either,
+    # and neither is one still on file that was only given another name.
+    if (any(.pl_unread(list(a, b)))) return(out)
     na_a <- is.na(a)
     na_b <- is.na(b)
     out$na_new <- sum(!na_a & na_b)
@@ -631,10 +643,22 @@
   diag <- list()
   if (identical(spec$pkg, "readr") && !identical(spec$fn, "read_rds")) {
     diag$types_declared <- !is.null(.pl_frame_get(frame, "col_types"))
+    # Counting them all reads every column. With some still on file, only the
+    # problems the reader has met so far are counted, which is usually none
+    # when the reading call returns. The count is brought up to date when the
+    # pipeline comes back to the table; see .pl_recount_problems().
+    so_far <- !is.null(attr(value, "problems")) && any(.pl_unread(value))
     diag$problems <- tryCatch({
       probs <- attr(value, "problems")
-      if (is.null(probs)) 0L else nrow(get("problems", asNamespace("readr"))(value))
+      if (is.null(probs)) {
+        0L
+      } else if (so_far) {
+        nrow(get("problems", asNamespace("vroom"))(value, lazy = TRUE))
+      } else {
+        nrow(get("problems", asNamespace("readr"))(value))
+      }
     }, error = function(e) 0L)
+    if (so_far) diag$problems_so_far <- TRUE
   } else if (identical(spec$pkg, "utils")) {
     # read.table() takes `colClasses` itself. read.csv() and its like pass it
     # on in `...`, and one written as an expression is still one that was given.

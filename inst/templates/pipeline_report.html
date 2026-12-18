@@ -751,6 +751,8 @@ function changesHtml(n) {
 function topValues(p) { var n = A(p.top.counts).length, v = p.top.values == null ? [] : A(p.top.values).slice(); while (v.length < n) v.push(null); return v; }
 function topLabel(v) { return v == null ? '(missing)' : (v === '' ? '(empty)' : v); }
 function colSummary(p) {
+  // A column a lazy reader still had on file: the audit did not read it.
+  if (p.kind === 'unread') return '<span class="muted">still on file: read lazily, not yet used</span>';
   if (!p) return '';
   if (p.kind === 'num') {
     if (p.min == null) return '<span class="muted">' + (meta.values === false ? 'values not recorded' : 'all missing') + '</span>';
@@ -802,7 +804,7 @@ function columnsTable(n) {
     var tag = added.indexOf(name) >= 0 ? '<span class="tag new">new</span>' : (modified.indexOf(name) >= 0 && (n.cls === 'mutate' || n.cls === 'fill' || n.cls === 'modify') ? '<span class="tag new">changed</span>' : '');
     var key = p.unique ? '<span class="tag" title="Every row has a different value and none is missing">unique</span>' : '';
     h += '<tr class="click" data-col="' + n.id + ':' + j + '"><td><code>' + esc(name) + '</code>' + tag + key + '</td><td class="muted">' + esc(p.type || '') + '</td>' +
-      '<td class="num">' + (p.n_na ? fInt(p.n_na) + ' <span class="muted">(' + fPct(n.nrow ? p.n_na / n.nrow : 0, 0) + ')</span>' : '<span class="muted">0</span>') + '</td>' +
+      '<td class="num">' + (p.kind === 'unread' ? '' : (p.n_na ? fInt(p.n_na) + ' <span class="muted">(' + fPct(n.nrow ? p.n_na / n.nrow : 0, 0) + ')</span>' : '<span class="muted">0</span>')) + '</td>' +
       '<td class="num">' + (p.n_distinct == null ? '' : fInt(p.n_distinct) + (p.approx ? '~' : '')) + '</td><td>' + colSummary(p) + '</td></tr>';
   });
   return h + '</table>';

@@ -57,10 +57,22 @@
   ids <- unname(known)[found]
   cols <- character(n)
   n_na <- 0
+  unread <- fp$unread
   for (j in seq_len(n)) {
     id <- ids[[j]]
+    # A column still on file is not read (see .pl_lazy()): its type is all
+    # that is known of it. It shares that with the input it came from for as
+    # long as it stays on file, and is profiled where it is first in memory.
+    on_file <- !is.null(unread) && unread[[j]]
+    if (!on_file && !is.na(id) && isTRUE(s$unread_seen) &&
+        identical(s$colprof[[id]]$kind, "unread")) {
+      id <- NA_character_
+    }
     if (is.na(id)) {
-      prof <- tryCatch(
+      prof <- if (on_file) {
+        s$unread_seen <- TRUE
+        list(type = class(.subset2(value, j))[[1L]], kind = "unread")
+      } else tryCatch(
         .pl_profile_column(.subset2(value, j), s$opts),
         error = function(e) {
           # Nothing is known of the values, but the missing ones can usually
@@ -416,11 +428,15 @@
       types[[length(types) + 1L]] <- list(column = common[[k]], from = pa$type,
                                           to = pb$type)
     }
-    if (!identical(pa$n_na, pb$n_na)) {
+    # Of a column that was not read on one side there is no count to compare.
+    if (!is.null(pa$n_na) && !is.null(pb$n_na) && !identical(pa$n_na, pb$n_na)) {
       nas[[length(nas) + 1L]] <- list(column = common[[k]], from = pa$n_na,
                                       to = pb$n_na)
     }
-    if (!identical(parent$cols[[ia[[k]]]], node$cols[[ib[[k]]]])) {
+    # A column that was still on file in the input and is in memory now has
+    # a profile of its own, and is the same vector all the same.
+    if (!identical(parent$cols[[ia[[k]]]], node$cols[[ib[[k]]]]) &&
+        !identical(unname(parent$col_addr[ia[[k]]]), unname(node$col_addr[ib[[k]]]))) {
       modified <- c(modified, common[[k]])
     }
   }

@@ -109,10 +109,13 @@
 # One kind of warning raised there is the script's all the same. A reader that
 # parses a column only when it is first read puts its warning about what it
 # could not parse off until then, and gives it once, to whoever reads first.
-# Under the audit that is the audit, and the script would never hear what it
-# may be waiting for to reject the data. Such a warning is handed on to the
-# script. That happens once the audit's own work here is done, so that a
-# handler of the script's that leaves through it costs the record nothing.
+# The audit takes care not to be that reader: it leaves a column that is still
+# on file alone (see .pl_lazy()). Should it read one all the same, because the
+# reader could not be asked, the warning is not the audit's to keep, and
+# muffled it would never reach a script that may be waiting for it to reject
+# the data. It is handed on to the script, once the audit's own work here is
+# done, so that a handler of the script's that leaves through it costs the
+# record nothing.
 .pl_own_code <- function(s, what, expr) {
   put_off <- list()
   out <- withCallingHandlers(expr, warning = function(w) {
@@ -866,13 +869,88 @@
   out
 }
 
+# Columns a reader has not read yet.
+#
+# readr (with `lazy = TRUE`) and vroom hand back columns that are still on
+# file. A value is parsed when something asks for it, and the reader's warning
+# about values it cannot parse is given then, once. Asking is the script's
+# business. A column the audit read first would be parsed though the script
+# may never use it, and a warning would be raised, or used up, that is the
+# script's to hear, or never to hear. So the audit reads a column only once it
+# is in memory, and says of the others that they were not read.
+#
+# Only the reader knows whether a column of its own is in memory. vroom says
+# so in what vroom_str() prints. `vroom_str_()`, which that function calls for
+# each column, returns the same text without printing it, some twenty times
+# faster for a wide table, and is asked when it is there. Neither reads a
+# value.
+#
+# NULL when no column is the reader's, which is nearly always. Otherwise
+# `unread` is TRUE for each column still on file, and `guard` holds, for each
+# column of the reader's, what stays the same when it is read into memory.
+.pl_lazy <- function(df) {
+  n <- length(df)
+  # Without the reader's package there is no column of the reader's.
+  if (!n || !isNamespaceLoaded("vroom")) return(NULL)
+  ask <- .pl_ask_reader()
+  if (is.null(ask)) return(NULL)
+  # Every table is asked this every time it is looked at, so it is asked
+  # plainly: a loop, and no handler around what cannot fail.
+  said <- character(n)
+  for (j in seq_len(n)) {
+    col <- .subset2(df, j)
+    if (is.atomic(col)) said[[j]] <- ask(col)
+  }
+  # A column on file is one R holds in an alternative form, which is rare.
+  if (!any(startsWith(said, "altrep:true"))) return(NULL)
+  lazy <- grepl("type:vroom::", said, fixed = TRUE)
+  if (!any(lazy)) return(NULL)
+  list(
+    unread = lazy & grepl("materialized:false", said, fixed = TRUE),
+    guard = ifelse(lazy, gsub("\tmaterialized:(true|false)|\n", "", said), "")
+  )
+}
+
+# How the reader is asked about one column: looked up once for the namespace
+# that is loaded. `vroom_str_()` takes any vector and reads its header. What
+# is printed in its place, should it be gone, is caught if it fails: a column
+# nothing can be said of is taken to be in memory, as every column was before.
+# NULL when the reader offers neither.
+.pl_ask_reader <- function() {
+  ns <- asNamespace("vroom")
+  if (!identical(.pl$reader_ns, ns)) {
+    ask <- get0("vroom_str_", envir = ns, mode = "function", inherits = FALSE)
+    if (is.null(ask)) {
+      printed <- tryCatch(getExportedValue("vroom", "vroom_str"), error = function(e) NULL)
+      ask <- if (is.function(printed)) function(x) {
+        tryCatch(paste(utils::capture.output(printed(x)), collapse = ""), error = function(e) "")
+      }
+    }
+    .pl$reader_ask <- ask
+    .pl$reader_ns <- ns
+  }
+  .pl$reader_ask
+}
+
+# TRUE for each column of `df` that is still on file.
+.pl_unread <- function(df) {
+  lazy <- .pl_lazy(df)
+  if (is.null(lazy)) logical(length(df)) else lazy$unread
+}
+
 # First and last value of each column: cheap evidence that an address still
-# refers to the data it referred to when it was registered.
-.pl_col_guard <- function(df, n) {
+# refers to the data it referred to when it was registered. A column of a
+# lazy reader's is not asked for a value (see .pl_lazy()): what the reader
+# says of it stands in, the same before and after it is read into memory.
+.pl_col_guard <- function(df, n, lazy = NULL) {
   k <- length(df)
   out <- character(k)
   idx <- if (n > 1L) c(1L, n) else seq_len(n)
   for (j in seq_len(k)) {
+    if (!is.null(lazy) && nzchar(lazy[[j]])) {
+      out[[j]] <- lazy[[j]]
+      next
+    }
     col <- .subset2(df, j)
     out[[j]] <- tryCatch({
       if (is.data.frame(col) || is.matrix(col) ||
@@ -888,11 +966,14 @@
 
 .pl_fp <- function(value) {
   n <- nrow(value)
+  lazy <- .pl_lazy(value)
   list(
     addr      = rlang::obj_address(value),
     nrow      = n,
     col_addr  = .pl_col_addr(value),
-    col_guard = .pl_col_guard(value, n)
+    col_guard = .pl_col_guard(value, n, lazy$guard),
+    # TRUE for each column still on file. NULL when all are in memory.
+    unread    = if (any(lazy$unread)) lazy$unread
   )
 }
 
@@ -917,9 +998,28 @@
   id <- .pl_find(s, fp)
   if (is.null(id)) {
     id <- .pl_adopt(s, value, fp, where = "input", rec = rec, hint = hint)
+  } else {
+    .pl_recount_problems(s, id, value)
   }
   assign(id, TRUE, envir = s$consumed)
   id
+}
+
+# A reader that parses lazily has met only some of the values it cannot parse
+# when the reading call returns: usually none, since nothing has been read.
+# The count kept for that step is brought up to date whenever the pipeline
+# comes back to the table, by asking the reader what it has met so far. That
+# reads nothing (see .pl_lazy()).
+.pl_recount_problems <- function(s, id, value) {
+  node <- s$nodes[[id]]
+  if (!isTRUE(node$diag$problems_so_far)) return(invisible(NULL))
+  n <- tryCatch(nrow(get("problems", asNamespace("vroom"))(value, lazy = TRUE)),
+                error = function(e) NULL)
+  if (!is.null(n) && !identical(n, node$diag$problems)) {
+    node$diag$problems <- n
+    s$nodes[[id]] <- node
+  }
+  invisible(NULL)
 }
 
 # Ordinary bindings only: promises and active bindings are never forced.
@@ -1098,7 +1198,11 @@
   checked <- c(node$key$name, names(node$more_keys))
   if (!is.null(keys) && is.data.frame(value) && !name %in% checked) {
     check <- tryCatch(.pl_check_key(value, keys), error = function(e) NULL)
-    if (!is.null(check)) {
+    if (isTRUE(check$on_file)) {
+      # Not checked, and said so where the audit lists what it could not see.
+      # (Not a name that `node$key` could be taken for.)
+      node$unread_keys <- union(node$unread_keys, name)
+    } else if (!is.null(check)) {
       check$name <- name
       if (is.null(node$key)) node$key <- check else node$more_keys[[name]] <- check
     }
@@ -1115,6 +1219,12 @@
   if (length(absent)) {
     out$absent <- absent
     out$valid <- FALSE
+    return(out)
+  }
+  # A key in a column still on file cannot be checked without reading the
+  # column, which is left to the script (see .pl_lazy()).
+  if (any(.pl_unread(value)[match(keys, names(value))])) {
+    out$on_file <- TRUE
     return(out)
   }
   profile <- .key_profile(value, keys)
@@ -1149,9 +1259,10 @@
   if (length(parents)) {
     node$changes <- .pl_changes(s, s$nodes[[parents[[1L]]]], node)
   }
-  # Tables that enter the pipeline are checked once for repeated rows.
+  # Tables that enter the pipeline are checked once for repeated rows, which
+  # takes every value of every column: not while one is still on file.
   if (class %in% c("read", "source", "collect") && node$nrow > 1L &&
-      as.double(node$nrow) * node$ncol <= s$opts$dup_cells) {
+      is.null(fp$unread) && as.double(node$nrow) * node$ncol <= s$opts$dup_cells) {
     node$dup_rows <- tryCatch(
       node$nrow - nrow(dplyr::distinct(dplyr::ungroup(value))),
       error = function(e) NULL
@@ -1288,7 +1399,10 @@
     fp <- .pl_fp(value)
     if (!is.null(cur)) {
       node <- s$nodes[[cur]]
-      if (!is.null(node) && identical(node$addr, addr) && .pl_same(node, fp)) next
+      if (!is.null(node) && identical(node$addr, addr) && .pl_same(node, fp)) {
+        .pl_recount_problems(s, cur, value)
+        next
+      }
     }
 
     # Prefer a node this statement produced for exactly this object.

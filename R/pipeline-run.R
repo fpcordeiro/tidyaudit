@@ -183,7 +183,7 @@ audit_pipeline <- function(scripts, name = NULL, report = NULL,
   on.exit(
     if (!finished) {
       .pl_fail(s)
-      .pl_deliver(.pl_finish(s), report, open, quiet)
+      .pl_end(s, report, open, quiet)
     },
     add = TRUE
   )
@@ -200,7 +200,7 @@ audit_pipeline <- function(scripts, name = NULL, report = NULL,
     }
   }
   finished <- TRUE
-  invisible(.pl_deliver(.pl_finish(s), report, open, quiet))
+  invisible(.pl_end(s, report, open, quiet))
 }
 
 #' Audit a Script From the Inside
@@ -326,7 +326,7 @@ audit_off <- function() {
   # with the audit still running.
   end <- .pl_exit_verdict(.pl_exit_facts(s, closing = FALSE))
   if (end$failed) .pl_fail(s, end$message, end$status)
-  invisible(.pl_deliver(.pl_finish(s), s$report, s$open, s$quiet))
+  invisible(.pl_end(s))
 }
 
 #' Retrieve the Most Recent Pipeline Audit
@@ -531,13 +531,66 @@ audit_last <- function() .pl$last
   invisible(NULL)
 }
 
+# End an audit: close it, deliver its result, and only then hand on what the
+# script is still owed. A warning that was the script's to hear (see
+# .pl_own_code()) may stop it, in a session that turns warnings into errors or
+# under a handler of its own. By then the audit has ended, and nothing of it
+# is lost.
+.pl_end <- function(s, report = s$report, open = s$open, quiet = s$quiet) {
+  result <- .pl_deliver(.pl_finish(s), report, open, quiet)
+  owed <- s$owed
+  s$owed <- NULL
+  for (w in owed) warning(w)
+  invisible(result)
+}
+
 # Close the session and build the result. Safe to call more than once.
+#
+# However this is left, the audit is over: the session is given up and the
+# stand-ins come off the search path, so that nothing of it stands in the way
+# of the script or of the next audit. Closing what is still open is the last
+# of the recording. What goes wrong in it is noted, like any other failure of
+# the audit's own, and the result is put together from what there is.
 .pl_finish <- function(s) {
   if (!identical(.pl$session, s)) return(.pl$last)
+  on.exit(try(.pl_let_go(s), silent = TRUE), add = TRUE)
   if (isTRUE(s$callback)) {
     try(removeTaskCallback("tidyaudit-pipeline"), silent = TRUE)
   }
   .pl_unwatch_errors(s)
+  owed <- list()
+  tryCatch(
+    withCallingHandlers(.pl_close_open(s), warning = function(w) {
+      # One the script is to hear is kept until .pl_end() can hand it on.
+      if (.pl_put_off(w)) {
+        owed[[length(owed) + 1L]] <<- w
+        tryInvokeRestart("muffleWarning")
+      }
+    }),
+    error = function(e) .pl_note(s, "closing the audit failed", e)
+  )
+  s$owed <- owed
+  .pl_let_go(s)
+  result <- tryCatch(.pl_result(s), error = function(e) {
+    cli::cli_warn("Could not assemble the pipeline audit: {conditionMessage(e)}")
+    NULL
+  })
+  .pl$last <- result
+  result
+}
+
+# Give the session up and take the stand-ins off the search path. The session
+# goes first, so that it is gone whatever becomes of the rest. Does nothing
+# once that is done.
+.pl_let_go <- function(s) {
+  if (!identical(.pl$session, s)) return(invisible(NULL))
+  .pl$session <- NULL
+  .pl_remove_shims()
+  invisible(NULL)
+}
+
+# Close the statements and scripts that are still open.
+.pl_close_open <- function(s) {
   # A run that ends without having failed handled whatever failed inside it,
   # even if the statement that did the handling never got to complete (it
   # called audit_off(), or quit()).
@@ -558,14 +611,7 @@ audit_last <- function() .pl$last
     }
   }
   while (!is.null(s$script)) .pl_script_end(s)
-  .pl$session <- NULL
-  .pl_remove_shims()
-  result <- tryCatch(.pl_result(s), error = function(e) {
-    cli::cli_warn("Could not assemble the pipeline audit: {conditionMessage(e)}")
-    NULL
-  })
-  .pl$last <- result
-  result
+  invisible(NULL)
 }
 
 # Write the report (if asked for) and print the summary.
@@ -843,7 +889,7 @@ audit_last <- function() .pl$last
       # A tagged script has no caller of ours to finish the audit, unless
       # source() itself was given that job.
       if (identical(s$mode, "tags") && !isTRUE(s$exit_hook)) {
-        .pl_deliver(.pl_finish(s), s$report, s$open, s$quiet)
+        .pl_end(s)
       }
     }
   }, error = function(e) NULL)
@@ -1153,7 +1199,7 @@ audit_last <- function() .pl$last
                        calls = tag$src$calls[[j]])
   if (last && !isTRUE(s$exit_hook)) {
     rm(list = id, envir = .pl$tags)
-    if (identical(.pl$session, s)) .pl_deliver(.pl_finish(s), s$report, s$open, s$quiet)
+    if (identical(.pl$session, s)) .pl_end(s)
   }
   if (out$visible) out$value else invisible(out$value)
 }
@@ -1170,7 +1216,7 @@ audit_last <- function() .pl$last
     if (inherits(value, "tidyaudit_missing") && !isTRUE(s$failed)) {
       .pl_fail(s, .pl_errmsg_text(s))
     }
-    .pl_deliver(.pl_finish(s), s$report, s$open, s$quiet)
+    .pl_end(s)
   }, error = function(e) NULL)
   invisible(NULL)
 }
@@ -1367,7 +1413,7 @@ audit_last <- function() .pl$last
   try({
     end <- .pl_exit_verdict(.pl_exit_facts(s))
     if (end$failed) .pl_fail(s, end$message, end$status)
-    .pl_deliver(.pl_finish(s), s$report, FALSE, s$quiet)
+    .pl_end(s, open = FALSE)
   }, silent = TRUE)
   invisible(NULL)
 }

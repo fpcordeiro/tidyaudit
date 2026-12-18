@@ -610,16 +610,24 @@
       if (is.null(probs)) 0L else nrow(get("problems", asNamespace("readr"))(value))
     }, error = function(e) 0L)
   } else if (identical(spec$pkg, "utils")) {
-    diag$types_declared <- !is.null(.pl_frame_get(frame, "colClasses")) &&
-      !all(is.na(.pl_frame_get(frame, "colClasses")))
+    # read.table() takes `colClasses` itself. read.csv() and its like pass it
+    # on in `...`, and one written as an expression is still one that was given.
+    dots <- .pl_dots_values(rec)
+    given <- .pl_frame_get(frame, "colClasses") %||% dots$values[["colClasses"]]
+    diag$types_declared <- "colClasses" %in% dots$unread ||
+      (!is.null(given) && !all(is.na(given)))
   }
   text_reader <- (identical(spec$pkg, "readr") &&
                     spec$fn %in% c("read_csv", "read_csv2", "read_tsv", "read_delim")) ||
     identical(spec$pkg, "utils")
+  # Only a file that stays where it is can be read a second time: what came
+  # down a pipe is gone, and opening one again waits for somebody to write.
   if (text_reader && identical(.pl_path_info(path)$kind, "file") &&
-      file.exists(path) && !isTRUE(diag$types_declared)) {
+      .pl_regular_file(path) && node$nrow > 0L && !isTRUE(diag$types_declared)) {
     raw <- tryCatch(
-      suppressWarnings(suppressMessages(.pl_peek_text(spec, frame, rec, orig, path))),
+      suppressWarnings(suppressMessages(
+        .pl_peek_text(spec, frame, rec, orig, path, rows = node$nrow)
+      )),
       error = function(e) {
         .pl_note(s, paste0("could not read the input of ", spec$fn, "() a second time"), e)
         NULL
@@ -634,40 +642,69 @@
 }
 
 # The first rows of a delimited file exactly as written, read with the same
-# options but with every column kept as text. NULL when the options cannot be
-# had without running code of the user's.
-.pl_peek_text <- function(spec, frame, rec, orig, path) {
-  if (identical(spec$fn, "read.table")) {
-    # read.table() works on its own arguments as it goes: `file` becomes a
-    # connection, `row.names` the names themselves. Its frame no longer holds
-    # what it was given, so that is read from the call.
-    args <- .pl_call_values(rec, orig, skip = spec$path)
-    if (is.null(args)) return(NULL)
-    args[[spec$path]] <- path
-  } else {
-    args <- .pl_frame_args(frame, orig)
-  }
-  # A function handed to the reader (`name_repair`, say) is the user's code,
-  # and reading the file again must not call it again.
-  args <- args[!vapply(args, function(a) is.function(a) || inherits(a, "formula"),
-                       logical(1L))]
+# options but with every column kept as text. NULL when that cannot be done
+# without running code or without guessing at an option.
+#
+# The file is read no further than it was read the first time: at most `rows`
+# rows, the number the reader returned. What lies beyond them is not in the
+# table, and has no place in what is said about it.
+#
+# Every option is handed back as the value it was, never as an expression: a
+# call held in a variable is data to the reader that was given it, and would
+# be run if it were put into a call again. An option whose value is more than
+# plain data (a function, a call, an object with methods) is not handed back
+# at all, and neither is one that could not be read: the file is then left
+# alone, because reading it with one option missing is reading another file.
+.pl_peek_text <- function(spec, frame, rec, orig, path, rows) {
+  limit <- min(2000, rows)
   if (identical(spec$pkg, "readr")) {
+    args <- .pl_frame_args(frame, orig)
+    # Set below, whatever the call said.
+    args[c("col_types", "col_select", "n_max", "show_col_types", "progress", "lazy")] <- NULL
+    # A function that repairs names is the user's code, and only the names
+    # depend on it: the file is read without it.
+    if (!.pl_inert(args$name_repair)) args$name_repair <- NULL
+    plain <- vapply(args, .pl_inert, logical(1L))
+    # readr's own description of a locale, as locale() returns it.
+    plain[names(args) == "locale"] <- identical(oldClass(args$locale), "locale")
+    if (!all(plain)) return(NULL)
     ns <- asNamespace("readr")
     args$col_types <- get("cols", ns)(.default = get("col_character", ns)())
-    args$n_max <- 2000
-    args$col_select <- NULL
+    args$n_max <- limit
     args$show_col_types <- FALSE
     args$progress <- FALSE
     args$lazy <- FALSE
     args <- args[intersect(names(args), names(formals(orig)))]
   } else {
+    if (identical(spec$fn, "read.table")) {
+      # read.table() works on its own arguments as it goes: `file` becomes a
+      # connection, `row.names` the names themselves. Its frame no longer
+      # holds what it was given, so that is read from the call.
+      args <- .pl_call_values(rec, orig, skip = spec$path)
+      if (is.null(args)) return(NULL)
+    } else {
+      args <- .pl_frame_args(frame, orig)
+      extra <- .pl_dots_values(rec)
+      if (!extra$complete || !all(nzchar(names(extra$values)))) return(NULL)
+      args <- c(args, extra$values)
+      args <- args[!duplicated(names(args))]
+    }
+    args[c("colClasses", "nrows")] <- NULL
+    if (!all(vapply(args, .pl_inert, logical(1L)))) return(NULL)
     args$colClasses <- "character"
-    args$nrows <- 2000
-    extra <- .pl_dots_values(rec)$values
-    args <- c(args, extra[nzchar(names(extra))])
-    args <- args[!duplicated(names(args))]
+    args$nrows <- limit
   }
-  do.call(orig, args)
+  args[[spec$path]] <- path
+  do.call(orig, args, quote = TRUE)
+}
+
+# TRUE for a value that is data and nothing else: using it cannot run code.
+# NULL, a vector without a class, or a plain list of such.
+.pl_inert <- function(value) {
+  if (is.null(value)) return(TRUE)
+  if (isS4(value) || !is.null(oldClass(value))) return(FALSE)
+  if (is.atomic(value)) return(TRUE)
+  is.list(value) && all(vapply(value, .pl_inert, logical(1L)))
 }
 
 # The arguments of a finished call as they were written, each one that can be

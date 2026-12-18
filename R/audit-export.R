@@ -515,7 +515,8 @@ read_trail <- function(file, format = NULL) {
 #'   (the default), writes to a temporary file and opens it in the default
 #'   browser via [utils::browseURL()]. The report of a pipeline audit is not
 #'   written over one of the scripts that ran or over a file the pipeline read
-#'   or wrote.
+#'   or wrote, and replaces a file that is already there only if that file is
+#'   empty or is an earlier audit report.
 #'
 #' @returns The file path (character), invisibly.
 #'

@@ -59,7 +59,9 @@
 #'   written otherwise. A relative path is taken from the working directory at
 #'   the time of the call, whatever the scripts do to it afterwards. The
 #'   report is never written over one of the scripts that ran or over a file
-#'   the pipeline read or wrote, under whatever name the path leads there.
+#'   the pipeline read or wrote, under whatever name the path leads there. A
+#'   file that is already at that path is replaced only if it is empty or is
+#'   the report of an earlier audit.
 #' @param open Logical. Open the report in a browser when it is written.
 #' @param env Environment in which to evaluate the scripts. Defaults to a new
 #'   child of the global environment.
@@ -391,7 +393,27 @@ audit_last <- function() .pl$last
   if (isTRUE(ia$isdir) || isTRUE(ib$isdir) || is.na(ia$size) || is.na(ib$size)) return(FALSE)
   alike <- identical(ia$size, ib$size) && identical(ia$mtime, ib$mtime) &&
     identical(ia$ctime, ib$ctime)
-  alike && identical(.pl_file_ends(a, ia$size), .pl_file_ends(b, ib$size))
+  # An empty file has no content to compare. Neither has a pipe or a device,
+  # which reports no size either and must not be opened to find out: reading
+  # one waits for whoever writes to it.
+  if (!alike || ia$size == 0) return(alike)
+  identical(.pl_file_ends(a, ia$size), .pl_file_ends(b, ib$size))
+}
+
+# TRUE for a file with content that stays where it is, so that reading it a
+# second time gives what the first reading gave and does not wait. A pipe, a
+# terminal and a device report no size: what was read from one is gone, and
+# opening it again waits for somebody to write.
+.pl_regular_file <- function(path) {
+  if (!is.character(path) || length(path) != 1L || is.na(path)) return(FALSE)
+  info <- file.info(path, extra_cols = FALSE)
+  isFALSE(info$isdir) && isTRUE(info$size > 0)
+}
+
+# A value put into a call in place of the expression that gave it. A call or
+# a name held as a value would be evaluated there, so it is quoted.
+.pl_inline <- function(value) {
+  if (is.language(value)) as.call(list(quote, value)) else value
 }
 
 # The first and the last bytes of a file: enough to tell two files apart
@@ -607,8 +629,15 @@ audit_last <- function() .pl$last
   # A script that cannot be parsed stops before its first statement, so the
   # script itself carries the error. Raised from source(), the error names
   # that call, as it does without the audit.
+  # The file is read once. It may not be there to read a second time (a pipe
+  # is not), and a file read twice can be two different scripts.
   unread <- NULL
-  exprs <- tryCatch(parse(file, keep.source = TRUE), error = function(e) {
+  lines <- NULL
+  exprs <- tryCatch({
+    lines <- readLines(file, warn = FALSE)
+    parse(text = lines, keep.source = TRUE,
+          srcfile = srcfilecopy(file, lines, isFile = TRUE))
+  }, error = function(e) {
     unread <<- e
     NULL
   })
@@ -625,7 +654,7 @@ audit_last <- function() .pl$last
   # The lines above need the source references. What is evaluated keeps them
   # only if the session does, so a function the script defines prints the same
   # with and without the audit.
-  if (!isTRUE(getOption("keep.source"))) exprs <- parse(file, keep.source = FALSE)
+  if (!isTRUE(getOption("keep.source"))) exprs <- parse(text = lines, keep.source = FALSE)
   if (isTRUE(chdir)) {
     old <- setwd(dirname(file))
     on.exit(setwd(old), add = TRUE)
@@ -898,32 +927,73 @@ audit_last <- function() .pl$last
 #
 # It is installed with the formals of base::source() (.pl_source_shim()), so
 # its arguments are matched exactly as R matches them: by position, by partial
-# name, with the same defaults. A script is run here when the call says no
-# more than which file, where, and whether to echo or change directory. Any
-# other call is handed to source() itself as it was written, before anything
-# in it has been evaluated.
+# name, with the same defaults. A script is run here, statement by statement,
+# when the call says no more than which file, where, and whether to echo or
+# change directory. Any other call is handed on to source() itself.
+#
+# Either way the audit has to know two things, and works them out here, once:
+# which file is run, because a script that ran must never be replaced by the
+# report, and where it runs, because the scripts of audit_pipeline() share an
+# environment of their own and not the global one. Whatever else the call
+# says is left for source() to evaluate, if and when it would.
 .pl_source <- function(file, local = FALSE, echo = FALSE, chdir = FALSE) {
   given <- names(match.call(expand.dots = FALSE))[-1L]
-  if (!"file" %in% given || !all(given %in% c("file", "local", "echo", "chdir"))) {
+  s <- .pl$session
+  if (is.null(s)) {
     call <- sys.call()
     call[[1L]] <- quote(base::source)
     return(eval(call, parent.frame()))
   }
-  s <- .pl$session
   where <- if (isTRUE(local)) parent.frame()
            else if (!isFALSE(local)) local
-           else if (!is.null(s) && identical(s$mode, "pipeline")) s$env
+           else if (identical(s$mode, "pipeline")) s$env
            else globalenv()
-  # Anything but an environment is for source() to refuse, in its own words.
-  plain <- is.null(s) || s$paused || !is.environment(where) || !is.character(file) ||
-    length(file) != 1L || is.na(file) || !file.exists(file)
-  if (plain) {
-    return(base::source(file, local = where, echo = echo, chdir = chdir))
+  script <- NULL
+  if ("file" %in% given) {
+    # Where source() keeps the name of the file it is running, for the scripts
+    # that look it up there (`sys.frame(1)$ofile`).
+    ofile <- file
+    if (is.character(file) && length(file) == 1L && !is.na(file) && file.exists(file)) {
+      script <- file
+    }
   }
-  # Where source() keeps the name of the file it is running, for the scripts
-  # that look it up there (`sys.frame(1)$ofile`).
-  ofile <- file
-  invisible(.pl_run_script(s, file, where, echo = echo, chdir = chdir, call = sys.call()))
+  followed <- !s$paused && !is.null(script) && is.environment(where)
+  if (followed && all(given %in% c("file", "local", "echo", "chdir"))) {
+    return(invisible(.pl_run_script(s, script, where, echo = echo, chdir = chdir,
+                                    call = sys.call())))
+  }
+
+  # Handed on: the call as it was written, with the two things worked out
+  # above in place of the expressions that gave them, so that neither is
+  # evaluated a second time. A constant needs no replacing, and the call then
+  # reads as it did. Anything but an environment for `local` is for source()
+  # to refuse, in its own words.
+  written <- sys.call()
+  call <- match.call(expand.dots = FALSE)
+  call[[1L]] <- quote(source)
+  if ("file" %in% given && is.language(call$file)) call["file"] <- list(.pl_inline(file))
+  if (!isFALSE(local) || !identical(where, globalenv())) {
+    call["local"] <- list(.pl_inline(where))
+  }
+  # The file is usually given first and without its name.
+  first <- names(written)[2L]
+  if (length(call) > 1L && identical(names(call)[2L], "file") &&
+      (is.null(first) || is.na(first) || !nzchar(first))) {
+    names(call)[2L] <- ""
+  }
+  if (followed) {
+    id <- .pl_script_begin(s, script, n_stmts = NA_integer_)
+    done <- FALSE
+    on.exit(if (identical(.pl$session, s)) .pl_script_end(s, id, failed = !done),
+            add = TRUE)
+  }
+  # Called by its own name, so that its errors name the call the way they do
+  # without the audit, with that name standing for R's function and not for
+  # this one. The other arguments are still evaluated where they were written.
+  real <- list(source = get("source", envir = baseenv()))
+  out <- withVisible(eval(call, real, parent.frame()))
+  done <- TRUE
+  if (out$visible) out$value else invisible(out$value)
 }
 
 .pl_source_shim <- function() {
@@ -980,9 +1050,18 @@ audit_last <- function() .pl$last
 
   srcrefs <- attr(exprs, "srcref")
   parsed <- exprs
-  if (is.null(srcrefs) && !is.null(path) && file.exists(path)) {
-    again <- tryCatch(parse(path, keep.source = TRUE), error = function(e) NULL)
-    if (length(again) == n) {
+  if (is.null(srcrefs) && .pl_regular_file(path)) {
+    # source() kept no source text, so the file is read again for it, where
+    # it can be: not a pipe, which has nothing left to give. The text is used
+    # only if it parses to the very statements source() is running. The file
+    # may have changed since source() read it.
+    again <- tryCatch({
+      lines <- readLines(path, warn = FALSE)
+      same <- identical(as.list(parse(text = lines, keep.source = FALSE)), as.list(exprs))
+      if (same) parse(text = lines, keep.source = TRUE,
+                      srcfile = srcfilecopy(path, lines, isFile = TRUE))
+    }, error = function(e) NULL)
+    if (!is.null(again)) {
       parsed <- again
       srcrefs <- attr(again, "srcref")
       # Lets source(echo = TRUE) print the script's own lines rather than the

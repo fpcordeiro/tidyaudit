@@ -286,8 +286,13 @@
 
 # A verb reached through a helper is called with `...` standing for what the
 # helper was given: `function(data, ...) filter(data, ...)`. The arguments are
-# put back where the `...` is, as they were written, so that the call can be
-# matched and the step labelled. Nothing is evaluated.
+# put back where the `...` is, as they were written, so that the step can be
+# labelled. Nothing is evaluated.
+#
+# The result is for showing only. What stood behind the `...` was written
+# somewhere else, by whoever called the helper, and a name in it means what it
+# meant there: looked up from the verb's caller it could be any variable that
+# happens to share it.
 .pl_expand_dots <- function(call, caller) {
   if (!is.call(call) || !is.environment(caller)) return(call)
   at <- integer()
@@ -312,8 +317,7 @@
 }
 
 # The call as written with the piped-in data argument dropped: `filter(x > 1)`.
-.pl_call_label <- function(rec, spec, fn) {
-  call <- rec$call
+.pl_call_label <- function(call, spec, fn) {
   fallback <- paste0(spec$fn, "()")
   if (!is.call(call)) return(fallback)
   matched <- .pl_match_call(fn, call)
@@ -465,33 +469,82 @@
 # TRUE for the empty argument a stray comma leaves in a call.
 .pl_is_empty_arg <- function(x) identical(x, quote(expr = ))
 
+# The `...` of a finished call, one entry for each argument: its name, the
+# expression it was written as, and its value when that can be had for free
+# (the `tidyaudit_missing` marker when it cannot).
+#
+# An argument is not always written where the call is. A helper hands its own
+# `...` on, and what stands behind them was written by the helper's caller,
+# or by that one's. So each argument is read with the environment it brings:
+#
+# * one the function has evaluated holds its value, which is taken as it is,
+#   when it was written as a name;
+# * one it has not evaluated is a name or a constant in the environment it
+#   was written in, and is looked up there and nowhere else.
+#
+# A name is never looked up from the caller of the verb: there it could be
+# any variable that happens to share it.
+.pl_dots_read <- function(rec) {
+  frame <- rec$frame
+  written <- tryCatch(as.list(substitute(list(...), frame))[-1L],
+                      error = function(e) list())
+  if (!length(written)) return(list())
+  quos <- .pl_capture(frame)
+  scoped <- is.list(quos) && length(quos) == length(written)
+  labels <- names(written) %||% rep("", length(written))
+  out <- list()
+  for (i in seq_along(written)) {
+    expr <- written[[i]]
+    if (missing(expr) || .pl_is_empty_arg(expr)) next
+    # `!!!x` splices the elements of x; x itself can be read like any name.
+    splice <- .pl_is_splice(expr)
+    if (splice) expr <- expr[[2L]][[2L]][[2L]]
+    quo <- if (scoped) quos[[i]] else NULL
+    value <- .pl_missing
+    if (rlang::is_quosure(quo) && !rlang::quo_is_missing(quo)) {
+      env <- rlang::quo_get_env(quo)
+      if (identical(env, emptyenv())) {
+        # Evaluated already, or a constant: the quosure holds the value.
+        if (is.call(expr)) {
+          value <- .pl_safe_value(expr, emptyenv())
+        } else if (!splice) {
+          value <- rlang::quo_get_expr(quo)
+        }
+      } else {
+        inner <- rlang::quo_get_expr(quo)
+        if (splice && .pl_is_splice(inner)) inner <- inner[[2L]][[2L]][[2L]]
+        value <- .pl_safe_value(inner, env)
+      }
+    } else if (!is.symbol(expr)) {
+      value <- .pl_safe_value(expr, emptyenv())
+    }
+    out[[length(out) + 1L]] <- list(name = labels[[i]], expr = expr, value = value)
+  }
+  out
+}
+
+# TRUE for `!!!x`, which R parses as three negations.
+.pl_is_splice <- function(expr) {
+  bang <- function(e) is.call(e) && length(e) == 2L && identical(e[[1L]], quote(`!`))
+  bang(expr) && bang(expr[[2L]]) && bang(expr[[2L]][[2L]])
+}
+
 # Values of `...` that can be read safely. `complete` says whether all could,
 # and `unread` names the arguments that could not ("" for one without a name),
 # so that a caller never takes "not readable" for "not given".
 .pl_dots_values <- function(rec) {
-  exprs <- .pl_dots_exprs(rec$frame)
   values <- list()
   complete <- TRUE
   unread <- character()
-  for (i in seq_along(exprs)) {
-    expr <- exprs[[i]]
-    if (missing(expr)) next
-    # `!!!x` splices the elements of x; x itself can be read like any symbol.
-    splice <- is.call(expr) && identical(expr[[1L]], quote(`!`)) &&
-      is.call(expr[[2L]]) && identical(expr[[2L]][[1L]], quote(`!`)) &&
-      is.call(expr[[2L]][[2L]]) && identical(expr[[2L]][[2L]][[1L]], quote(`!`))
-    if (splice) expr <- expr[[2L]][[2L]][[2L]]
-    val <- .pl_safe_value(expr, rec$caller)
-    nm <- names(exprs)[i]
-    nm <- if (is.null(nm) || is.na(nm)) "" else nm
-    if (inherits(val, "tidyaudit_missing")) {
+  for (arg in .pl_dots_read(rec)) {
+    if (inherits(arg$value, "tidyaudit_missing")) {
       complete <- FALSE
-      unread <- c(unread, nm)
+      unread <- c(unread, arg$name)
       next
     }
     # Kept as a one-element list so that a NULL value is still an entry.
-    values[length(values) + 1L] <- list(val)
-    names(values)[length(values)] <- nm
+    values[length(values) + 1L] <- list(arg$value)
+    names(values)[length(values)] <- arg$name
   }
   list(values = values, complete = complete, unread = unread)
 }
@@ -501,17 +554,9 @@
 # place of an argument written as an expression (`x |> filter(...)`,
 # `read_csv(f)`), whose value cannot be read back.
 .pl_dots_slots <- function(rec) {
-  exprs <- .pl_dots_exprs(rec$frame)
   out <- list()
-  for (i in seq_along(exprs)) {
-    expr <- exprs[[i]]
-    if (missing(expr)) next
-    # `!!!x` splices the elements of x; x itself can be read like any symbol.
-    splice <- is.call(expr) && identical(expr[[1L]], quote(`!`)) &&
-      is.call(expr[[2L]]) && identical(expr[[2L]][[1L]], quote(`!`)) &&
-      is.call(expr[[2L]][[2L]]) && identical(expr[[2L]][[2L]][[1L]], quote(`!`))
-    if (splice) expr <- expr[[2L]][[2L]][[2L]]
-    val <- .pl_safe_value(expr, rec$caller)
+  for (arg in .pl_dots_read(rec)) {
+    val <- arg$value
     if (inherits(val, "tidyaudit_missing")) {
       out[length(out) + 1L] <- list(NULL)
     } else if (is.data.frame(val)) {
@@ -531,7 +576,6 @@
   frame <- rec$frame
   orig  <- .pl$shims[[rec$key]]$orig
   if (is.null(s$stmt) || is.null(orig)) return(invisible(NULL))
-  rec$call <- .pl_expand_dots(rec$call, rec$caller)
   # Without `values`, labels and conditions show no constant that is not
   # written in the statement itself.
   if (!isTRUE(s$opts$values)) {
@@ -599,12 +643,14 @@
     }
   }
 
+  # The call as it is shown, with what a helper handed on written out.
+  shown <- .pl_expand_dots(rec$call, rec$caller)
   node <- .pl_add_node(
     s, value,
     op = spec$fn, class = spec$class, pkg = spec$pkg,
     parents = parents, roles = roles,
-    label = .pl_call_label(rec, spec, orig),
-    call = .pl_deparse(rec$call),
+    label = .pl_call_label(shown, spec, orig),
+    call = .pl_deparse(shown),
     duration = max(0, t1 - rec$t0 - rec$child)
   )
   id <- node$id
@@ -928,8 +974,7 @@
   # Data frames named in the expression that produced this value. These are
   # references rather than inputs: the value may only borrow a column or a key.
   if (identical(where, "input") && is.call(hint)) {
-    syms <- .audit_value_symbols(hint)
-    static <- unlist(s$bound[intersect(syms, names(s$bound))], use.names = FALSE)
+    static <- .pl_refs(s, .audit_value_symbols(hint), rec$caller)
   }
   static <- setdiff(static, parents)
   roles <- c(rep("x", length(parents)), rep("ref", length(static)))
@@ -964,6 +1009,21 @@
   )
   if (!is.null(name) && identical(where, "input")) .pl_bind(s, name, node$id, value)
   node$id
+}
+
+# The tables an expression names, each found where the expression was written
+# and recognised by the object the name holds there. Inside a helper, an
+# argument can share its name with a table of the script and hold another.
+.pl_refs <- function(s, syms, env) {
+  if (!is.environment(env)) return(character())
+  out <- character()
+  for (sym in syms) {
+    value <- .pl_safe_value(as.name(sym), env)
+    if (!is.data.frame(value)) next
+    id <- .pl_find(s, .pl_fp(value))
+    if (!is.null(id)) out <- c(out, id)
+  }
+  unique(out)
 }
 
 .pl_bind <- function(s, name, id, value = NULL) {

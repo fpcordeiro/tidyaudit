@@ -317,11 +317,34 @@ print.pipeline_audit <- function(x, n = 12L, ...) {
       "x" = "The report would replace it."
     ))
   }
+  # The audit knows the scripts it ran and the files it saw read and written.
+  # It does not know what a package ran or read on the pipeline's behalf, so
+  # that list is never the whole of what must be kept.
+  if (!.pl_replaceable(file)) {
+    cli::cli_abort(c(
+      "{.path {file}} exists and is not an audit report.",
+      "x" = "The report would replace it.",
+      "i" = "Remove the file, or give the report another name."
+    ))
+  }
   con <- file(file, open = "w", encoding = "UTF-8")
   on.exit(close(con), add = TRUE)
   writeLines(enc2utf8(html), con = con, useBytes = TRUE)
   if (isTRUE(open) && interactive()) utils::browseURL(file)
   invisible(normalizePath(file, winslash = "/", mustWork = FALSE))
+}
+
+# TRUE when writing a report to `path` destroys nothing: there is no file
+# there, or an empty one, or a report written by an earlier audit. Anything
+# else is somebody's file, under whatever name the path leads to it.
+.pl_replaceable <- function(path) {
+  if (!file.exists(path)) return(TRUE)
+  info <- file.info(path, extra_cols = FALSE)
+  if (isTRUE(info$isdir)) return(FALSE)
+  if (!isTRUE(info$size > 0)) return(TRUE)
+  # Every report carries its data under this name, some way into the page.
+  head <- tryCatch(readBin(path, "raw", n = 262144L), error = function(e) raw())
+  length(grepRaw("id=\"pipeline-data\"", head, fixed = TRUE)) > 0L
 }
 
 .pl_html_escape <- function(x) {

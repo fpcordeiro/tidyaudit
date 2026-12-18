@@ -3351,3 +3351,162 @@ test_that("a pipe is read once: as a table, and as a script", {
   expect_equal(script$status, 0L)
   expect_true(any(grepl("statements: 1 failed: FALSE", script$output, fixed = TRUE)))
 })
+
+test_that("a page is not a report for having a part of the same name", {
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  at <- function(...) file.path(dir, ...)
+  writeLines("x <- dplyr::filter(data.frame(a = 1:3), a > 1)", at("job.R"))
+  run <- function(report) {
+    suppressMessages(audit_pipeline(at("job.R"), report = at(report), open = FALSE,
+                                    quiet = TRUE, env = pl_env()))
+  }
+  may <- tidyaudit:::.pl_replaceable
+  pages <- list(
+    # What pandoc makes of a heading that reads "Pipeline data".
+    c("<html><body>", "<h2 id=\"pipeline-data\">Pipeline data</h2>", "<p>notes</p>",
+      "</body></html>"),
+    # A page that keeps data of its own under that name.
+    c("<html><body>",
+      "<script type=\"application/json\" id=\"pipeline-data\">{\"rows\":3}</script>",
+      "</body></html>"),
+    # A page about tidyaudit.
+    c("<html><head><meta name=\"generator\" content=\"pandoc\"></head><body>",
+      "<h2 id=\"pipeline-data\">tidyaudit pipeline audit</h2>", "</body></html>")
+  )
+  for (page in pages) {
+    writeLines(page, at("page.html"))
+    expect_false(may(at("page.html")))
+    expect_warning(audit <- run("page.html"), "is not an audit report")
+    expect_null(audit$report)
+    expect_error(audit_export(audit, at("page.html")), "would replace it")
+    expect_equal(readLines(at("page.html")), page)
+  }
+  # A report says what wrote it, and is replaced by the next one.
+  expect_true(may(run("report.html")$report))
+  expect_match(readLines(run("report.html")$report, n = 1L), "DOCTYPE", fixed = TRUE)
+  expect_true(may(audit_export(audit, at("again.html"))))
+})
+
+test_that("source() works out where a script is to run only once", {
+  dir <- pl_dir()
+  on.exit({
+    pl_end()
+    unlink(dir, recursive = TRUE)
+    suppressWarnings(rm(list = "pl_probe_y", envir = globalenv()))
+  }, add = TRUE)
+  child <- file.path(dir, "child.R")
+  writeLines("pl_probe_y <- 5", child)
+  # FALSE the first time it is asked, TRUE ever after.
+  lines <- function(call) c(
+    "n <- 0L",
+    "dest <- function() { n <<- n + 1L; n > 1L }",
+    "tidyaudit::audit_on(open = FALSE, quiet = TRUE)",
+    sprintf(call, child),
+    "tidyaudit::audit_off()"
+  )
+  for (call in c("source('%s', local = dest(), encoding = 'UTF-8')",
+                 "source('%s', dest(), print.eval = FALSE)",
+                 "base::source('%s', local = dest())")) {
+    suppressWarnings(rm(list = "pl_probe_y", envir = globalenv()))
+    env <- pl_env()
+    path <- pl_script(lines(call))
+    suppressMessages(source(path, local = env))
+    unlink(path)
+    expect_equal(env$n, 1L)
+    # `local = FALSE` is the global environment.
+    expect_equal(get0("pl_probe_y", envir = globalenv(), inherits = FALSE), 5)
+    expect_false(exists("pl_probe_y", envir = env, inherits = FALSE))
+  }
+})
+
+test_that("an argument with a class of its own is asked nothing", {
+  dir <- pl_dir()
+  methods <- c("is.na.schema", "is.na.place", "length.place")
+  on.exit({
+    unlink(dir, recursive = TRUE)
+    suppressWarnings(rm(list = methods, envir = globalenv()))
+  }, add = TRUE)
+  csv <- file.path(dir, "codes.csv")
+  writeLines(c("zip,v", "00123,1"), csv)
+  writeLines("sourced <- TRUE", file.path(dir, "child.R"))
+  lines <- c(
+    # Methods anybody can reach, as the ones typed at the console are.
+    "method <- function(name, value) assign(name, function(x) { n <<- n + 1L; value }, envir = globalenv())",
+    "method('is.na.schema', c(FALSE, FALSE))",
+    "method('is.na.place', FALSE)",
+    "method('length.place', 1L)",
+    "types <- structure(c('character', 'numeric'), class = 'schema')",
+    sprintf("f <- structure('%s', class = 'place')", csv),
+    "d <- read.csv(unclass(f), colClasses = types)",
+    "e <- read.table(unclass(f), header = TRUE, sep = ',', colClasses = types)",
+    "g <- read.csv(f)",
+    sprintf("write.csv(g, structure('%s', class = 'place'), row.names = FALSE)",
+            file.path(dir, "copy.csv"))
+  )
+  plain <- pl_counted(lines, audited = FALSE)
+  env <- pl_counted(lines)
+  expect_false(env$audit$failed)
+  expect_equal(env$n, plain$n)
+  expect_identical(env$d, plain$d)
+  expect_identical(env$d$zip, "00123")
+  expect_true(pl_named(env$audit, "d")$diag$types_declared)
+  expect_true(pl_named(env$audit, "e")$diag$types_declared)
+
+  # source() asks the length of what it is given. The audit runs the script
+  # itself, and asks nothing.
+  lines <- c(lines[1:4],
+             sprintf("source(structure('%s', class = 'place'))", file.path(dir, "child.R")))
+  plain <- pl_counted(lines, audited = FALSE)
+  env <- pl_counted(lines)
+  expect_lte(env$n, plain$n)
+  expect_true(env$sourced)
+  expect_identical(unname(env$audit$scripts)[[2L]]$name, "child.R")
+})
+
+test_that("a method that is not plainly a package's is not run a second time", {
+  table <- asNamespace("stats")[[".__S3MethodsTable__."]]
+  skip_if(exists("median.difftime", envir = table, inherits = FALSE))
+  dir <- pl_dir()
+  forget <- function() {
+    if (exists("median.difftime", envir = table, inherits = FALSE)) {
+      rm(list = "median.difftime", envir = table)
+    }
+  }
+  on.exit({
+    forget()
+    unlink(dir, recursive = TRUE)
+  }, add = TRUE)
+  code <- file.path(dir, "methods.R")
+  writeLines(c(
+    "calls <- 0L",
+    "median.difftime <- function(x, na.rm = FALSE, ...) {",
+    "  calls <<- calls + 1L",
+    "  stats::median(unclass(x), na.rm = TRUE)",
+    "}"
+  ), code)
+  runs <- list(
+    # An environment that leads to no script and to no package.
+    c("iso <- new.env(parent = baseenv())",
+      "registerS3method('median', 'difftime', iso$median.difftime)"),
+    # One that leads to a package, and is not the package.
+    c("iso <- new.env(parent = asNamespace('stats'))",
+      "registerS3method('median', 'difftime', iso$median.difftime)"),
+    # Registered by name: fetched from `iso` the first time it is called.
+    c("iso <- new.env(parent = asNamespace('stats'))",
+      "registerS3method('median', 'difftime', 'median.difftime', envir = iso)")
+  )
+  filtered <- c(
+    "d <- data.frame(gap = as.difftime(c(1, 5, NA, 9), units = 'days'))",
+    "out <- dplyr::filter(d, as.numeric(gap) > median(gap))"
+  )
+  for (run in runs) {
+    env <- pl_counted(c(run[[1L]], sprintf("sys.source('%s', envir = iso)", code),
+                        run[[2L]], filtered))
+    forget()
+    expect_equal(nrow(env$out), 1L)
+    expect_equal(env$iso$calls, 1L)
+    expect_equal(pl_named(env$audit, "out")$diag$na_unchecked,
+                 "a method defined in the script")
+  }
+})

@@ -44,12 +44,12 @@ mtcars |>
   audit_tap(trail, "filtered")
 audit_report(trail)
 #> ── Audit Report: "example" ─────────────────────────────────────────────────────
-#> Created: 2026-12-15 03:10:43
+#> Created: 2026-12-18 18:23:31
 #> Total snapshots: 2
 #> 
 #> 
 #> ── Audit Trail: "example" ──────────────────────────────────────────────────────
-#> Created: 2026-12-15 03:10:43
+#> Created: 2026-12-18 18:23:31
 #> Snapshots: 2
 #> 
 #>   #  Label     Rows  Cols  NAs  Type

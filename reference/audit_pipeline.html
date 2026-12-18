@@ -124,7 +124,9 @@ the report goes to a temporary file in interactive sessions and is not
 written otherwise. A relative path is taken from the working directory at
 the time of the call, whatever the scripts do to it afterwards. The
 report is never written over one of the scripts that ran or over a file
-the pipeline read or wrote, under whatever name the path leads there.</p></dd>
+the pipeline read or wrote, under whatever name the path leads there. A
+file that is already at that path is replaced only if it is empty or is
+the report of an earlier audit.</p></dd>
 
 
 <dt id="arg-open">open<a class="anchor" aria-label="anchor" href="#arg-open"></a></dt>
@@ -245,40 +247,40 @@ by a later one links the two in the graph.</p>
 <span class="r-in"><span><span class="op">)</span>, <span class="va">script</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">audit</span> <span class="op">&lt;-</span> <span class="fu">audit_pipeline</span><span class="op">(</span><span class="va">script</span>, open <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> </span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Pipeline audit: </span><span style="color: #0000BB; font-weight: bold;">"file1c4a2860a57e.R"</span> <span style="color: #00BBBB;">────────────────────────────────────────</span></span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Pipeline audit: </span><span style="color: #0000BB; font-weight: bold;">"file18e14b85fe86.R"</span> <span style="color: #00BBBB;">────────────────────────────────────────</span></span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> 4 statements · 4 tables · 4 steps</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> Ran in 36 ms (audit overhead 28 ms)</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> Ran in 128 ms (audit overhead 120 ms)</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="font-weight: bold;">Flags:</span> 2 high · 4 medium · 1 info</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BB0000;">✖</span> <span style="font-style: italic;">file1c4a2860a57e.R:5 </span>left_join: 1 unmatched key (1 row) would match after</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BB0000;">✖</span> <span style="font-style: italic;">file18e14b85fe86.R:5 </span>left_join: 1 unmatched key (1 row) would match after</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> trimming spaces and ignoring case</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BB0000;">✖</span> <span style="font-style: italic;">file1c4a2860a57e.R:5 </span>left_join added 1 row through repeated matches on `cust`</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BB0000;">✖</span> <span style="font-style: italic;">file18e14b85fe86.R:5 </span>left_join added 1 row through repeated matches on `cust`</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> (4 in, 5 out)</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">file1c4a2860a57e.R:1 </span>`cust` has 1 value written more than one way</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">file1c4a2860a57e.R:3 </span>`custs` has 1 row that repeats another row exactly</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">file18e14b85fe86.R:1 </span>`cust` has 1 value written more than one way</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">file18e14b85fe86.R:3 </span>`custs` has 1 row that repeats another row exactly</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> (33.3%)</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">file1c4a2860a57e.R:4 </span>filter dropped 1 row because the condition was NA</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">file18e14b85fe86.R:4 </span>filter dropped 1 row because the condition was NA</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> (amount &gt; 15)</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">file1c4a2860a57e.R:5 </span>left_join: 3 of 4 rows (75.0%) found no match</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #0000BB;">ℹ</span> <span style="font-style: italic;">file1c4a2860a57e.R:4 </span>`cust` has 1 value with leading or trailing spaces</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">file18e14b85fe86.R:5 </span>left_join: 3 of 4 rows (75.0%) found no match</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #0000BB;">ℹ</span> <span style="font-style: italic;">file18e14b85fe86.R:4 </span>`cust` has 1 value with leading or trailing spaces</span>
 <span class="r-in"><span><span class="va">audit</span></span></span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> </span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Pipeline audit: </span><span style="color: #0000BB; font-weight: bold;">"file1c4a2860a57e.R"</span> <span style="color: #00BBBB;">────────────────────────────────────────</span></span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Pipeline audit: </span><span style="color: #0000BB; font-weight: bold;">"file18e14b85fe86.R"</span> <span style="color: #00BBBB;">────────────────────────────────────────</span></span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> 4 statements · 4 tables · 4 steps</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> Ran in 36 ms (audit overhead 28 ms)</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> Ran in 128 ms (audit overhead 120 ms)</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="font-weight: bold;">Flags:</span> 2 high · 4 medium · 1 info</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BB0000;">✖</span> <span style="font-style: italic;">file1c4a2860a57e.R:5 </span>left_join: 1 unmatched key (1 row) would match after</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BB0000;">✖</span> <span style="font-style: italic;">file18e14b85fe86.R:5 </span>left_join: 1 unmatched key (1 row) would match after</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> trimming spaces and ignoring case</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BB0000;">✖</span> <span style="font-style: italic;">file1c4a2860a57e.R:5 </span>left_join added 1 row through repeated matches on `cust`</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BB0000;">✖</span> <span style="font-style: italic;">file18e14b85fe86.R:5 </span>left_join added 1 row through repeated matches on `cust`</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> (4 in, 5 out)</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">file1c4a2860a57e.R:1 </span>`cust` has 1 value written more than one way</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">file1c4a2860a57e.R:3 </span>`custs` has 1 row that repeats another row exactly</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">file18e14b85fe86.R:1 </span>`cust` has 1 value written more than one way</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">file18e14b85fe86.R:3 </span>`custs` has 1 row that repeats another row exactly</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> (33.3%)</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">file1c4a2860a57e.R:4 </span>filter dropped 1 row because the condition was NA</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">file18e14b85fe86.R:4 </span>filter dropped 1 row because the condition was NA</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> (amount &gt; 15)</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">file1c4a2860a57e.R:5 </span>left_join: 3 of 4 rows (75.0%) found no match</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #0000BB;">ℹ</span> <span style="font-style: italic;">file1c4a2860a57e.R:4 </span>`cust` has 1 value with leading or trailing spaces</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">file18e14b85fe86.R:5 </span>left_join: 3 of 4 rows (75.0%) found no match</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #0000BB;">ℹ</span> <span style="font-style: italic;">file18e14b85fe86.R:4 </span>`cust` has 1 value with leading or trailing spaces</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co"># The same for a block of code, with a declared key:</span></span></span>
 <span class="r-in"><span><span class="fu">audit_pipeline</span><span class="op">(</span><span class="op">{</span></span></span>
@@ -288,7 +290,7 @@ by a later one links the two in the graph.</p>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Pipeline audit: </span><span style="color: #0000BB; font-weight: bold;">"code block"</span> <span style="color: #00BBBB;">────────────────────────────────────────────────</span></span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> 2 statements · 2 tables · 2 steps</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> Ran in 14 ms (audit overhead 9 ms)</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> Ran in 12 ms (audit overhead 7 ms)</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="font-weight: bold;">Flags:</span> 1 high · 0 medium · 0 info</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BB0000;">✖</span> `sku` does not identify the rows of `items`</span>

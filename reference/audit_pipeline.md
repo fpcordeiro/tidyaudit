@@ -69,7 +69,9 @@ audit_pipeline(
   otherwise. A relative path is taken from the working directory at the
   time of the call, whatever the scripts do to it afterwards. The report
   is never written over one of the scripts that ran or over a file the
-  pipeline read or wrote, under whatever name the path leads there.
+  pipeline read or wrote, under whatever name the path leads there. A
+  file that is already at that path is replaced only if it is empty or
+  is the report of an earlier audit.
 
 - open:
 
@@ -204,40 +206,40 @@ writeLines(c(
 ), script)
 audit <- audit_pipeline(script, open = FALSE)
 #> 
-#> ── Pipeline audit: "file1c4a2860a57e.R" ────────────────────────────────────────
+#> ── Pipeline audit: "file18e14b85fe86.R" ────────────────────────────────────────
 #> 4 statements · 4 tables · 4 steps
-#> Ran in 36 ms (audit overhead 28 ms)
+#> Ran in 128 ms (audit overhead 120 ms)
 #> 
 #> Flags: 2 high · 4 medium · 1 info
-#> ✖ file1c4a2860a57e.R:5 left_join: 1 unmatched key (1 row) would match after
+#> ✖ file18e14b85fe86.R:5 left_join: 1 unmatched key (1 row) would match after
 #> trimming spaces and ignoring case
-#> ✖ file1c4a2860a57e.R:5 left_join added 1 row through repeated matches on `cust`
+#> ✖ file18e14b85fe86.R:5 left_join added 1 row through repeated matches on `cust`
 #> (4 in, 5 out)
-#> ! file1c4a2860a57e.R:1 `cust` has 1 value written more than one way
-#> ! file1c4a2860a57e.R:3 `custs` has 1 row that repeats another row exactly
+#> ! file18e14b85fe86.R:1 `cust` has 1 value written more than one way
+#> ! file18e14b85fe86.R:3 `custs` has 1 row that repeats another row exactly
 #> (33.3%)
-#> ! file1c4a2860a57e.R:4 filter dropped 1 row because the condition was NA
+#> ! file18e14b85fe86.R:4 filter dropped 1 row because the condition was NA
 #> (amount > 15)
-#> ! file1c4a2860a57e.R:5 left_join: 3 of 4 rows (75.0%) found no match
-#> ℹ file1c4a2860a57e.R:4 `cust` has 1 value with leading or trailing spaces
+#> ! file18e14b85fe86.R:5 left_join: 3 of 4 rows (75.0%) found no match
+#> ℹ file18e14b85fe86.R:4 `cust` has 1 value with leading or trailing spaces
 audit
 #> 
-#> ── Pipeline audit: "file1c4a2860a57e.R" ────────────────────────────────────────
+#> ── Pipeline audit: "file18e14b85fe86.R" ────────────────────────────────────────
 #> 4 statements · 4 tables · 4 steps
-#> Ran in 36 ms (audit overhead 28 ms)
+#> Ran in 128 ms (audit overhead 120 ms)
 #> 
 #> Flags: 2 high · 4 medium · 1 info
-#> ✖ file1c4a2860a57e.R:5 left_join: 1 unmatched key (1 row) would match after
+#> ✖ file18e14b85fe86.R:5 left_join: 1 unmatched key (1 row) would match after
 #> trimming spaces and ignoring case
-#> ✖ file1c4a2860a57e.R:5 left_join added 1 row through repeated matches on `cust`
+#> ✖ file18e14b85fe86.R:5 left_join added 1 row through repeated matches on `cust`
 #> (4 in, 5 out)
-#> ! file1c4a2860a57e.R:1 `cust` has 1 value written more than one way
-#> ! file1c4a2860a57e.R:3 `custs` has 1 row that repeats another row exactly
+#> ! file18e14b85fe86.R:1 `cust` has 1 value written more than one way
+#> ! file18e14b85fe86.R:3 `custs` has 1 row that repeats another row exactly
 #> (33.3%)
-#> ! file1c4a2860a57e.R:4 filter dropped 1 row because the condition was NA
+#> ! file18e14b85fe86.R:4 filter dropped 1 row because the condition was NA
 #> (amount > 15)
-#> ! file1c4a2860a57e.R:5 left_join: 3 of 4 rows (75.0%) found no match
-#> ℹ file1c4a2860a57e.R:4 `cust` has 1 value with leading or trailing spaces
+#> ! file18e14b85fe86.R:5 left_join: 3 of 4 rows (75.0%) found no match
+#> ℹ file18e14b85fe86.R:4 `cust` has 1 value with leading or trailing spaces
 
 # The same for a block of code, with a declared key:
 audit_pipeline({
@@ -247,7 +249,7 @@ audit_pipeline({
 #> 
 #> ── Pipeline audit: "code block" ────────────────────────────────────────────────
 #> 2 statements · 2 tables · 2 steps
-#> Ran in 14 ms (audit overhead 9 ms)
+#> Ran in 12 ms (audit overhead 7 ms)
 #> 
 #> Flags: 1 high · 0 medium · 0 info
 #> ✖ `sku` does not identify the rows of `items`

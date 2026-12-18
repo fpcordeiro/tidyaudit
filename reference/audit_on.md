@@ -41,7 +41,9 @@ audit_off()
   otherwise. A relative path is taken from the working directory at the
   time of the call, whatever the scripts do to it afterwards. The report
   is never written over one of the scripts that ran or over a file the
-  pipeline read or wrote, under whatever name the path leads there.
+  pipeline read or wrote, under whatever name the path leads there. A
+  file that is already at that path is replaced only if it is empty or
+  is the report of an earlier audit.
 
 - open:
 

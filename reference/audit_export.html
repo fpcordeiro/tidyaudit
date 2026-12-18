@@ -67,7 +67,8 @@ by <code><a href="audit_pipeline.html">audit_pipeline()</a></code>, which is wri
 (the default), writes to a temporary file and opens it in the default
 browser via <code><a href="https://rdrr.io/r/utils/browseURL.html" class="external-link">utils::browseURL()</a></code>. The report of a pipeline audit is not
 written over one of the scripts that ran or over a file the pipeline read
-or wrote.</p></dd>
+or wrote, and replaces a file that is already there only if that file is
+empty or is an earlier audit report.</p></dd>
 
 </dl></div>
     <div class="section level2">

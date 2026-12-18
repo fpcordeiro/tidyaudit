@@ -27,7 +27,9 @@ audit_export(.trail, file = NULL)
   temporary file and opens it in the default browser via
   [`utils::browseURL()`](https://rdrr.io/r/utils/browseURL.html). The
   report of a pipeline audit is not written over one of the scripts that
-  ran or over a file the pipeline read or wrote.
+  ran or over a file the pipeline read or wrote, and replaces a file
+  that is already there only if that file is empty or is an earlier
+  audit report.
 
 ## Value
 

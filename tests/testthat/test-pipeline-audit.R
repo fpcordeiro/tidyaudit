@@ -4341,7 +4341,10 @@ test_that("text that is not valid in its encoding costs the audit neither its fi
   unlink(path)
   expect_identical(failed(audits$name), character())
   expect_true(all(c("na_words", "padded") %in% pl_codes(audits$name)))
-  expect_identical(pl_named(audits$name, "e")$col_names, c("id<ff>", "k"))
+  # The name is kept as the table has it, and written out where it is shown.
+  expect_identical(pl_named(audits$name, "e")$col_names, c("id\xff", "k"))
+  shown <- unlist(lapply(audits$name$flags, function(f) c(f$title, f$detail, f$columns)))
+  expect_true(all(validEnc(shown)))
   expect_true(any(grepl("filter: dropped 1 of 3 rows", said, fixed = TRUE)))
   expect_true(any(grepl("spells out missing values as text", said, fixed = TRUE)))
 
@@ -4536,4 +4539,290 @@ test_that("a stage that fails while the audit is put together costs the others n
   expect_true("internal" %in% vapply(audit$coverage, `[[`, character(1L), "kind"))
   # What it failed on is data, for all the audit knows.
   expect_identical(pl_run(lines, values = FALSE)$notes, "output summary failed")
+})
+
+# ---- Columns still on file, an audit that always ends, names kept as they are ----
+
+test_that("a column still on file is left there for the script to read", {
+  skip_if_not_installed("readr")
+  # A reader that parses a column only when it is asked for a value gives its
+  # warning about what it cannot parse then, once. Whether and when that
+  # happens is the script's doing: the audit reads no column that is still on
+  # file. Every case runs in a session that turns warnings into errors, where
+  # a column read by the audit alone stops the script.
+  both <- "readr::read_csv(I('good,bad\\n12,4\\n23,oops\\n'), col_types = 'dd', lazy = TRUE)"
+  one <- "readr::read_csv(I('v\\n12\\nbad\\n23\\n'), col_types = 'd', lazy = TRUE)"
+  cases <- list(
+    # Only the column that parses is ever read.
+    unused = sprintf("total <- sum(%s$good)", both),
+    # Read in one statement, used in another that is ready for the warning.
+    later = c(sprintf("d <- %s", one),
+              "total <- tryCatch(sum(d$v, na.rm = TRUE), warning = function(w) 'rejected')"),
+    # Verbs that carry the unread column along, change it, or sit next to it.
+    carried = c(
+      sprintf("d <- %s", both),
+      # A filter reads the rows it keeps, of every column: here the one row
+      # whose `bad` parses.
+      "kept <- dplyr::filter(d, good < 20)",
+      "over <- dplyr::mutate(d, bad = 0)",
+      "twice <- dplyr::mutate(d, good = good * 2)",
+      "first <- dplyr::distinct(d, good, .keep_all = TRUE)",
+      "joined <- dplyr::left_join(d, data.frame(good = 12, z = 1), by = 'good')",
+      "picked <- dplyr::select(d, bad, good)",
+      "alias <- d",
+      "total <- c(nrow(kept), sum(over$bad), sum(twice$good), nrow(first), nrow(joined), ncol(picked))"
+    )
+  )
+  # What the reader says of each column once the script has run: which are in
+  # memory, which still on file.
+  state <- "state <- if (exists('d')) utils::capture.output(vroom::vroom_str(d)) else NULL"
+  run <- function(lines, how, ...) {
+    env <- pl_env()
+    lines <- c(lines, state)
+    if (identical(how, "tagged")) {
+      lines <- c("tidyaudit::audit_on(open = FALSE, quiet = TRUE)", lines, "tidyaudit::audit_off()")
+    }
+    path <- pl_script(lines)
+    old <- options(warn = 2)
+    on.exit({
+      options(old)
+      unlink(path)
+      pl_end()
+    }, add = TRUE)
+    failed <- tryCatch({
+      if (identical(how, "pipeline")) {
+        audit_pipeline(path, env = env, open = FALSE, quiet = TRUE, ...)
+      } else {
+        source(path, local = env)
+      }
+      NULL
+    }, error = function(e) conditionMessage(e))
+    list(failed = failed, total = env$total, state = env$state,
+         audit = if (identical(how, "plain")) NULL else audit_last())
+  }
+  for (name in names(cases)) {
+    plain <- run(cases[[name]], "plain")
+    expect_null(plain$failed, label = paste(name, "plain"))
+    for (how in c("pipeline", "tagged")) {
+      label <- paste(name, how)
+      got <- run(cases[[name]], how)
+      expect_null(got$failed, label = label)
+      expect_identical(got$total, plain$total, label = label)
+      # The audit read nothing the script did not: the same columns are in
+      # memory, and the same still on file.
+      expect_identical(got$state, plain$state, label = label)
+      expect_length(got$audit$notes, 0L)
+      expect_true(pl_clean())
+    }
+  }
+  expect_identical(run(cases$unused, "plain")$total, 35)
+  expect_identical(run(cases$later, "plain")$total, "rejected")
+  # The reader's parsing problems are reported as far as the reader has met
+  # them, which is as far as the script has read: none of a column nothing
+  # read, and the one the script was warned of.
+  expect_false("parse_problems" %in% pl_codes(run(cases$unused, "pipeline")$audit))
+  for (how in c("pipeline", "tagged")) {
+    met <- pl_flag(run(cases$later, how)$audit, "parse_problems")
+    expect_match(met$title, "reported at least 1 parsing problem", fixed = TRUE, label = how)
+    expect_match(met$detail, "read lazily", fixed = TRUE, label = how)
+  }
+
+  # What the audit says of such a table: the type of a column it did not read
+  # and nothing else, and that it was not read.
+  audit <- run(cases$carried, "pipeline", keys = list(d = "bad", kept = "good"))$audit
+  expect_length(audit$notes, 0L)
+  profile <- function(table, column) {
+    node <- pl_named(audit, table)
+    audit$columns[[node$cols[[match(column, node$col_names)]]]]
+  }
+  expect_identical(profile("d", "bad"), list(type = "numeric", kind = "unread"))
+  expect_identical(profile("d", "good"), list(type = "numeric", kind = "unread"))
+  # What a verb returns in memory is examined: the rows a filter kept, a
+  # column the script made, whatever it replaced.
+  expect_identical(profile("kept", "good")[c("kind", "n_na")], list(kind = "num", n_na = 0L))
+  expect_identical(profile("kept", "bad")$kind, "num")
+  expect_identical(profile("over", "bad")$kind, "num")
+  expect_identical(profile("twice", "good")$kind, "num")
+  # A column carried along unread stays unread, under whatever name.
+  for (table in c("twice", "first", "joined", "picked")) {
+    expect_identical(profile(table, "bad")$kind, "unread", label = table)
+  }
+  # A column the script only read is examined where it is first in memory,
+  # and is not said to have been changed there.
+  expect_identical(profile("picked", "good")$kind, "num")
+  expect_identical(pl_named(audit, "picked")$changes$modified, character())
+  expect_identical(pl_named(audit, "over")$changes$modified, "bad")
+  # The join compared `good`, which is in memory by then, and is checked.
+  expect_identical(pl_named(audit, "joined")$diag$relation, "one-to-one")
+  expect_null(pl_named(audit, "d")$dup_rows)
+  # A declared key is checked where its column is in memory, and not where it
+  # is still on file.
+  expect_true(pl_named(audit, "kept")$key$valid)
+  expect_null(pl_named(audit, "d")$key)
+  expect_false("key_invalid" %in% pl_codes(audit))
+  gaps <- Filter(function(g) identical(g$kind, "unread"), audit$coverage)
+  expect_length(gaps, 1L)
+  expect_match(gaps[[1L]]$text, "still on file", fixed = TRUE)
+  expect_true(any(grepl("`d`: `good`, `bad`", gaps[[1L]]$items, fixed = TRUE)))
+  keys <- Filter(function(g) identical(g$kind, "unread_keys"), audit$coverage)
+  expect_length(keys, 1L)
+  expect_true(any(grepl("`d`", keys[[1L]]$items, fixed = TRUE)))
+  skip_if_not_installed("jsonlite")
+  out <- tempfile(fileext = ".html")
+  on.exit(unlink(out), add = TRUE)
+  expect_identical(audit_export(audit, out), normalizePath(out, winslash = "/"))
+})
+
+test_that("an audit ends, and leaves nothing behind, whatever its last step meets", {
+  after <- function() {
+    clean <- pl_clean()
+    pl_end()
+    another <- tryCatch({
+      pl_run("i <- 1")
+      TRUE
+    }, error = function(e) conditionMessage(e))
+    list(clean = clean, another = another)
+  }
+
+  # Going over the last statement fails outright.
+  testthat::local_mocked_bindings(
+    .pl_tag_rest_end = function(s) stop("nothing closes today"),
+    .package = "tidyaudit"
+  )
+  lines <- c("d <- data.frame(k = c(1, 2, NA))", "e <- dplyr::filter(d, k > 1)")
+  audit <- tryCatch(pl_run(lines), error = function(e) conditionMessage(e))
+  last <- audit_last()
+  left <- after()
+  expect_true(left$clean)
+  expect_true(left$another)
+  # The audit of everything up to there is still handed over.
+  expect_s3_class(audit, "pipeline_audit")
+  expect_true("filter_na" %in% pl_codes(audit))
+  expect_identical(audit$notes, "closing the audit failed: nothing closes today")
+  expect_identical(last, audit)
+
+  # audit_off() cannot work out how the run is going: it fails, and the
+  # audit is over all the same.
+  testthat::local_mocked_bindings(
+    .pl_exit_verdict = function(f) stop("no verdict today"),
+    .package = "tidyaudit"
+  )
+  job <- function() {
+    audit_on(open = FALSE, quiet = TRUE)
+    d <- data.frame(k = 1:3)
+    audit_off()
+  }
+  expect_error(job(), "no verdict today")
+  left <- after()
+  expect_true(left$clean)
+  expect_true(left$another)
+})
+
+test_that("an audit ended by its script leaves nothing behind when a warning is owed", {
+  # A warning the script is owed (see the test of a reader's warning above) is
+  # raised while the audit goes over the last statement, in a session that
+  # turns warnings into errors.
+  issue <- structure(class = c("vroom_parse_issue", "warning", "condition"),
+                     list(message = "One or more parsing issues", call = NULL))
+  profile <- tidyaudit:::.pl_profile_column
+  testthat::local_mocked_bindings(
+    .pl_profile_column = function(x, opts) {
+      warning(issue)
+      profile(x, opts)
+    },
+    .package = "tidyaudit"
+  )
+  job <- function() {
+    audit_on(name = "ended by the script", open = FALSE, quiet = TRUE)
+    d <- data.frame(v = c(12, NA, 23))
+    audit_off()
+    nrow(d)
+  }
+  old <- options(warn = 2)
+  on.exit({
+    options(old)
+    pl_end()
+  }, add = TRUE)
+  out <- tryCatch(job(), error = function(e) conditionMessage(e))
+  options(old)
+  # The script hears what it is owed, as the error this session makes of it,
+  # once the audit has ended and handed over its result.
+  expect_match(out, "One or more parsing issues", fixed = TRUE)
+  expect_true(pl_clean())
+  expect_identical(audit_last()$name, "ended by the script")
+  expect_equal(pl_named(audit_last(), "d")$nrow, 3L)
+  expect_true(isTRUE(audit_last()$delivered))
+  expect_s3_class(pl_run("i <- 1"), "pipeline_audit")
+})
+
+test_that("a table read lazily and never used does not stop audit_off()", {
+  skip_if_not_installed("readr")
+  env <- pl_env()
+  path <- pl_script("incoming <- readr::read_csv(I('v\\n12\\nbad\\n23\\n'), col_types = 'd', lazy = TRUE)")
+  source(path, local = env)
+  unlink(path)
+  job <- function() {
+    audit_on(open = FALSE, quiet = TRUE)
+    d <- env$incoming
+    audit_off()
+    nrow(d)
+  }
+  old <- options(warn = 2)
+  on.exit({
+    options(old)
+    pl_end()
+  }, add = TRUE)
+  out <- tryCatch(job(), error = function(e) conditionMessage(e))
+  options(old)
+  expect_identical(out, 3L)
+  expect_true(pl_clean())
+  expect_length(audit_last()$notes, 0L)
+  expect_s3_class(pl_run("i <- 1"), "pipeline_audit")
+})
+
+test_that("a column whose name is not valid text is still found by its name", {
+  skip_if_not(isTRUE(l10n_info()[["UTF-8"]]), "this session takes any byte for a character")
+  lines <- function(name) c(
+    "d <- data.frame(id = 1:3, amount = c('10', 'oops', '20'))",
+    sprintf("names(d)[2] <- '%s'", name),
+    "parsed <- suppressWarnings(dplyr::mutate(d, dplyr::across(2, as.numeric)))",
+    # A total that moves because a join repeats rows.
+    "pay <- stats::setNames(data.frame(k = c(1, 1, 2), v = c(10, 10, 30)), c('k', names(d)[2]))",
+    "more <- dplyr::left_join(pay, data.frame(k = c(2, 2), z = 1:2), by = 'k')"
+  )
+  about <- function(audit) vapply(audit$flags, function(f) paste(f$severity, f$code), character(1L))
+  for (values in c(TRUE, FALSE)) {
+    odd <- pl_run(lines("amount\\xe9"), values = values)
+    usual <- pl_run(lines("amount_e"), values = values)
+    # Everything found for a name that is valid text is found for this one.
+    expect_identical(about(odd), about(usual))
+    expect_true("high coercion_na" %in% about(odd))
+    expect_length(odd$notes, 0L)
+    changed <- pl_named(odd, "parsed")$diag$modified
+    expect_length(changed, 1L)
+    expect_identical(changed[[1L]]$na_new, 1L)
+    expect_identical(changed[[1L]]$n_changed, pl_named(usual, "parsed")$diag$modified[[1L]]$n_changed)
+    # Totals are only kept with values.
+    expect_length(pl_named(odd, "more")$diag$sums, if (values) 1L else 0L)
+    # The record keeps the name as the table has it. Where it is shown, the
+    # byte that is no character is written out.
+    expect_identical(pl_named(odd, "parsed")$col_names, c("id", "amount\xe9"))
+    expect_identical(changed[[1L]]$column, "amount\xe9")
+    flag <- pl_flag(odd, "coercion_na")
+    expect_match(flag$title, "of `amount<e9>` became NA", fixed = TRUE)
+    expect_identical(flag$columns, "amount<e9>")
+    if (values) {
+      expect_match(pl_flag(odd, "join_row_growth")$detail, "sum of `amount<e9>`", fixed = TRUE)
+    }
+    shown <- unlist(lapply(odd$flags, function(f) c(f$title, f$detail, f$columns)))
+    expect_true(all(validEnc(shown)))
+  }
+  said <- pl_said(lines("amount\\xe9"))
+  expect_true(any(grepl("of `amount<e9>` became NA", said, fixed = TRUE)))
+  expect_length(audit_last()$notes, 0L)
+  skip_if_not_installed("jsonlite")
+  out <- tempfile(fileext = ".html")
+  on.exit(unlink(out), add = TRUE)
+  expect_identical(audit_export(audit_last(), out), normalizePath(out, winslash = "/"))
+  expect_true(all(validUTF8(readLines(out, warn = FALSE))))
 })

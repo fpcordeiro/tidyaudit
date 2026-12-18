@@ -53,9 +53,11 @@
   found <- list()
   add <- function(node, severity, code, area, title, detail = NULL,
                   columns = NULL, where = NULL) {
+    # A finding quotes names and values of the data, which are written out
+    # here if they are not valid text; see .pl_valid_text().
     found[[length(found) + 1L]] <<- list(
       node = if (is.null(node)) "" else node$id,
-      severity = severity, code = code, title = title
+      severity = severity, code = code, title = .pl_valid_text(title)
     )
     invisible(NULL)
   }
@@ -163,6 +165,9 @@
 
 # One line, marked the way the summary marks a finding of that severity.
 .pl_say_line <- function(severity, where, text) {
+  # The line of a join or a filter names columns too.
+  text <- .pl_valid_text(text)
+  where <- .pl_valid_text(where)
   bullet <- switch(severity, high = "x", medium = "!", "i")
   where <- if (nzchar(where)) paste0(where, "  ") else ""
   cli::cli_bullets(stats::setNames("{.emph {where}}{text}", bullet))

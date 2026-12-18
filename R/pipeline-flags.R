@@ -189,6 +189,17 @@
 
   flags <- c(flags, x$drift$flags)
   if (!length(flags)) return(flags)
+  # What a finding says is for reading. The names and values it quotes are
+  # the data's own, and are written out here if they are not valid text; see
+  # .pl_valid_text().
+  said <- c("table", "title", "detail", "columns", "where")
+  for (i in seq_along(flags)) {
+    for (field in said) {
+      if (is.character(flags[[i]][[field]])) {
+        flags[[i]][[field]] <- .pl_valid_text(flags[[i]][[field]])
+      }
+    }
+  }
   rank <- c(high = 1L, medium = 2L, info = 3L)
   ord <- order(rank[vapply(flags, `[[`, character(1L), "severity")])
   flags <- flags[ord]
@@ -680,7 +691,7 @@
     flagged <- vapply(d$lost_zeros, `[[`, character(1L), "column")
     kinds <- vapply(node$cols, function(id) x$columns[[id]]$kind %||% "", character(1L))
     ids <- node$col_names[kinds == "num" &
-                            grepl(.pl_id_like, tolower(node$col_names), perl = TRUE)]
+                            grepl(.pl_id_like, tolower(.pl_valid_text(node$col_names)), perl = TRUE)]
     ids <- setdiff(ids, flagged)
     add(node, "info", "types_guessed", "types",
         sprintf("%s: column types were guessed", what),
@@ -703,24 +714,30 @@
   upstream <- NULL
   # A table without column names has none to read. Its columns go by the
   # empty name, as those of a table whose names are all empty do.
+  #
+  # `called` is what the table calls its columns, and what a problem already
+  # reported is remembered by. `legible` is the same names as they can be
+  # matched and said: a name that is not valid text is written out there, and
+  # nowhere else (see .pl_valid_text()).
   called <- node$col_names %||% character(length(node$cols))
+  legible <- .pl_valid_text(called)
   if (entry) {
     # No name at all, or one a reader made up for a column that had none.
     nameless <- is.na(called) | !nzchar(called)
-    odd <- nameless | grepl("^\\.\\.\\.[0-9]+$", called)
+    odd <- nameless | grepl("^\\.\\.\\.[0-9]+$", legible)
     if (any(odd)) {
-      made_up <- called[odd & !nameless]
+      made_up <- legible[odd & !nameless]
       add(node, "info", "unnamed_columns", "types",
           sprintf("`%s` has %s column%s without a name%s", .pl_node_title(x, node$id),
                   sum(odd), .pl_s(sum(odd)),
                   if (length(made_up)) paste0(": ", .pl_cols_text(made_up)) else ""),
           "Often a row index that was saved into the file along with the data.",
-          columns = called[odd])
+          columns = legible[odd])
     }
     # Having no name is not having one that differs from another by its case.
-    folded <- tolower(trimws(called))
+    folded <- tolower(trimws(legible))
     folded[nameless] <- NA
-    twins <- called[folded %in% folded[duplicated(folded) & !nameless]]
+    twins <- legible[folded %in% folded[duplicated(folded) & !nameless]]
     if (length(twins)) {
       add(node, "info", "similar_names", "types",
           sprintf("Column names differ only by case or spacing: %s", .pl_cols_text(twins)),
@@ -741,12 +758,12 @@
   fresh <- character()
   for (j in seq_along(node$cols)) {
     p <- x$columns[[node$cols[[j]]]]
-    col <- called[[j]]
+    col <- legible[[j]]
     if (is.null(p)) next
     # TRUE the first time this problem shows up in this column's lineage.
     once <- function(code) {
       if (twins) {
-        key <- paste(code, col, sep = "\r")
+        key <- paste(code, called[[j]], sep = "\r")
         if (length(seen[[key]])) {
           if (is.null(upstream)) upstream <<- .pl_upstream(x, node$id)
           if (any(seen[[key]] %in% upstream)) return(FALSE)
@@ -761,7 +778,7 @@
       }
       i <- at[[j]]
       if (is.na(i)) {
-        fresh[[length(fresh) + 1L]] <<- paste(code, col, sep = "\r")
+        fresh[[length(fresh) + 1L]] <<- paste(code, called[[j]], sep = "\r")
         return(TRUE)
       }
       if (is.null(upstream)) upstream <<- .pl_upstream(x, node$id)

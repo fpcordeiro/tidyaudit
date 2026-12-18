@@ -132,7 +132,7 @@
     }
     # Identifiers grow with the table; a moving mean says nothing about them.
     counter <- isTRUE(a$unique) || isTRUE(b$unique) ||
-      grepl(.pl_id_like, tolower(col), perl = TRUE)
+      grepl(.pl_id_like, tolower(.pl_valid_text(col)), perl = TRUE)
     if (!counter && identical(a$kind, "num") && isTRUE(is.finite(a$mean)) &&
         isTRUE(is.finite(b$mean)) && a$mean != 0) {
       rel <- (b$mean - a$mean) / abs(a$mean)

@@ -83,7 +83,7 @@
   list(
     cols = cols,
     n_na = n_na,
-    groups = if (length(groups)) .pl_valid_text(groups) else NULL,
+    groups = if (length(groups)) groups else NULL,
     tbl_class = class(value)[[1L]]
   )
 }
@@ -92,8 +92,13 @@
 # its encoding (a file in Latin-1 read as UTF-8, say) makes most of R's string
 # functions fail or warn. One such column name, message or line of code would
 # cost the run every finding, and its report. So the bytes that are no
-# character are spelled out where text comes into the record, the way R writes
-# them in its own messages: `caf<e9>`. Text that is valid is returned as it is.
+# character are spelled out, the way R writes them in its own messages:
+# `caf<e9>`. Text that is valid is returned as it is.
+#
+# This is for text that is shown or matched against a pattern. What the audit
+# has to find again in the data is kept as the data has it: the name of a
+# column is recorded as it is, and written out like this only where it is put
+# into a finding, a line or the report.
 .pl_valid_text <- function(x) {
   if (!is.character(x) || !length(x)) return(x)
   enc <- Encoding(x)

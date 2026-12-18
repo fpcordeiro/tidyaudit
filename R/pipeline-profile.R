@@ -47,11 +47,18 @@
   }
 
   n <- length(fp$col_addr)
+  # Each column's profile in the inputs, if it has one: the first input that
+  # holds the same vector. Looked up for all columns at once, because a name
+  # is found in a vector by reading the vector from its start.
+  addr <- unname(fp$col_addr)
+  found <- match(addr, names(known))
+  # `[` finds neither a missing name nor an empty one, whatever the names are.
+  found[is.na(addr) | !nzchar(addr)] <- NA
+  ids <- unname(known)[found]
   cols <- character(n)
   n_na <- 0
   for (j in seq_len(n)) {
-    a <- fp$col_addr[[j]]
-    id <- if (length(known)) known[a][[1L]] else NA_character_
+    id <- ids[[j]]
     if (is.na(id)) {
       prof <- tryCatch(
         .pl_profile_column(.subset2(value, j), s$opts),

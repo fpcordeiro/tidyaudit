@@ -315,6 +315,9 @@ print.pipeline_audit <- function(x, n = 12L, ...) {
   json <- jsonlite::toJSON(.pl_report_data(x), auto_unbox = TRUE, null = "null",
                            na = "null", digits = NA, force = TRUE)
   # Data values may contain a closing script tag in any letter case.
+  # Whatever text of the run was not valid and got this far must not cost the
+  # report: it is written as text, and searched as text right here.
+  json <- .pl_valid_text(json)
   json <- gsub("<", "\\u003c", json, fixed = TRUE)
   html <- paste(readLines(template, warn = FALSE, encoding = "UTF-8"), collapse = "\n")
   html <- sub("/*__PIPELINE_DATA__*/null", json, html, fixed = TRUE)

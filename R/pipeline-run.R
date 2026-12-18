@@ -594,7 +594,19 @@ audit_last <- function() .pl$last
 # `path` is how the script is shown; `file` is where it can be read from now,
 # when that is not the same thing. The audit keeps where the file is, so that
 # its report is never written over it.
+#
+# Opening and closing a script is work of the audit's own, done in the middle
+# of a statement when one script runs another; see .pl_own_code().
 .pl_script_begin <- function(s, path, n_stmts, file = path) {
+  invisible(.pl_own_code(s, "warning at the start of a script",
+                         .pl_script_open(s, path, n_stmts, file)))
+}
+
+.pl_script_end <- function(s, id = s$script, failed = FALSE) {
+  invisible(.pl_own_code(s, "warning at the end of a script", .pl_script_close(s, id, failed)))
+}
+
+.pl_script_open <- function(s, path, n_stmts, file = path) {
   id <- paste0("p", length(s$scripts) + 1L)
   known <- is.character(file) && length(file) == 1L && !is.na(file) && file.exists(file)
   s$scripts[[id]] <- list(
@@ -606,7 +618,7 @@ audit_last <- function() .pl$last
   invisible(id)
 }
 
-.pl_script_end <- function(s, id = s$script, failed = FALSE) {
+.pl_script_close <- function(s, id = s$script, failed = FALSE) {
   if (is.null(id) || is.null(s$scripts[[id]])) return(invisible(NULL))
   sc <- s$scripts[[id]]
   if (is.na(sc$duration)) sc$duration <- .pl_now() - sc$t0
@@ -644,12 +656,13 @@ audit_last <- function() .pl$last
     NULL
   })
   if (!is.null(unread)) {
-    .pl_fault(s, script = id, message = conditionMessage(unread))
+    .pl_fault(s, script = id, message = .pl_valid_text(conditionMessage(unread)))
     stop(if (is.null(call)) unread else simpleError(conditionMessage(unread), call))
   }
   # Source text is read up front: the file may move out of reach once the
   # script changes the working directory.
-  src <- .pl_srcref_text(attr(exprs, "srcref"), length(exprs), exprs)
+  src <- .pl_own_code(s, "warning while reading a script",
+                      .pl_srcref_text(attr(exprs, "srcref"), length(exprs), exprs))
   sc <- s$scripts[[id]]
   sc$n_stmts <- length(exprs)
   s$scripts[[id]] <- sc
@@ -678,7 +691,8 @@ audit_last <- function() .pl$last
   refs <- attr(code, "srcref")
   refs <- if (length(refs) == length(stmts) + 1L) refs[-1L] else NULL
   file <- tryCatch(attr(refs[[1L]], "srcfile")$filename, error = function(e) NULL)
-  src <- .pl_srcref_text(refs, length(stmts), code)
+  src <- .pl_own_code(s, "warning while reading a script",
+                      .pl_srcref_text(refs, length(stmts), code))
   label <- if (is.character(file) && length(file) == 1L && nzchar(file)) file else "<code block>"
   id <- .pl_script_begin(s, label, length(stmts))
   done <- FALSE
@@ -787,7 +801,7 @@ audit_last <- function() .pl$last
 # What a condition says, as the audit keeps it. Messages quote data freely
 # ("In group 1: `patient = ...`"), so without `values` the text is withheld.
 .pl_cnd_text <- function(s, cnd) {
-  if (isTRUE(s$opts$values)) conditionMessage(cnd) else .pl_withheld
+  if (isTRUE(s$opts$values)) .pl_valid_text(conditionMessage(cnd)) else .pl_withheld
 }
 
 .pl_withheld <- "(text withheld: the audit was run with values = FALSE)"
@@ -1074,7 +1088,7 @@ audit_last <- function() .pl$last
     }
   }
   id <- paste0("t", format(as.numeric(Sys.time()) * 1000, scientific = FALSE))
-  src <- .pl_srcref_text(srcrefs, n, parsed)
+  src <- .pl_own_code(s, "warning while reading a script", .pl_srcref_text(srcrefs, n, parsed))
   .pl$tags[[id]] <- list(orig = as.list(exprs), src = src, n = n)
   s$tag_id <- id
   .pl_script_begin(s, file %||% "<source>", n_stmts = n, file = path %||% file)
@@ -1168,6 +1182,7 @@ audit_last <- function() .pl$last
   msg <- geterrmessage()
   if (identical(msg, s$errmsg) || !nzchar(msg)) return(NULL)
   if (!isTRUE(s$opts$values)) return(.pl_withheld)
+  msg <- .pl_valid_text(msg)
   msg <- sub("\nCalls: [^\n]*\n?$", "", msg)
   if (startsWith(msg, "Error: ")) {
     msg <- substring(msg, 8L)

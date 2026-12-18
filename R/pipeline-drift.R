@@ -126,7 +126,8 @@
     }
     share_a <- if (isTRUE(old$nrow > 0)) (a$n_na %||% 0) / old$nrow else 0
     share_b <- if (isTRUE(new$nrow > 0)) (b$n_na %||% 0) / new$nrow else 0
-    if (abs(share_b - share_a) >= 0.05) {
+    # A column whose profile could not be taken may have no count to compare.
+    if (isTRUE(abs(share_b - share_a) >= 0.05)) {
       missing[[length(missing) + 1L]] <- list(column = col, from = share_a, to = share_b)
     }
     # Identifiers grow with the table; a moving mean says nothing about them.

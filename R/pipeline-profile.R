@@ -63,8 +63,11 @@
       prof <- tryCatch(
         .pl_profile_column(.subset2(value, j), s$opts),
         error = function(e) {
+          # Nothing is known of the values, but the missing ones can usually
+          # still be counted.
           list(type = class(.subset2(value, j))[[1L]], kind = "other",
-               n_na = NA_integer_)
+               n_na = tryCatch(as.integer(.column_na_count(.subset2(value, j))),
+                               error = function(e) NA_integer_))
         }
       )
       s$col_seq <- s$col_seq + 1L
@@ -80,13 +83,33 @@
   list(
     cols = cols,
     n_na = n_na,
-    groups = if (length(groups)) groups else NULL,
+    groups = if (length(groups)) .pl_valid_text(groups) else NULL,
     tbl_class = class(value)[[1L]]
   )
 }
 
+# Text the audit can match, cut and write out. A string that is not valid in
+# its encoding (a file in Latin-1 read as UTF-8, say) makes most of R's string
+# functions fail or warn. One such column name, message or line of code would
+# cost the run every finding, and its report. So the bytes that are no
+# character are spelled out where text comes into the record, the way R writes
+# them in its own messages: `caf<e9>`. Text that is valid is returned as it is.
+.pl_valid_text <- function(x) {
+  if (!is.character(x) || !length(x)) return(x)
+  enc <- Encoding(x)
+  # Text marked as bytes is refused by the same functions.
+  bad <- !validEnc(x) | enc == "bytes"
+  if (!any(bad)) return(x)
+  # Each string is read as what it says it is: UTF-8, or the session's own.
+  utf8 <- bad & enc == "UTF-8"
+  rest <- bad & !utf8
+  if (any(utf8)) x[utf8] <- iconv(x[utf8], "UTF-8", "UTF-8", sub = "byte")
+  if (any(rest)) x[rest] <- iconv(x[rest], "", "UTF-8", sub = "byte")
+  x
+}
+
 .pl_trunc <- function(x, n = 60L) {
-  x <- as.character(x)
+  x <- .pl_valid_text(as.character(x))
   long <- !is.na(x) & nchar(x) > n
   x[long] <- paste0(substr(x[long], 1L, n - 1L), "\u2026")
   x
@@ -264,7 +287,11 @@
     # Numbers stored as text, usually because of a stray "N/A" or "-".
     num <- suppressWarnings(as.numeric(vals))
     is_num <- !is.na(num) | empty | absent
-    p$num_share <- sum(counts[is_num]) / sum(counts)
+    # A share of the rows that hold a value. With none among the rows that
+    # were read, nothing was found, as for every count above.
+    total <- sum(counts)
+    share <- function(found) if (total > 0) sum(counts[found]) / total else 0
+    p$num_share <- share(is_num)
 
     # Words that stand in for a missing value without being one.
     # With few enough values their normal form is needed below in any case.
@@ -282,7 +309,7 @@
       }
     }
     looks_date <- grepl(.pl_date_pattern, vals, perl = TRUE)
-    p$date_share <- sum(counts[looks_date]) / sum(counts)
+    p$date_share <- share(looks_date)
     if (isTRUE(opts$values) && length(vals) <= opts$max_levels) {
       p$levels <- .pl_trunc(vals)
     }
@@ -307,8 +334,7 @@
     if (isTRUE(opts$values)) {
       ord <- utils::head(order(-counts), opts$top_n)
       p$top <- list(values = .pl_trunc(vals[ord]), counts = counts[ord])
-      # No share to speak of when none of the rows read holds a value.
-      if (isTRUE(p$num_share >= 0.9 && p$num_share < 1)) {
+      if (p$num_share >= 0.9 && p$num_share < 1) {
         bad <- order(-counts * !is_num)
         bad <- bad[!is_num[bad]]
         p$not_numeric <- .pl_trunc(utils::head(vals[bad], 4L), 30L)

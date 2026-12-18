@@ -39,6 +39,8 @@
             scripts = s$scripts, files = files, io = s$io,
             children = s$children)
   x$via_file <- .pl_via_file(x)
+  # Good for one statement: the next one may find the tables changed.
+  x$lineage <- .pl_lineage()
   x
 }
 

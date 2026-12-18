@@ -3692,3 +3692,138 @@ test_that("a column carried over from an input keeps the input's profile", {
   expect_false(any(ids("fewer") %in% ids("a")))
   expect_identical(pl_named(audit, "b")$n_na, 2)
 })
+
+# A made-up lineage: tables by name, each with the tables it was made from.
+pl_lineage_of <- function(parents, io = list()) {
+  nodes <- lapply(names(parents), function(id) list(id = id, parents = parents[[id]]))
+  names(nodes) <- names(parents)
+  x <- list(nodes = nodes, io = io)
+  x$via_file <- tidyaudit:::.pl_via_file(x)
+  x
+}
+
+test_that("what lies upstream of a table is listed nearest first, each table once", {
+  walk <- tidyaudit:::.pl_ancestors
+  x <- pl_lineage_of(
+    list(a = character(), b = "a", c = "a", d = c("b", "c"), e = "d", f = c("e", "b"),
+         lone = character(), back = "f", twice = c("a", "a"), lost = c("gone", "a")),
+    io = list(list(type = "write", file = "f1", node = "c"),
+              list(type = "read", file = "f1", node = "back"),
+              list(type = "write", file = "f1", node = "lone", append = TRUE),
+              list(type = "read", file = "f1", node = "e"))
+  )
+  expect_identical(walk(x, "a"), character())
+  expect_identical(walk(x, "d"), c("b", "c", "a"))
+  # `e` was read from a file that `c` wrote and `lone` added to.
+  expect_identical(walk(x, "e"), c("d", "c", "lone", "b", "a"))
+  expect_identical(walk(x, "f"), c("e", "b", "d", "c", "lone", "a"))
+  expect_identical(walk(x, "back"), c("f", "c", "e", "b", "a", "d", "lone"))
+  expect_identical(walk(x, "twice"), "a")
+  # A table the audit no longer has is named and leads nowhere.
+  expect_identical(walk(x, "lost"), c("gone", "a"))
+  expect_identical(walk(x, "nowhere"), character())
+
+  # The same from a running session, which keeps its tables in an environment.
+  live <- x
+  live$nodes <- list2env(x$nodes)
+  for (id in names(x$nodes)) expect_identical(walk(live, id), walk(x, id))
+
+  # And a lineage that leads back to itself ends.
+  loop <- pl_lineage_of(list(p = "r", q = "p", r = "q"))
+  expect_identical(walk(loop, "p"), c("r", "q", "p"))
+})
+
+test_that("a lineage put together from the inputs' lineages is the lineage that is walked", {
+  walk <- tidyaudit:::.pl_ancestors
+  above <- tidyaudit:::.pl_upstream
+  set.seed(4)
+  for (trial in 1:40) {
+    ids <- paste0("t", 1:30)
+    parents <- lapply(seq_along(ids), function(k) {
+      pool <- if (trial %% 4 == 0) ids else ids[seq_len(k - 1L)]
+      if (length(pool)) sample(pool, min(length(pool), sample(0:3, 1L))) else character()
+    })
+    names(parents) <- ids
+    x <- pl_lineage_of(parents)
+    same <- function(a, b) expect_identical(sort(a), sort(b))
+    # Without a record every answer is walked.
+    same(above(x, "t30"), walk(x, "t30"))
+    # With one, in any order of asking, and whether or not walking is allowed.
+    x$lineage <- tidyaudit:::.pl_lineage()
+    for (id in sample(ids)) {
+      got <- above(x, id, walk = trial %% 2 == 0)
+      if (!is.null(got)) same(got, walk(x, id))
+    }
+    for (id in ids) same(above(x, id), walk(x, id))
+  }
+  # A record that is full starts again, and the answers stay the same.
+  testthat::local_mocked_bindings(.pl_lineage_max = 40, .package = "tidyaudit")
+  x <- pl_lineage_of(stats::setNames(c(list(character()), as.list(paste0("s", 1:59))), paste0("s", 1:60)))
+  x$lineage <- tidyaudit:::.pl_lineage()
+  for (id in names(x$nodes)) expect_setequal(above(x, id), walk(x, id))
+  expect_lte(x$lineage$held, 40 + 60)
+  expect_lt(length(ls(x$lineage$sets)), 60L)
+})
+
+test_that("a problem is reported where it first appears in a lineage, and again in another", {
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  mid <- file.path(dir, "mid.csv")
+  audit <- pl_run(c(
+    "raw <- data.frame(id = 1:8, k = rep(c('a', 'b ', 'c', 'N/A'), 2), v = c(1, 2, NA, 4, 5, 6, 7, 8))",
+    "step1 <- dplyr::mutate(raw, v = v * 2)",
+    "step2 <- dplyr::filter(step1, id > 1)",
+    "other <- data.frame(id = 1:4, k = c('x', 'y ', 'z', 'n/a'))",
+    "joined <- dplyr::inner_join(step2, other, by = 'id')",
+    "both <- dplyr::bind_rows(step2, other)",
+    "relabelled <- dplyr::mutate(step2, k = toupper(k))",
+    sprintf("write.csv(step2, '%s', row.names = FALSE)", mid),
+    sprintf("again <- read.csv('%s')", mid),
+    "later <- dplyr::filter(again, id > 2)",
+    "twin <- data.frame(k = c(' p', 'q'), k = c('r ', 's'), check.names = FALSE)"
+  ))
+  where <- function(code, column = "k") {
+    hits <- Filter(function(f) identical(f$code, code) && column %in% f$columns, audit$flags)
+    vapply(hits, `[[`, character(1L), "table")
+  }
+  # Reported at `raw`, and not at the steps that carry `k` along. Reported
+  # again at `other`, which nothing links to `raw`. Not at the table read
+  # back from the file `step2` was written to.
+  expect_identical(where("padded"), c("raw", "other", "twin", "twin"))
+  expect_identical(where("na_words"), c("raw", "other"))
+  # Upper case is another column of text, with the same spaces: nothing new.
+  expect_false("relabelled" %in% where("padded"))
+  # The join has both lineages behind it, and its columns have new names.
+  expect_identical(where("padded", "k.x"), "joined")
+  expect_identical(where("padded", "k.y"), "joined")
+})
+
+test_that("the lineage of a long pipeline is not walked again for every table", {
+  walks <- 0L
+  walk <- tidyaudit:::.pl_ancestors
+  testthat::local_mocked_bindings(
+    .pl_ancestors = function(x, id) {
+      walks <<- walks + 1L
+      walk(x, id)
+    },
+    .package = "tidyaudit"
+  )
+  steps <- 60L
+  lines <- c("d <- data.frame(id = 1:8, k = rep(c('a', 'b ', 'c', 'N/A'), 2), v = 1)",
+             sprintf("d <- dplyr::mutate(d, v = v + %d)", seq_len(steps)),
+             "out <- dplyr::filter(d, id > 2)")
+  audit <- pl_run(lines)
+  # Every step carries a column whose problems were reported at the start, and
+  # has to know that the start is upstream of it.
+  expect_identical(sum(pl_codes(audit) == "padded"), 1L)
+  expect_gte(length(audit$nodes), steps)
+  # One walk for the one table the pipeline ends in, when its outputs are
+  # listed; none for the rules.
+  expect_lte(walks, 2L)
+  # Reporting as the script runs asks statement by statement, and walks once
+  # for each.
+  walks <- 0L
+  said <- pl_said(lines)
+  expect_lte(walks, steps + 4L)
+  expect_identical(sum(grepl("spells out missing values as text", said, fixed = TRUE)), 1L)
+})

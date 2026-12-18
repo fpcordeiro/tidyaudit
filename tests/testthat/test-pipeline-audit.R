@@ -4216,3 +4216,108 @@ test_that("a table without column names is spoken of like any other", {
   expect_identical(spoken(said), "! lone: `` has 1 infinite value")
   expect_true(pl_clean())
 })
+
+# ---- Warnings a reader puts off, text that is not valid, what was left after the three defects ----
+
+test_that("a warning a reader puts off until the data is read still reaches the script", {
+  # A reader that parses a column only when it is first read gives its warning
+  # about values it could not parse then, once, to whoever reads first. Under
+  # the audit that is the audit. The warning is the script's all the same.
+  issue <- structure(class = c("vroom_parse_issue", "warning", "condition"),
+                     list(message = "One or more parsing issues", call = NULL))
+  told <- FALSE
+  profile <- tidyaudit:::.pl_profile_column
+  testthat::local_mocked_bindings(
+    .pl_profile_column = function(x, opts) {
+      if (!told) {
+        told <<- TRUE
+        warning(issue)
+      }
+      profile(x, opts)
+    },
+    .package = "tidyaudit"
+  )
+  lines <- c(
+    "kept <- tryCatch(nrow(dplyr::filter(d, v > 12)), warning = function(w) 'rejected')",
+    "again <- tryCatch(nrow(dplyr::filter(d, v > 12)), warning = function(w) 'rejected')"
+  )
+  run <- function(...) {
+    told <<- FALSE
+    env <- pl_env()
+    env$d <- data.frame(v = c(12, NA, 23))
+    path <- pl_script(lines)
+    on.exit(unlink(path), add = TRUE)
+    raised <- pl_heard(audit <- audit_pipeline(path, env = env, open = FALSE, quiet = TRUE, ...))
+    list(audit = audit, raised = raised, kept = env$kept, again = env$again)
+  }
+  got <- run()
+  # The handler the script set up hears it, the first time and only then.
+  expect_identical(got$kept, "rejected")
+  expect_identical(got$again, 1L)
+  expect_identical(got$raised, character())
+  # It is not a note of the audit's, and the call it came out of is recorded
+  # in full: it is handed on when the audit's own work is done.
+  expect_length(got$audit$notes, 0L)
+  filters <- Filter(function(n) identical(n$op, "filter"), got$audit$nodes)
+  expect_length(filters, 2L)
+  expect_equal(filters[[1L]]$diag$n_out, 1L)
+
+  # With nothing set up to hear it, it is a warning of the statement, as it
+  # would be without the audit.
+  lines <- "kept <- nrow(dplyr::filter(d, v > 12))"
+  got <- run()
+  expect_identical(got$raised, "One or more parsing issues")
+  expect_identical(got$kept, 1L)
+  expect_identical(unname(got$audit$statements)[[1L]]$warnings, "One or more parsing issues")
+  expect_length(got$audit$notes, 0L)
+  # Read first when a statement is gone over at its end, it reaches whoever
+  # runs the script.
+  lines <- c("e <- d[1:2, , drop = FALSE]", "n <- nrow(e)")
+  got <- run()
+  expect_identical(got$raised, "One or more parsing issues")
+  expect_length(got$audit$notes, 0L)
+  expect_true(pl_clean())
+})
+
+test_that("a lazy reader's parsing issue rejects the data with the audit as without", {
+  skip_if_not_installed("readr")
+  read <- function(lazy) {
+    sprintf("readr::read_csv(I('v\\n12\\nbad\\n23\\n'), col_types = 'd', lazy = %s)", lazy)
+  }
+  for (lazy in c(TRUE, FALSE)) {
+    lines <- c(
+      "total <- tryCatch(",
+      sprintf("  sum(%s$v, na.rm = TRUE),", read(lazy)),
+      "  warning = function(w) 'rejected'",
+      ")",
+      # The same reader with nothing set up to hear it.
+      sprintf("loose <- %s", read(lazy)),
+      "kept <- sum(loose$v, na.rm = TRUE)"
+    )
+    label <- paste("lazy =", lazy)
+    path <- pl_script(lines)
+    plain <- pl_env()
+    heard_plain <- pl_heard(source(path, local = plain))
+    env <- pl_env()
+    heard <- pl_heard(audit <- audit_pipeline(path, env = env, open = FALSE, quiet = TRUE))
+    expect_identical(env$total, plain$total, label = label)
+    expect_identical(env$kept, plain$kept, label = label)
+    expect_identical(heard, heard_plain, label = label)
+    expect_length(audit$notes, 0L)
+    expect_true(pl_clean())
+
+    # Started from inside the script.
+    tagged <- pl_script(c("tidyaudit::audit_on(open = FALSE, quiet = TRUE)", lines,
+                          "tidyaudit::audit_off()"))
+    env <- pl_env()
+    heard <- pl_heard(source(tagged, local = env))
+    expect_identical(env$total, plain$total, label = label)
+    expect_identical(env$kept, plain$kept, label = label)
+    expect_identical(heard, heard_plain, label = label)
+    expect_length(audit_last()$notes, 0L)
+    expect_true(pl_clean())
+    unlink(c(path, tagged))
+    # What makes this a test: this reader does reject the row when it is read.
+    if (lazy) expect_identical(plain$total, "rejected")
+  }
+})

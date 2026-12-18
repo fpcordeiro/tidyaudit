@@ -14,7 +14,8 @@ by \code{\link[=audit_pipeline]{audit_pipeline()}}, which is written as a pipeli
 (the default), writes to a temporary file and opens it in the default
 browser via \code{\link[utils:browseURL]{utils::browseURL()}}. The report of a pipeline audit is not
 written over one of the scripts that ran or over a file the pipeline read
-or wrote.}
+or wrote, and replaces a file that is already there only if that file is
+empty or is an earlier audit report.}
 }
 \value{
 The file path (character), invisibly.

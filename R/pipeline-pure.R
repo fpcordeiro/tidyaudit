@@ -164,45 +164,163 @@
 
 # A method does not have to be found by its name: registerS3method() and
 # .S3method() put it where R looks methods up, whatever variable holds it, if
-# any. TRUE when a method registered for a basic type is code of the user's.
+# any. TRUE when a method registered for a basic type is code of the user's,
+# FALSE when none is, and NA when that could not be found out.
 #
-# The answer is kept together with everything it was read from, the methods
-# of every loaded package, and is worked out again only when one of them is
-# no longer the function it was.
+# Nothing in those tables is evaluated to find out. R registers the methods
+# of a package as promises and fetches each one the first time it is called,
+# so most of what the tables hold has never been evaluated, and evaluating it
+# here would load code R has not loaded, or run whatever a script left
+# waiting there. What is registered is read as it stands (.pl_registered()),
+# and judged again only when that reading is not the one judged last.
 .pl_registered_methods <- function() {
-  tables <- lapply(loadedNamespaces(), function(pkg) {
-    table <- asNamespace(pkg)[[".__S3MethodsTable__."]]
-    if (is.environment(table)) as.list.environment(table, all.names = TRUE)
-  })
-  known <- .pl$registered
-  if (!is.null(known) && identical(known$tables, tables)) return(known$found)
-  found <- FALSE
-  for (methods in tables) {
-    nms <- names(methods)
-    for (method in methods[grepl(.pl_method_pattern, nms, perl = TRUE)]) {
-      if (.pl_user_code(method)) {
-        found <- TRUE
-        break
-      }
+  tryCatch({
+    seen <- .pl_registered()
+    known <- .pl$registered
+    if (is.null(known) || !identical(known$seen, seen)) {
+      known <- list(seen = seen, found = .pl_registered_user(seen))
+      .pl$registered <- known
     }
-    if (found) break
-  }
-  .pl$registered <- list(tables = tables, found = found)
-  found
+    known$found
+  }, error = function(e) NA)
 }
 
-# TRUE for a function written in a script or at the console, as opposed to
-# one that belongs to a package: its environment leads to the global
-# environment before it leads to a namespace.
-.pl_user_code <- function(fn) {
-  if (!is.function(fn) || is.primitive(fn)) return(FALSE)
-  env <- environment(fn)
+# What is registered for the basic types in every loaded package, without
+# evaluating any of it. For each table:
+#   plain   the methods that are there to be read, as the functions they are
+#   code    for a method R has not fetched yet, the expression that will
+#           fetch it
+#   scope   the environment that expression is evaluated in, for the ones
+#           that are fetched by name (see .pl_user_promise())
+#   active  the names of bindings that run a function when read
+# A method registered again is another function, or another promise with
+# other code or an environment of its own, so two readings that are identical
+# found the same methods.
+#
+# This runs before every condition that is evaluated again, and most of it
+# never changes: which names are methods for a basic type, and the calls that
+# read them. Those are kept with the names they were worked out from
+# (`.pl$tables`) and worked out again when the names are no longer the same.
+.pl_registered <- function() {
+  kept <- .pl$tables
+  keep <- list()
+  out <- list()
+  for (pkg in loadedNamespaces()) {
+    table <- asNamespace(pkg)[[".__S3MethodsTable__."]]
+    if (!is.environment(table)) next
+    all <- names(table)
+    k <- kept[[pkg]]
+    if (is.null(k) || !identical(k$all, all)) {
+      nms <- all[grepl(.pl_method_pattern, all, perl = TRUE)]
+      k <- list(
+        all = all, nms = nms, syms = lapply(nms, as.name),
+        # enquo0() reads the code and the environment of a promise without
+        # evaluating it; put into the call so that nothing is looked up.
+        capture = lapply(nms, function(nm) as.call(list(rlang::enquo0, as.name(nm))))
+      )
+    }
+    nms <- k$nms
+    if (length(nms)) {
+      active <- rlang::env_binding_are_active(table, nms)
+      lazy <- rlang::env_binding_are_lazy(table, nms) & !active
+      code <- list()
+      if (any(lazy)) {
+        # substitute() gives the code of a promise without evaluating it.
+        listed <- as.call(c(list(quote(list)), k$syms[lazy]))
+        code <- as.list(eval(call("substitute", listed), table))[-1L]
+      }
+      if (!identical(k$code, code)) {
+        k$code <- code
+        k$by_name <- which(!vapply(code, .pl_fetched_by_r, logical(1L)))
+      }
+      plain <- nms[!active & !lazy]
+      out[[pkg]] <- list(
+        plain = if (length(plain)) mget(plain, envir = table) else list(),
+        waiting = nms[lazy],
+        code = code,
+        scope = lapply(k$capture[lazy][k$by_name], function(call) {
+          rlang::quo_get_env(eval(call, table))
+        }),
+        active = nms[active]
+      )
+    }
+    keep[[pkg]] <- k
+  }
+  .pl$tables <- keep
+  out
+}
+
+# TRUE for the code of a promise that fetches a function from where a package
+# keeps its code. It names the place in that file, so no two are alike.
+.pl_fetched_by_r <- function(code) {
+  is.call(code) && identical(code[[1L]], quote(lazyLoadDBfetch))
+}
+
+# The environment a promise bound to `name` in `table` will be evaluated in,
+# found without evaluating it.
+.pl_promise_scope <- function(name, table) {
+  rlang::quo_get_env(eval(as.call(list(rlang::enquo0, as.name(name))), table))
+}
+
+# Is any of it code of the user's?
+.pl_registered_user <- function(seen) {
+  for (pkg in names(seen)) {
+    found <- seen[[pkg]]
+    # Reading an active binding runs its function: not looked at, not trusted.
+    if (length(found$active)) return(TRUE)
+    for (method in found$plain) {
+      if (.pl_user_code(method)) return(TRUE)
+    }
+    table <- asNamespace(pkg)[[".__S3MethodsTable__."]]
+    k <- 0L
+    for (i in seq_along(found$code)) {
+      code <- found$code[[i]]
+      if (.pl_fetched_by_r(code)) {
+        scope <- .pl_promise_scope(found$waiting[[i]], table)
+      } else {
+        k <- k + 1L
+        scope <- found$scope[[k]]
+      }
+      if (.pl_user_promise(code, scope)) return(TRUE)
+    }
+  }
+  FALSE
+}
+
+# A method that has not been fetched yet, judged by what will fetch it.
+#
+# R writes two kinds itself. A package's methods are fetched from where the
+# package keeps its code (`lazyLoadDBfetch(...)`), or by name from the
+# environment they were registered from (`get(method, envir = home)`); the
+# second is also what registerS3method() makes of a method given by name, and
+# then `home` is wherever the script called it. Anything else was put there
+# by hand, and is the user's if it is evaluated in an environment of theirs.
+.pl_user_promise <- function(code, scope) {
+  if (!is.environment(scope)) return(FALSE)
+  by_name <- identical(code, quote(get(method, envir = home)))
+  if (by_name && exists("home", envir = scope, inherits = FALSE) &&
+      .pl_readable(scope, "home")) {
+    home <- get("home", envir = scope, inherits = FALSE)
+    return(is.environment(home) && .pl_user_scope(home))
+  }
+  .pl_user_scope(scope)
+}
+
+# TRUE for an environment of the user's: it leads to the global environment
+# before it leads to a package.
+.pl_user_scope <- function(env) {
   while (is.environment(env) && !identical(env, emptyenv())) {
     if (identical(env, globalenv())) return(TRUE)
     if (!.pl_user_env(env)) return(FALSE)
     env <- parent.env(env)
   }
   FALSE
+}
+
+# TRUE for a function written in a script or at the console, as opposed to
+# one that belongs to a package.
+.pl_user_code <- function(fn) {
+  is.function(fn) && !is.primitive(fn) && .pl_user_scope(environment(fn))
 }
 
 # Can `exprs` be evaluated again without running code of the user's?
@@ -299,8 +417,11 @@
     if (!is.null(why)) return(why)
   }
   # A vector without a class has no methods, so there is nothing to look for.
-  if (!bare && (.pl_user_methods(envs) || .pl_registered_methods())) {
-    return("a method defined in the script")
+  if (!bare) {
+    if (.pl_user_methods(envs)) return("a method defined in the script")
+    registered <- .pl_registered_methods()
+    if (is.na(registered)) return("registered methods that could not be read")
+    if (registered) return("a method defined in the script")
   }
   TRUE
 }

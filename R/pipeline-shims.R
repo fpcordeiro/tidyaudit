@@ -38,9 +38,13 @@
 # NULL, or the constants a deparsed call may show (see .pl_deparse()).
 .pl$literals <- NULL
 # NULL, or what .pl_registered_methods() last found, with what it read. Kept
-# from one audit to the next: it is checked against the methods themselves
-# every time it is used.
+# from one audit to the next: it is checked against what is registered every
+# time it is used.
 .pl$registered <- NULL
+# What .pl_registered() works out from the names in each table of methods.
+.pl$tables <- NULL
+# The stand-in for source() while the shims are attached (see .pl_source()).
+.pl$source_shim <- NULL
 
 .pl_shim_name <- "tidyaudit:shims"
 
@@ -266,6 +270,11 @@
   if (name %in% .pl_attachers && .pl_is_attacher(name, val)) {
     return(.pl_attacher_for(name, val))
   }
+  # `base::source()` is source() by another spelling.
+  if (identical(name, "source") && !is.null(.pl$source_shim) &&
+      identical(val, get("source", envir = baseenv()))) {
+    return(.pl$source_shim)
+  }
   if (name %in% .pl_quitters && identical(val, get(name, envir = baseenv()))) {
     return(.pl_quitter_for(name, val))
   }
@@ -360,7 +369,8 @@
     })
   }
   assign("::", .pl_double_colon, envir = env)
-  assign("source", .pl_source_shim(), envir = env)
+  .pl$source_shim <- .pl_source_shim()
+  assign("source", .pl$source_shim, envir = env)
   .pl$shim_env <- env
   # Under Rscript the environment also tells how the session ends; see
   # .pl_last().
@@ -373,6 +383,7 @@
     detach(.pl_shim_name, character.only = TRUE)
   }
   .pl$shim_env <- NULL
+  .pl$source_shim <- NULL
   invisible(NULL)
 }
 

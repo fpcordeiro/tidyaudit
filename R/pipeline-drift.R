@@ -41,6 +41,9 @@
 
 .pl_drift <- function(x, baseline) {
   x$via_file <- .pl_via_file(x)
+  # Every column the two runs share is looked up in both.
+  x$columns <- .pl_keyed(x$columns)
+  baseline$columns <- .pl_keyed(baseline$columns)
   now <- .pl_named_states(x)
   then <- .pl_named_states(baseline)
 

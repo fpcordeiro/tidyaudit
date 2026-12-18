@@ -105,12 +105,32 @@
 # it pause (text that is not valid in its encoding, a value too long to match
 # a pattern against), and what it reports about that may be incomplete.
 # `what` says what the audit was doing.
+#
+# One kind of warning raised there is the script's all the same. A reader that
+# parses a column only when it is first read puts its warning about what it
+# could not parse off until then, and gives it once, to whoever reads first.
+# Under the audit that is the audit, and the script would never hear what it
+# may be waiting for to reject the data. Such a warning is handed on to the
+# script. That happens once the audit's own work here is done, so that a
+# handler of the script's that leaves through it costs the record nothing.
 .pl_own_code <- function(s, what, expr) {
-  withCallingHandlers(expr, warning = function(w) {
-    if (!.pl_note_text(s, what, w) %in% s$notes) .pl_note(s, what, w)
+  put_off <- list()
+  out <- withCallingHandlers(expr, warning = function(w) {
+    if (.pl_put_off(w)) {
+      put_off[[length(put_off) + 1L]] <<- w
+    } else if (!.pl_note_text(s, what, w) %in% s$notes) {
+      .pl_note(s, what, w)
+    }
     tryInvokeRestart("muffleWarning")
   })
+  for (w in put_off) warning(w)
+  out
 }
+
+# TRUE for a warning that a reader put off until its data was read: by its
+# class, which is how the reader marks it. readr and vroom mark theirs
+# `vroom_parse_issue`.
+.pl_put_off <- function(w) inherits(w, "vroom_parse_issue")
 
 
 # -- Hooks --------------------------------------------------------------------

@@ -3055,13 +3055,30 @@ test_that("the report replaces nothing but an earlier report", {
   expect_match(readLines(run("job.R", "empty.html")$report, n = 1L), "DOCTYPE", fixed = TRUE)
   expect_match(readLines(run("job.R", "empty.html")$report, n = 1L), "DOCTYPE", fixed = TRUE)
 
+  # Asked of the path itself.
+  may <- tidyaudit:::.pl_replaceable
+  expect_true(may(at("not-there.html")))
+  expect_true(may(at("empty.html")))
+  expect_false(may(at("notes.html")))
+  expect_false(may(at("job.R")))
+  expect_false(may(dir))
+
   # A script run by means the audit does not follow is not known to be one,
   # and is still not replaced.
   writeLines("z <- 1", at("unseen.R"))
   writeLines(sprintf("sys.source('%s', envir = environment())", at("unseen.R")), at("main.R"))
   made <- isTRUE(suppressWarnings(file.symlink(at("unseen.R"), at("to-unseen.html"))))
   skip_if_not(made, "symbolic links cannot be made here")
+  # A link is judged by the file behind it, whatever size the link reports.
+  file.symlink(at("empty.html"), at("to-report.html"))
+  file.symlink(at("to-unseen.html"), at("chain.html"))
+  expect_false(may(at("to-unseen.html")))
+  expect_false(may(at("chain.html")))
+  expect_true(may(at("to-report.html")))
   expect_warning(audit <- run("main.R", "to-unseen.html"), "would replace it")
+  expect_warning(audit <- run("main.R", "chain.html"), "would replace it")
+  expect_equal(readLines(at("unseen.R")), "z <- 1")
+  expect_match(readLines(run("job.R", "to-report.html")$report, n = 1L), "DOCTYPE", fixed = TRUE)
   expect_equal(readLines(at("unseen.R")), "z <- 1")
 })
 

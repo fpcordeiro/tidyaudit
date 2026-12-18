@@ -339,11 +339,21 @@ print.pipeline_audit <- function(x, n = 12L, ...) {
 # else is somebody's file, under whatever name the path leads to it.
 .pl_replaceable <- function(path) {
   if (!file.exists(path)) return(TRUE)
-  info <- file.info(path, extra_cols = FALSE)
+  # A link is asked about the file behind it. On Windows the link itself
+  # reports no size, and would pass for an empty file.
+  real <- normalizePath(path, winslash = "/", mustWork = FALSE)
+  info <- file.info(real, extra_cols = FALSE)
   if (isTRUE(info$isdir)) return(FALSE)
-  if (!isTRUE(info$size > 0)) return(TRUE)
+  # No size means an empty file, or something that is not a file (a pipe, a
+  # device) and must not be opened to find out. Windows has no such thing
+  # behind a path, and is where a size of none is not to be taken at its
+  # word: there the content decides.
+  sized <- isTRUE(info$size > 0)
+  if (!sized && !identical(.Platform$OS.type, "windows")) return(TRUE)
+  head <- tryCatch(readBin(path, "raw", n = 262144L), error = function(e) NULL)
+  if (is.null(head)) return(FALSE)
+  if (!length(head)) return(TRUE)
   # Every report carries its data under this name, some way into the page.
-  head <- tryCatch(readBin(path, "raw", n = 262144L), error = function(e) raw())
   length(grepRaw("id=\"pipeline-data\"", head, fixed = TRUE)) > 0L
 }
 

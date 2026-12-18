@@ -406,7 +406,9 @@ audit_last <- function() .pl$last
 # opening it again waits for somebody to write.
 .pl_regular_file <- function(path) {
   if (!is.character(path) || length(path) != 1L || is.na(path)) return(FALSE)
-  info <- file.info(path, extra_cols = FALSE)
+  # A link is asked about the file behind it: on Windows the link itself
+  # reports no size.
+  info <- file.info(normalizePath(path, winslash = "/", mustWork = FALSE), extra_cols = FALSE)
   isFALSE(info$isdir) && isTRUE(info$size > 0)
 }
 

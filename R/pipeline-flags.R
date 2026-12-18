@@ -98,6 +98,9 @@
 .pl_flags <- function(x) {
   x$children <- .pl_children(x)
   x$via_file <- .pl_via_file(x)
+  # The rules ask what lies upstream of a table whenever a problem turns up
+  # again.
+  x$lineage <- .pl_lineage()
 
   flags <- list()
   add <- function(node, severity, code, area, title, detail = NULL,
@@ -198,6 +201,9 @@
 # id, so it can be a finished audit or a view of a running one. Returns the
 # updated record of column problems already reported upstream.
 .pl_rules_node <- function(x, node, add, seen) {
+  # Every table is a link in the lineage of the ones after it, whether or not
+  # anything is said about it.
+  if (!is.null(node) && !is.null(x$lineage)) .pl_upstream(x, node$id, walk = FALSE)
   if (is.null(node) || !is.null(node$nested_in) || isTRUE(node$abandoned)) {
     return(seen)
   }
@@ -719,7 +725,7 @@
     once <- function(code) {
       key <- paste(code, col, sep = "\r")
       if (length(seen[[key]])) {
-        if (is.null(upstream)) upstream <<- .pl_ancestors(x, node$id)
+        if (is.null(upstream)) upstream <<- .pl_upstream(x, node$id)
         if (any(seen[[key]] %in% upstream)) return(FALSE)
       }
       seen[[key]] <<- c(seen[[key]], node$id)
@@ -888,17 +894,88 @@
   seen
 }
 
+# The tables a table was made from: its inputs, and whatever wrote the file it
+# was read from.
+.pl_inputs <- function(x, id) c(x$nodes[[id]]$parents, x$via_file[[id]])
+
+# Everything upstream of a table, nearest first: its inputs, then theirs, each
+# table once, in the order it is first come to.
 .pl_ancestors <- function(x, id) {
   out <- character()
-  todo <- c(x$nodes[[id]]$parents, x$via_file[[id]])
-  while (length(todo)) {
-    cur <- todo[[1L]]
-    todo <- todo[-1L]
-    if (cur %in% out) next
-    out <- c(out, cur)
-    todo <- c(todo, x$nodes[[cur]]$parents, x$via_file[[cur]])
+  met <- new.env(hash = TRUE, parent = emptyenv())
+  # Inputs wait their turn in the order they were found, a table's worth at a
+  # time.
+  queue <- list(.pl_inputs(x, id))
+  k <- 0L
+  while (k < length(queue)) {
+    k <- k + 1L
+    for (cur in queue[[k]]) {
+      if (is.na(cur) || !nzchar(cur)) {
+        # No name an environment could keep.
+        if (cur %in% out) next
+      } else if (is.null(met[[cur]])) {
+        met[[cur]] <- TRUE
+      } else {
+        next
+      }
+      out[[length(out) + 1L]] <- cur
+      more <- .pl_inputs(x, cur)
+      if (length(more)) queue[[length(queue) + 1L]] <- more
+    }
   }
   out
+}
+
+# What lies upstream of each table, for as long as the tables stay as they
+# are: .pl_flags() keeps one for the finished audit, .pl_live() one for the
+# statement it reports on.
+.pl_lineage <- function() {
+  memo <- new.env(parent = emptyenv())
+  memo$sets <- new.env(hash = TRUE, parent = emptyenv())
+  memo$held <- 0
+  memo
+}
+
+# More than this many names of tables are not kept at a time. A pipeline of
+# three thousand steps in a row stays below it.
+.pl_lineage_max <- 5e6
+
+# Everything upstream of a table, in no particular order.
+#
+# A table's lineage is its inputs and their lineages. Where those were worked
+# out before (`x$lineage`), the answer is put together from them. Otherwise the
+# lineage is walked, which gives the same tables, unless `walk` is FALSE: then
+# the answer is NULL, and nothing is kept.
+.pl_upstream <- function(x, id, walk = TRUE) {
+  memo <- x$lineage
+  kept <- !is.null(memo) && is.character(id) && length(id) == 1L && !is.na(id) && nzchar(id)
+  set <- NULL
+  if (kept) {
+    set <- memo$sets[[id]]
+    if (!is.null(set)) return(set)
+    inputs <- .pl_inputs(x, id)
+    if (!length(inputs)) {
+      set <- character()
+    } else if (is.character(inputs) && !anyNA(inputs) && all(nzchar(inputs))) {
+      theirs <- mget(inputs, envir = memo$sets, ifnotfound = list(NULL))
+      if (!any(vapply(theirs, is.null, logical(1L)))) {
+        set <- unique(c(inputs, unlist(theirs, use.names = FALSE)))
+      }
+    }
+  }
+  if (is.null(set)) {
+    if (!walk) return(NULL)
+    set <- .pl_ancestors(x, id)
+  }
+  if (kept) {
+    if (memo$held + length(set) > .pl_lineage_max) {
+      memo$sets <- new.env(hash = TRUE, parent = emptyenv())
+      memo$held <- 0
+    }
+    memo$sets[[id]] <- set
+    memo$held <- memo$held + length(set)
+  }
+  set
 }
 
 # An identifier that is unique for almost every row usually marks duplicates.

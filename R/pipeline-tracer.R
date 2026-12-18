@@ -91,7 +91,7 @@
 # when values may be recorded.
 .pl_note_text <- function(s, what, error = NULL) {
   if (is.null(error) || !isTRUE(s$opts$values)) return(what)
-  paste0(what, ": ", conditionMessage(error))
+  paste0(what, ": ", .pl_valid_text(conditionMessage(error)))
 }
 
 .pl_node_id <- function(seq) paste0("n", seq)
@@ -1140,7 +1140,8 @@
     stmt = s$stmt, script = s$script,
     name = NULL, version = NULL, aliases = NULL,
     nrow = fp$nrow, ncol = length(fp$col_addr),
-    cols = prof$cols, col_names = names(fp$col_addr),
+    # Names as they can be read; see .pl_valid_text().
+    cols = prof$cols, col_names = .pl_valid_text(names(fp$col_addr)),
     n_na = prof$n_na, groups = prof$groups, tbl_class = prof$tbl_class,
     addr = fp$addr, col_addr = fp$col_addr, col_guard = fp$col_guard,
     duration = duration, diag = NULL, nested_in = NULL, terminal = FALSE,
@@ -1202,7 +1203,9 @@
   id <- paste0("s", s$stmt_seq)
   s$stmts[[id]] <- list(
     id = id, seq = s$stmt_seq, script = s$script, expr = expr,
-    code = code %||% (if (is.null(expr)) NA_character_ else .pl_deparse(expr, 2000L)),
+    # The lines of a script are text from outside; see .pl_valid_text().
+    code = .pl_valid_text(code) %||%
+      (if (is.null(expr)) NA_character_ else .pl_deparse(expr, 2000L)),
     line1 = line1, line2 = line2,
     seq0 = s$node_seq, nodes = character(), op_counts = list(),
     overflow = FALSE, bound_before = s$bound,

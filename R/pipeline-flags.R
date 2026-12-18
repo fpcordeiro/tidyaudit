@@ -701,17 +701,26 @@
 .pl_rules_columns <- function(x, node, add, seen) {
   entry <- node$class %in% c("read", "source", "collect")
   upstream <- NULL
+  # A table without column names has none to read. Its columns go by the
+  # empty name, as those of a table whose names are all empty do.
+  called <- node$col_names %||% character(length(node$cols))
   if (entry) {
-    odd <- grepl("^\\.\\.\\.[0-9]+$|^$", node$col_names)
+    # No name at all, or one a reader made up for a column that had none.
+    nameless <- is.na(called) | !nzchar(called)
+    odd <- nameless | grepl("^\\.\\.\\.[0-9]+$", called)
     if (any(odd)) {
+      made_up <- called[odd & !nameless]
       add(node, "info", "unnamed_columns", "types",
-          sprintf("`%s` has %s column%s without a name: %s", .pl_node_title(x, node$id),
-                  sum(odd), .pl_s(sum(odd)), .pl_cols_text(node$col_names[odd])),
+          sprintf("`%s` has %s column%s without a name%s", .pl_node_title(x, node$id),
+                  sum(odd), .pl_s(sum(odd)),
+                  if (length(made_up)) paste0(": ", .pl_cols_text(made_up)) else ""),
           "Often a row index that was saved into the file along with the data.",
-          columns = node$col_names[odd])
+          columns = called[odd])
     }
-    folded <- tolower(trimws(node$col_names))
-    twins <- node$col_names[folded %in% folded[duplicated(folded)]]
+    # Having no name is not having one that differs from another by its case.
+    folded <- tolower(trimws(called))
+    folded[nameless] <- NA
+    twins <- called[folded %in% folded[duplicated(folded) & !nameless]]
     if (length(twins)) {
       add(node, "info", "similar_names", "types",
           sprintf("Column names differ only by case or spacing: %s", .pl_cols_text(twins)),
@@ -732,9 +741,7 @@
   fresh <- character()
   for (j in seq_along(node$cols)) {
     p <- x$columns[[node$cols[[j]]]]
-    # A table without column names has none to read. Its columns go by the
-    # empty name, as those of a table whose names are all empty do.
-    col <- if (is.null(node$col_names)) "" else node$col_names[[j]]
+    col <- called[[j]]
     if (is.null(p)) next
     # TRUE the first time this problem shows up in this column's lineage.
     once <- function(code) {

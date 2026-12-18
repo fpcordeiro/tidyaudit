@@ -3780,7 +3780,10 @@ test_that("a problem is reported where it first appears in a lineage, and again 
     sprintf("write.csv(step2, '%s', row.names = FALSE)", mid),
     sprintf("again <- read.csv('%s')", mid),
     "later <- dplyr::filter(again, id > 2)",
-    "twin <- data.frame(k = c(' p', 'q'), k = c('r ', 's'), check.names = FALSE)"
+    "twin <- data.frame(k = c(' p', 'q'), k = c('r ', 's'), check.names = FALSE)",
+    "bare <- data.frame(a = 1:3, b = c(1, Inf, 2), c = c(NaN, 1, 2))",
+    "names(bare) <- NULL",
+    "part <- bare[1:2, ]"
   ))
   where <- function(code, column = "k") {
     hits <- Filter(function(f) identical(f$code, code) && column %in% f$columns, audit$flags)
@@ -3796,6 +3799,16 @@ test_that("a problem is reported where it first appears in a lineage, and again 
   # The join has both lineages behind it, and its columns have new names.
   expect_identical(where("padded", "k.x"), "joined")
   expect_identical(where("padded", "k.y"), "joined")
+  # Columns without names all answer to the same name, which is none: the
+  # table is checked like any other.
+  nameless <- function(code) {
+    hits <- Filter(function(f) identical(f$code, code) && is.null(f$columns), audit$flags)
+    vapply(hits, `[[`, character(1L), "table")
+  }
+  expect_identical(where("infinite", "b"), "bare")
+  expect_identical(nameless("infinite"), "bare (v2)")
+  expect_identical(nameless("nan"), "bare (v2)")
+  expect_length(audit$notes, 0L)
 })
 
 test_that("the lineage of a long pipeline is not walked again for every table", {
@@ -3826,4 +3839,19 @@ test_that("the lineage of a long pipeline is not walked again for every table", 
   said <- pl_said(lines)
   expect_lte(walks, steps + 4L)
   expect_identical(sum(grepl("spells out missing values as text", said, fixed = TRUE)), 1L)
+})
+
+test_that("a list is keyed only when an environment finds what the list finds", {
+  keyed <- tidyaudit:::.pl_keyed
+  plain <- list(c1 = 1, c2 = "two", c10 = NULL)
+  expect_true(is.environment(keyed(plain)))
+  expect_identical(keyed(plain)[["c2"]], "two")
+  expect_null(keyed(plain)[["c3"]])
+  expect_null(keyed(plain)[[NA_character_]])
+  for (odd in list(list(), list(1, 2), list(a = 1, a = 2), stats::setNames(list(1, 2), c("a", "")),
+                   stats::setNames(list(1, 2), c("a", NA)), list(a = 1, `NA` = 2))) {
+    expect_identical(keyed(odd), odd)
+  }
+  env <- new.env()
+  expect_identical(keyed(env), env)
 })

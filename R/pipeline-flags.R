@@ -98,8 +98,9 @@
 .pl_flags <- function(x) {
   x$children <- .pl_children(x)
   x$via_file <- .pl_via_file(x)
-  # The rules ask what lies upstream of a table whenever a problem turns up
-  # again.
+  # The rules ask for a column's profile for every column of every table, and
+  # for what lies upstream of a table whenever a problem turns up again.
+  x$columns <- .pl_keyed(x$columns)
   x$lineage <- .pl_lineage()
 
   flags <- list()
@@ -717,18 +718,46 @@
           NULL, columns = twins)
     }
   }
+  # `seen` holds, for each kind of problem and column name, the tables that
+  # reported it. A wide table asks about thousands of columns, and a list is
+  # read from its start for every name. So the place of each column is found
+  # once for each kind of problem (`slots`), and what this table reports for
+  # the first time anywhere (`fresh`) joins the list when the table is done.
+  # Two columns of one name would not find each other's entry that way: a
+  # table that has such columns keeps the list up to date as it goes. So does
+  # one whose columns have no names at all, which are then all of one name.
+  twins <- length(node$col_names) != length(node$cols) ||
+    anyDuplicated(paste0("", node$col_names)) > 0L
+  slots <- list()
+  fresh <- character()
   for (j in seq_along(node$cols)) {
     p <- x$columns[[node$cols[[j]]]]
     col <- node$col_names[[j]]
     if (is.null(p)) next
     # TRUE the first time this problem shows up in this column's lineage.
     once <- function(code) {
-      key <- paste(code, col, sep = "\r")
-      if (length(seen[[key]])) {
-        if (is.null(upstream)) upstream <<- .pl_upstream(x, node$id)
-        if (any(seen[[key]] %in% upstream)) return(FALSE)
+      if (twins) {
+        key <- paste(code, col, sep = "\r")
+        if (length(seen[[key]])) {
+          if (is.null(upstream)) upstream <<- .pl_upstream(x, node$id)
+          if (any(seen[[key]] %in% upstream)) return(FALSE)
+        }
+        seen[[key]] <<- c(seen[[key]], node$id)
+        return(TRUE)
       }
-      seen[[key]] <<- c(seen[[key]], node$id)
+      at <- slots[[code]]
+      if (is.null(at)) {
+        at <- match(paste(code, node$col_names, sep = "\r"), names(seen))
+        slots[[code]] <<- at
+      }
+      i <- at[[j]]
+      if (is.na(i)) {
+        fresh[[length(fresh) + 1L]] <<- paste(code, col, sep = "\r")
+        return(TRUE)
+      }
+      if (is.null(upstream)) upstream <<- .pl_upstream(x, node$id)
+      if (any(seen[[i]] %in% upstream)) return(FALSE)
+      seen[[i]] <<- c(seen[[i]], node$id)
       TRUE
     }
     n_ok <- node$nrow - (p$n_na %||% 0)
@@ -891,6 +920,9 @@
       }
     }
   }
+  if (length(fresh) && length(node$id)) {
+    seen <- c(seen, stats::setNames(rep(list(node$id), length(fresh)), fresh))
+  }
   seen
 }
 
@@ -976,6 +1008,18 @@
     memo$held <- memo$held + length(set)
   }
   set
+}
+
+# A named list as an environment, where a name is found at once. Returned as
+# it is when its names are not the plain, distinct names an environment keeps,
+# or when it is one already.
+.pl_keyed <- function(items) {
+  nms <- names(items)
+  if (!is.list(items) || !length(items) || is.null(nms) || anyNA(nms) ||
+      !all(nzchar(nms)) || anyDuplicated(nms) || "NA" %in% nms) {
+    return(items)
+  }
+  list2env(items, hash = TRUE, parent = emptyenv())
 }
 
 # An identifier that is unique for almost every row usually marks duplicates.
@@ -1138,8 +1182,9 @@
         vapply(conds, function(n) paste0(at(n), "  [", why(n$diag$na_unchecked), "]"),
                character(1L)))
   }
+  profiles <- .pl_keyed(x$columns)
   sampled <- Filter(function(n) {
-    any(vapply(n$cols, function(id) isTRUE(x$columns[[id]]$approx), logical(1L)))
+    any(vapply(n$cols, function(id) isTRUE(profiles[[id]]$approx), logical(1L)))
   }, visible)
   if (length(sampled)) {
     add("sampled",

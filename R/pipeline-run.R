@@ -189,6 +189,10 @@ audit_pipeline <- function(scripts, name = NULL, report = NULL,
     .pl_run_block(s, code, env, echo = echo)
   } else {
     for (i in seq_along(scripts)) {
+      # A script that asks which file it is looks for `ofile` in the first
+      # frame of the call stack, where source() keeps it. Run from here, that
+      # frame is this one.
+      ofile <- scripts[[i]]
       .pl_run_script(s, .pl_script_path(scripts[[i]], paths[[i]]), env, echo = echo,
                      chdir = chdir, label = scripts[[i]])
     }
@@ -267,6 +271,9 @@ audit_on <- function(name = NULL, report = NULL, open = interactive(),
   s <- .pl_start(name, mode = "tags", env = env,
                  opts = .pl_opts(values = values, keys = keys, ...),
                  baseline = baseline)
+  # An audit that cannot be set up is not left half running.
+  ready <- FALSE
+  on.exit(if (!ready) .pl_cancel(s), add = TRUE)
   s$report <- report
   s$open <- open
   s$quiet <- quiet
@@ -294,6 +301,7 @@ audit_on <- function(name = NULL, report = NULL, open = interactive(),
       .pl_watch_errors(s)
     }
   }
+  ready <- TRUE
   invisible(NULL)
 }
 
@@ -486,6 +494,17 @@ audit_last <- function() .pl$last
     cli::cli_abort("Could not start the pipeline audit.", parent = e)
   })
   s
+}
+
+# Take down an audit that could not finish starting. Nothing was recorded, so
+# there is nothing to deliver.
+.pl_cancel <- function(s) {
+  if (!identical(.pl$session, s)) return(invisible(NULL))
+  try(removeTaskCallback("tidyaudit-pipeline"), silent = TRUE)
+  try(.pl_unwatch_errors(s), silent = TRUE)
+  .pl$session <- NULL
+  .pl_remove_shims()
+  invisible(NULL)
 }
 
 # Close the session and build the result. Safe to call more than once.
@@ -681,11 +700,30 @@ audit_last <- function() .pl$last
   }
   sid <- .pl_stmt_begin(s, expr, code = code, line1 = line1, line2 = line2,
                         calls = calls)
-  update <- function(field, value, append = TRUE) {
+  update <- function(field, value) {
     if (!identical(.pl$session, s)) return(invisible(NULL))
     stmt <- s$stmts[[sid]]
-    stmt[[field]] <- if (append) c(stmt[[field]], value) else value
+    stmt[[field]] <- value
     s$stmts[[sid]] <- stmt
+    invisible(NULL)
+  }
+  # A loop can warn many thousands of times. Every warning is counted, and
+  # what is kept is each different text once, up to a limit.
+  warned <- function(text) {
+    if (!identical(.pl$session, s)) return(invisible(NULL))
+    stmt <- s$stmts[[sid]]
+    if (is.null(stmt)) return(invisible(NULL))
+    stmt$n_warnings <- (stmt$n_warnings %||% 0L) + 1L
+    if (!text %in% stmt$warnings) {
+      if (length(stmt$warnings) < .pl_max_warnings) {
+        stmt$warnings <- c(stmt$warnings, text)
+      } else {
+        stmt$warnings_more <- TRUE
+      }
+    }
+    s$stmts[[sid]] <- stmt
+    n <- length(s$stack)
+    if (n) s$stack[[n]]$warnings <- .pl_keep_text(s$stack[[n]]$warnings, text)
     invisible(NULL)
   }
   # The handlers only take notes. Whether the statement really failed is
@@ -695,31 +733,21 @@ audit_last <- function() .pl$last
   on.exit(if (!completed) .pl_stmt_unwound(s, sid), add = TRUE)
   out <- withCallingHandlers(
     withVisible(eval(expr, env)),
-    warning = function(w) {
-      text <- .pl_cnd_text(s, w)
-      update("warnings", text)
-      n <- length(s$stack)
-      if (n && identical(.pl$session, s)) {
-        s$stack[[n]]$warnings <- c(s$stack[[n]]$warnings, text)
-      }
-    },
-    message = function(m) {
-      if (isTRUE(s$opts$values)) update("messages", trimws(conditionMessage(m)))
-    },
+    warning = function(w) warned(.pl_cnd_text(s, w)),
     error = function(e) {
-      update("error", .pl_cnd_text(s, e), append = FALSE)
-      update("error_at", .pl_tick(s), append = FALSE)
+      update("error", .pl_cnd_text(s, e))
+      update("error_at", .pl_tick(s))
     },
     interrupt = function(i) {
-      update("error", "Interrupted.", append = FALSE)
-      update("error_at", .pl_tick(s), append = FALSE)
+      update("error", "Interrupted.")
+      update("error_at", .pl_tick(s))
     }
   )
   completed <- TRUE
   # An error that was signalled but handled inside the statement is not a
   # failure of the statement, and whatever unwound inside it was handled.
-  update("error", NULL, append = FALSE)
-  update("error_at", NULL, append = FALSE)
+  update("error", NULL)
+  update("error_at", NULL)
   if (identical(.pl$session, s)) .pl_caught(s)
   if (identical(.pl$session, s) && identical(s$stmt, sid)) .pl_stmt_end(s)
   out
@@ -732,6 +760,14 @@ audit_last <- function() .pl$last
 }
 
 .pl_withheld <- "(text withheld: the audit was run with values = FALSE)"
+
+# Different warnings kept for one statement, and for one step.
+.pl_max_warnings <- 100L
+
+# `texts` with `text` added, unless it is there already or there is no room.
+.pl_keep_text <- function(texts, text, max = .pl_max_warnings) {
+  if (text %in% texts || length(texts) >= max) texts else c(texts, text)
+}
 
 # Control left a statement without finishing it. That closes the statement,
 # and whatever it left open, but says nothing yet about the run: a script
@@ -859,18 +895,41 @@ audit_last <- function() .pl$last
 # Replacement for source() inside an audited run, so that a master script that
 # sources the steps of a pipeline is audited statement by statement too. It
 # returns what source() returns.
-.pl_source <- function(file, local = FALSE, echo = FALSE, chdir = FALSE, ...) {
+#
+# It is installed with the formals of base::source() (.pl_source_shim()), so
+# its arguments are matched exactly as R matches them: by position, by partial
+# name, with the same defaults. A script is run here when the call says no
+# more than which file, where, and whether to echo or change directory. Any
+# other call is handed to source() itself as it was written, before anything
+# in it has been evaluated.
+.pl_source <- function(file, local = FALSE, echo = FALSE, chdir = FALSE) {
+  given <- names(match.call(expand.dots = FALSE))[-1L]
+  if (!"file" %in% given || !all(given %in% c("file", "local", "echo", "chdir"))) {
+    call <- sys.call()
+    call[[1L]] <- quote(base::source)
+    return(eval(call, parent.frame()))
+  }
   s <- .pl$session
-  envir <- if (is.environment(local)) local
-           else if (isTRUE(local)) parent.frame()
+  where <- if (isTRUE(local)) parent.frame()
+           else if (!isFALSE(local)) local
            else if (!is.null(s) && identical(s$mode, "pipeline")) s$env
            else globalenv()
-  plain <- is.null(s) || s$paused || !is.character(file) || length(file) != 1L ||
-    is.na(file) || !file.exists(file) || length(list(...)) > 0L
+  # Anything but an environment is for source() to refuse, in its own words.
+  plain <- is.null(s) || s$paused || !is.environment(where) || !is.character(file) ||
+    length(file) != 1L || is.na(file) || !file.exists(file)
   if (plain) {
-    return(base::source(file, local = envir, echo = echo, chdir = chdir, ...))
+    return(base::source(file, local = where, echo = echo, chdir = chdir))
   }
-  invisible(.pl_run_script(s, file, envir, echo = echo, chdir = chdir, call = sys.call()))
+  # Where source() keeps the name of the file it is running, for the scripts
+  # that look it up there (`sys.frame(1)$ofile`).
+  ofile <- file
+  invisible(.pl_run_script(s, file, where, echo = echo, chdir = chdir, call = sys.call()))
+}
+
+.pl_source_shim <- function() {
+  shim <- .pl_source
+  formals(shim) <- formals(base::source)
+  shim
 }
 
 

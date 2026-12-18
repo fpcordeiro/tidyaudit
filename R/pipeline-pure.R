@@ -10,7 +10,8 @@
 #   being that very function and not by carrying its name;
 # * everything it reads is an ordinary value, read without evaluating a
 #   promise or an active binding;
-# * and nothing the user defined could be picked up as a method along the way.
+# * and nothing the user defined could be picked up as a method along the way,
+#   whether it is found by its name or was registered as one.
 #
 # Whatever fails the test is simply not evaluated, and the report says which
 # checks were skipped for that reason.
@@ -129,13 +130,17 @@
     !name %in% c("base", "Autoloads", .pl_shim_name)
 }
 
+# The name of a method for one of the basic types: `format.Date`, `Ops.factor`.
+.pl_method_pattern <- paste0(
+  "^(.+)\\.(", paste(gsub(".", "\\.", .pl_basic_types, fixed = TRUE), collapse = "|"), ")$"
+)
+
 # TRUE when code of the user's defines what looks like a method for a basic
 # type, such as format.Date() or mean.numeric(). A function from the lists
 # above could hand over to it, so nothing is evaluated again while one is in
 # sight of `envs`.
 .pl_user_methods <- function(envs) {
-  types <- gsub(".", "\\.", .pl_basic_types, fixed = TRUE)
-  pattern <- paste0("^(.+)\\.(", paste(types, collapse = "|"), ")$")
+  pattern <- .pl_method_pattern
   groups <- c("Ops", "Math", "Summary", "Complex", "matrixOps")
   seen <- list()
   for (env in envs) {
@@ -153,6 +158,49 @@
       }
       env <- parent.env(env)
     }
+  }
+  FALSE
+}
+
+# A method does not have to be found by its name: registerS3method() and
+# .S3method() put it where R looks methods up, whatever variable holds it, if
+# any. TRUE when a method registered for a basic type is code of the user's.
+#
+# The answer is kept together with everything it was read from, the methods
+# of every loaded package, and is worked out again only when one of them is
+# no longer the function it was.
+.pl_registered_methods <- function() {
+  tables <- lapply(loadedNamespaces(), function(pkg) {
+    table <- asNamespace(pkg)[[".__S3MethodsTable__."]]
+    if (is.environment(table)) as.list.environment(table, all.names = TRUE)
+  })
+  known <- .pl$registered
+  if (!is.null(known) && identical(known$tables, tables)) return(known$found)
+  found <- FALSE
+  for (methods in tables) {
+    nms <- names(methods)
+    for (method in methods[grepl(.pl_method_pattern, nms, perl = TRUE)]) {
+      if (.pl_user_code(method)) {
+        found <- TRUE
+        break
+      }
+    }
+    if (found) break
+  }
+  .pl$registered <- list(tables = tables, found = found)
+  found
+}
+
+# TRUE for a function written in a script or at the console, as opposed to
+# one that belongs to a package: its environment leads to the global
+# environment before it leads to a namespace.
+.pl_user_code <- function(fn) {
+  if (!is.function(fn) || is.primitive(fn)) return(FALSE)
+  env <- environment(fn)
+  while (is.environment(env) && !identical(env, emptyenv())) {
+    if (identical(env, globalenv())) return(TRUE)
+    if (!.pl_user_env(env)) return(FALSE)
+    env <- parent.env(env)
   }
   FALSE
 }
@@ -251,7 +299,9 @@
     if (!is.null(why)) return(why)
   }
   # A vector without a class has no methods, so there is nothing to look for.
-  if (!bare && .pl_user_methods(envs)) return("a method defined in the script")
+  if (!bare && (.pl_user_methods(envs) || .pl_registered_methods())) {
+    return("a method defined in the script")
+  }
   TRUE
 }
 

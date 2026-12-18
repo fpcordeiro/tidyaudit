@@ -619,8 +619,11 @@
   if (text_reader && identical(.pl_path_info(path)$kind, "file") &&
       file.exists(path) && !isTRUE(diag$types_declared)) {
     raw <- tryCatch(
-      suppressWarnings(suppressMessages(.pl_peek_text(spec, frame, rec, orig))),
-      error = function(e) NULL
+      suppressWarnings(suppressMessages(.pl_peek_text(spec, frame, rec, orig, path))),
+      error = function(e) {
+        .pl_note(s, paste0("could not read the input of ", spec$fn, "() a second time"), e)
+        NULL
+      }
     )
     if (is.data.frame(raw)) {
       found <- .pl_compare_raw(s, node, raw)
@@ -631,9 +634,19 @@
 }
 
 # The first rows of a delimited file exactly as written, read with the same
-# options but with every column kept as text.
-.pl_peek_text <- function(spec, frame, rec, orig) {
-  args <- .pl_frame_args(frame, orig)
+# options but with every column kept as text. NULL when the options cannot be
+# had without running code of the user's.
+.pl_peek_text <- function(spec, frame, rec, orig, path) {
+  if (identical(spec$fn, "read.table")) {
+    # read.table() works on its own arguments as it goes: `file` becomes a
+    # connection, `row.names` the names themselves. Its frame no longer holds
+    # what it was given, so that is read from the call.
+    args <- .pl_call_values(rec, orig, skip = spec$path)
+    if (is.null(args)) return(NULL)
+    args[[spec$path]] <- path
+  } else {
+    args <- .pl_frame_args(frame, orig)
+  }
   # A function handed to the reader (`name_repair`, say) is the user's code,
   # and reading the file again must not call it again.
   args <- args[!vapply(args, function(a) is.function(a) || inherits(a, "formula"),
@@ -655,6 +668,26 @@
     args <- args[!duplicated(names(args))]
   }
   do.call(orig, args)
+}
+
+# The arguments of a finished call as they were written, each one that can be
+# had for free: a constant, or a variable that already holds a value. NULL as
+# soon as one of them is anything else, so that a call is never repeated with
+# an argument missing. `skip` names arguments the caller supplies itself.
+.pl_call_values <- function(rec, fn, skip = character()) {
+  matched <- .pl_match_call(fn, rec$call)
+  if (is.null(matched)) return(NULL)
+  args <- as.list(matched)[-1L]
+  nms <- names(args) %||% rep("", length(args))
+  out <- list()
+  for (i in seq_along(args)) {
+    if (nms[[i]] %in% skip) next
+    if (!nzchar(nms[[i]])) return(NULL)
+    value <- .pl_safe_value(args[[i]], rec$caller)
+    if (inherits(value, "tidyaudit_missing")) return(NULL)
+    out[nms[[i]]] <- list(value)
+  }
+  out
 }
 
 # What type guessing cost: leading zeros and digits beyond double precision.

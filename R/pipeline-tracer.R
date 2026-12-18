@@ -105,27 +105,20 @@
   s <- .pl$session
   if (is.null(s) || s$paused) return(invisible(NULL))
   s$stack[[length(s$stack) + 1L]] <- list(
-    key = key, match = frame, frame = frame, call = call, caller = caller,
+    key = key, frame = frame, call = call, caller = caller,
     seq0 = s$node_seq, t0 = .pl_now(), child = 0
   )
   invisible(NULL)
 }
 
-# For functions with an outer wrapper: the frame holding the arguments.
-.pl_hook_frame <- function(frame) {
-  s <- .pl$session
-  if (is.null(s) || s$paused) return(invisible(NULL))
-  n <- length(s$stack)
-  if (n > 0L) s$stack[[n]]$frame <- frame
-  invisible(NULL)
-}
-
-# Exit: the call has produced `value`; record it.
+# Exit: the call has produced `value`; record it. A call is recorded once: its
+# record leaves the stack here, so a handler that runs again for the same
+# frame (see .pl_keep_hook()) finds nothing to do.
 .pl_hook_exit <- function(key, frame, value) {
   s <- .pl$session
   if (is.null(s) || s$paused) return(invisible(NULL))
   i <- length(s$stack)
-  while (i >= 1L && !identical(s$stack[[i]]$match, frame)) i <- i - 1L
+  while (i >= 1L && !identical(s$stack[[i]]$frame, frame)) i <- i - 1L
   if (i < 1L) return(invisible(NULL))
   rec <- s$stack[[i]]
   # Anything above the matched record exited without its hook; drop it.
@@ -289,6 +282,28 @@
     s$stmts[[s$stmt]] <- stmt
   }
   stmt$literals
+}
+
+# A verb reached through a helper is called with `...` standing for what the
+# helper was given: `function(data, ...) filter(data, ...)`. The arguments are
+# put back where the `...` is, as they were written, so that the call can be
+# matched and the step labelled. Nothing is evaluated.
+.pl_expand_dots <- function(call, caller) {
+  if (!is.call(call) || !is.environment(caller)) return(call)
+  at <- integer()
+  for (i in seq_along(call)[-1L]) {
+    arg <- call[[i]]
+    if (!missing(arg) && identical(arg, quote(...))) at <- c(at, i)
+  }
+  if (!length(at)) return(call)
+  given <- tryCatch(as.list(substitute(list(...), caller))[-1L], error = function(e) NULL)
+  if (is.null(given)) return(call)
+  parts <- as.list(call)
+  out <- list()
+  for (i in seq_along(parts)) {
+    out <- c(out, if (i %in% at) given else parts[i])
+  }
+  as.call(out)
 }
 
 .pl_match_call <- function(fn, call) {
@@ -516,6 +531,7 @@
   frame <- rec$frame
   orig  <- .pl$shims[[rec$key]]$orig
   if (is.null(s$stmt) || is.null(orig)) return(invisible(NULL))
+  rec$call <- .pl_expand_dots(rec$call, rec$caller)
   # Without `values`, labels and conditions show no constant that is not
   # written in the statement itself.
   if (!isTRUE(s$opts$values)) {
@@ -530,8 +546,7 @@
   # saveRDS(f)` the file is read after saveRDS() has been entered.
   if (.pl_is_io(rec$key)) {
     for (open in s$stack) {
-      inside <- identical(rec$caller, open$frame) || identical(rec$caller, open$match)
-      if (inside && .pl_is_io(open$key)) return(invisible(NULL))
+      if (identical(rec$caller, open$frame) && .pl_is_io(open$key)) return(invisible(NULL))
     }
   }
 
@@ -1062,7 +1077,7 @@
     seq0 = s$node_seq, nodes = character(), op_counts = list(),
     overflow = FALSE, bound_before = s$bound,
     t0 = .pl_now(), duration = NA_real_,
-    warnings = character(), messages = character(), error = NULL,
+    warnings = character(), n_warnings = 0L, error = NULL,
     assigned = character(), calls = calls
   )
   s$stmt_stack <- c(s$stmt_stack, id)
@@ -1303,9 +1318,41 @@
   f
 }
 
-.pl_record_write <- function(s, rec, spec, frame, orig) {
+# The table a writer was given: the node that stands for it and its size, or
+# NULL when it was given something else.
+#
+# Usually the writer's frame still holds it. Some writers turn their input
+# into something of their own as they go (arrow makes a Table of it), and then
+# it is found the way it was passed: in the variable the call names, or, when
+# the call wraps a tracked verb, in the result that verb has just left waiting.
+.pl_written <- function(s, rec, spec, frame, orig) {
+  expr <- .pl_arg_expr(rec, orig, spec$data)
   value <- .pl_frame_get(frame, spec$data)
-  if (!is.data.frame(value)) return(invisible(NULL))
+  if (!is.data.frame(value) && is.symbol(expr) && is.environment(rec$caller)) {
+    value <- .pl_safe_value(expr, rec$caller)
+  }
+  if (is.data.frame(value)) {
+    id <- .pl_resolve(s, value, rec = rec, hint = expr)
+    return(list(id = id, nrow = nrow(value), ncol = ncol(value)))
+  }
+  waiting <- .pl_dangling(s, rec$seq0)
+  if (length(waiting) != 1L) return(NULL)
+  # The call has to be the verb's own, at the end of a pipe or in parentheses
+  # at most: `filter(d, x)$col` hands on a column, not the table.
+  verb <- expr
+  while (is.call(verb) && length(verb) >= 2L &&
+         .audit_call_name(verb[[1L]]) %in% c("(", "%>%", "|>")) {
+    verb <- verb[[length(verb)]]
+  }
+  node <- s$nodes[[waiting]]
+  if (!is.call(verb) || !identical(.audit_call_name(verb[[1L]]), node$op)) return(NULL)
+  assign(waiting, TRUE, envir = s$consumed)
+  list(id = waiting, nrow = node$nrow, ncol = node$ncol)
+}
+
+.pl_record_write <- function(s, rec, spec, frame, orig) {
+  written <- .pl_written(s, rec, spec, frame, orig)
+  if (is.null(written)) return(invisible(NULL))
   path <- .pl_io_path(rec, spec, frame, orig)
   # Was this path an input before this write? (checked before the file record
   # is refreshed, and regardless of which script read it)
@@ -1313,13 +1360,13 @@
   known <- if (is.null(info$key)) NULL else s$files[[info$key]]
   overwrote <- !is.null(known) && length(known$read_by) > 0L
 
-  id <- .pl_resolve(s, value, rec = rec, hint = .pl_arg_expr(rec, orig, spec$data))
+  id <- written$id
   f <- .pl_file(s, path)
   f$written_by <- union(f$written_by, id)
   s$files[[f$key]] <- f
   s$io[[length(s$io) + 1L]] <- list(
     type = "write", op = spec$fn, node = id, file = f$id, stmt = s$stmt,
-    script = s$script, nrow = nrow(value), ncol = ncol(value),
+    script = s$script, nrow = written$nrow, ncol = written$ncol,
     overwrote_input = overwrote,
     # Adding to a file keeps what was in it; anything else replaces it.
     append = isTRUE(.pl_frame_get(frame, "append"))

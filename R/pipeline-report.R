@@ -5,6 +5,7 @@
 # saved, serialised to JSON and rendered without the session that made them.
 
 .pl_result <- function(s) {
+  began <- .pl_now()
   node_ids <- Filter(function(id) !is.null(s$nodes[[id]]),
                      .pl_node_id(seq_len(s$node_seq)))
   nodes <- lapply(node_ids, function(id) {
@@ -93,6 +94,11 @@
   result$outputs <- guard("output summary", .pl_outputs(result), list())
   result$examined <- guard("area summary", .pl_examined(result), list())
   result$coverage <- guard("coverage summary", .pl_coverage(result), list())
+  # Putting the result together is part of the run, and of what the audit
+  # cost: on a long pipeline it is most of it.
+  built <- .pl_now() - began
+  result$duration <- result$duration + built
+  result$overhead <- result$overhead + built
   structure(result, class = "pipeline_audit")
 }
 

@@ -187,6 +187,8 @@ audit_pipeline <- function(scripts, name = NULL, report = NULL,
     },
     add = TRUE
   )
+  # Whatever becomes of that, no audit is left running behind this call.
+  on.exit(try(.pl_let_go(s), silent = TRUE), add = TRUE)
   if (block) {
     .pl_run_block(s, code, env, echo = echo)
   } else {
@@ -320,6 +322,8 @@ audit_off <- function() {
   if (identical(s$mode, "pipeline")) {
     cli::cli_abort("{.fn audit_off} cannot stop an {.fn audit_pipeline} run.")
   }
+  # Whatever becomes of ending it, no audit is left running behind this call.
+  on.exit(try(.pl_let_go(s), silent = TRUE), add = TRUE)
   # A script may end its audit on the way out of a run that is failing: from
   # its error option, from `.Last()`, from a `finally`. What is known about
   # the run at that moment counts just as it does when the session closes
@@ -570,7 +574,7 @@ audit_last <- function() .pl$last
     error = function(e) .pl_note(s, "closing the audit failed", e)
   )
   s$owed <- owed
-  .pl_let_go(s)
+  try(.pl_let_go(s), silent = TRUE)
   result <- tryCatch(.pl_result(s), error = function(e) {
     cli::cli_warn("Could not assemble the pipeline audit: {conditionMessage(e)}")
     NULL
@@ -585,6 +589,7 @@ audit_last <- function() .pl$last
 .pl_let_go <- function(s) {
   if (!identical(.pl$session, s)) return(invisible(NULL))
   .pl$session <- NULL
+  if (isTRUE(s$callback)) try(removeTaskCallback("tidyaudit-pipeline"), silent = TRUE)
   .pl_remove_shims()
   invisible(NULL)
 }

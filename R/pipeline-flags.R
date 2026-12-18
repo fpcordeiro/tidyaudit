@@ -683,9 +683,14 @@
         columns = z$column)
   }
   if (isTRUE(d$problems > 0)) {
+    # Of a file read lazily the reader has only met the problems in what the
+    # pipeline has read; see .pl_recount_problems().
+    so_far <- isTRUE(d$problems_so_far)
     add(node, "high", "parse_problems", "types",
-        sprintf("%s reported %s parsing problem%s", what, .pl_n(d$problems), .pl_s(d$problems)),
-        "Some cells did not fit the column type and were set to NA. Inspect them with readr::problems().")
+        sprintf("%s reported %s%s parsing problem%s", what, if (so_far) "at least " else "",
+                .pl_n(d$problems), .pl_s(d$problems)),
+        paste0("Some cells did not fit the column type and were set to NA. Inspect them with readr::problems().",
+               if (so_far) " The file was read lazily: these are the problems the reader had met when the pipeline last used the table, and what is still on file may hold more." else ""))
   }
   if (identical(d$types_declared, FALSE)) {
     flagged <- vapply(d$lost_zeros, `[[`, character(1L), "column")
@@ -1218,6 +1223,35 @@
     add("sampled",
         sprintf("%d table state%s too large to read every value of. Quartiles, distinct counts and the checks on text values come from an evenly spaced sample of rows, and the counts they give are estimates. Row counts, missing values, ranges and totals are exact.",
                 length(sampled), if (length(sampled) == 1L) " is" else "s are"))
+  }
+  # Columns a lazy reader still had on file when a step was recorded are left
+  # for the pipeline to read; see .pl_lazy().
+  on_file <- function(n) {
+    vapply(n$cols, function(id) identical(profiles[[id]]$kind, "unread"), logical(1L))
+  }
+  unread <- if (any(vapply(x$columns, function(p) identical(p$kind, "unread"), logical(1L)))) {
+    Filter(function(n) any(on_file(n)), visible)
+  } else {
+    list()
+  }
+  if (length(unread)) {
+    add("unread",
+        sprintf("%d table state%s columns that were still on file when the step was recorded: read lazily, and not used by the pipeline up to there. The audit reads a column only once the pipeline has brought it into memory, so nothing is known of the values of those columns at those steps. To have every column examined, read the file with `lazy = FALSE` (readr) or `altrep = FALSE` (vroom).",
+                length(unread), if (length(unread) == 1L) " has" else "s have"),
+        vapply(unread, function(n) {
+          cols <- (n$col_names %||% character(length(n$cols)))[on_file(n)]
+          trimws(sprintf("%s  `%s`: %s", .pl_where(x, n), .pl_node_title(x, n$id),
+                         .pl_cols_text(cols)))
+        }, character(1L)))
+  }
+  unkeyed <- Filter(function(n) length(n$unread_keys) > 0L, visible)
+  if (length(unkeyed)) {
+    add("unread_keys",
+        sprintf("%d declared key%s not checked: a column of the key was still on file, and checking it means reading it.",
+                length(unkeyed), if (length(unkeyed) == 1L) " was" else "s were"),
+        vapply(unkeyed, function(n) {
+          trimws(sprintf("%s  `%s`", .pl_where(x, n), .pl_node_title(x, n$id)))
+        }, character(1L)))
   }
   if (length(x$foreign)) {
     n <- x$foreign_n %||% length(x$foreign)

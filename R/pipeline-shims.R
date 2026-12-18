@@ -45,6 +45,10 @@
 .pl$tables <- NULL
 # The stand-in for source() while the shims are attached (see .pl_source()).
 .pl$source_shim <- NULL
+# How a lazy reader is asked whether a column is in memory, and the namespace
+# that answer was looked up in (see .pl_ask_reader()).
+.pl$reader_ask <- NULL
+.pl$reader_ns <- NULL
 
 .pl_shim_name <- "tidyaudit:shims"
 

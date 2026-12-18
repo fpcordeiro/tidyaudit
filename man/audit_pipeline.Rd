@@ -134,6 +134,15 @@ but a variable that already holds a value (\code{!!f()}), is left alone, and
 the audit's \code{coverage} lists it as not checked. The tables your code
 produces are inspected much as printing them would inspect them.
 
+One kind of column is not inspected. \code{readr::read_csv(lazy = TRUE)} and
+\code{vroom::vroom()} return columns that are still on file: a value is parsed
+when your code asks for it, and a warning about values that cannot be
+parsed is given then, once. The audit leaves such a column alone until
+your code has read it into memory, so that it neither parses what the
+script never uses nor raises that warning in the script's place. Until
+then it records the type of the column and nothing else, and \code{coverage}
+lists the tables that had such columns.
+
 Data frames are followed by object identity, so pipes, nested calls, helper
 functions and loops are all traced. Changes made outside the tracked
 functions (\code{df$x <- ...}, base R, other packages) are picked up at the end

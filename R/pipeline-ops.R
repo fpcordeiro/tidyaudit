@@ -213,7 +213,7 @@
     sums <- list()
     for (col in intersect(px$col_names, node$col_names)) {
       # A total only means something for a measure, not for an identifier.
-      if (col %in% by$x || grepl(.pl_id_like, tolower(col), perl = TRUE)) next
+      if (col %in% by$x || grepl(.pl_id_like, tolower(.pl_valid_text(col)), perl = TRUE)) next
       a <- .pl_col_prof(s, px, col)
       b <- .pl_col_prof(s, node, col)
       if (!identical(a$kind, "num") || !identical(b$kind, "num") || isTRUE(a$unique)) next

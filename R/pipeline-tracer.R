@@ -1140,8 +1140,7 @@
     stmt = s$stmt, script = s$script,
     name = NULL, version = NULL, aliases = NULL,
     nrow = fp$nrow, ncol = length(fp$col_addr),
-    # Names as they can be read; see .pl_valid_text().
-    cols = prof$cols, col_names = .pl_valid_text(names(fp$col_addr)),
+    cols = prof$cols, col_names = names(fp$col_addr),
     n_na = prof$n_na, groups = prof$groups, tbl_class = prof$tbl_class,
     addr = fp$addr, col_addr = fp$col_addr, col_guard = fp$col_guard,
     duration = duration, diag = NULL, nested_in = NULL, terminal = FALSE,

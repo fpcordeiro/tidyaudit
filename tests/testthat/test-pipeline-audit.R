@@ -3669,3 +3669,26 @@ test_that("a word for a missing value is told from its lower case alone only whe
   expect_identical(word(rev(values)), rev(by_definition(values)))
   expect_identical(word(character()), logical())
 })
+
+test_that("a column carried over from an input keeps the input's profile", {
+  audit <- pl_run(c(
+    "a <- data.frame(id = 1:4, x = c(1, NA, 3, 4), s = c('p', 'q', 'r', 's'))",
+    "b <- dplyr::mutate(a, y = x * 2)",
+    "renamed <- dplyr::rename(b, z = s)",
+    "side <- dplyr::bind_cols(a, data.frame(w = 4:1))",
+    "fewer <- dplyr::filter(a, id > 1)",
+    "twice <- dplyr::bind_cols(a, dplyr::select(a, again = x))"
+  ))
+  ids <- function(name) {
+    node <- pl_named(audit, name)
+    stats::setNames(node$cols, node$col_names)
+  }
+  expect_identical(ids("b")[c("id", "x", "s")], ids("a"))
+  expect_identical(ids("renamed")[["z"]], ids("a")[["s"]])
+  expect_identical(ids("side")[c("id", "x", "s")], ids("a"))
+  # One vector under two names is one profile.
+  expect_identical(ids("twice")[["again"]], ids("a")[["x"]])
+  # With other rows every vector is another vector.
+  expect_false(any(ids("fewer") %in% ids("a")))
+  expect_identical(pl_named(audit, "b")$n_na, 2)
+})

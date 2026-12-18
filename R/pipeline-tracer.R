@@ -440,7 +440,7 @@
     if (given("text")) return(.pl_not_file("inline"))
     if (given("cmd")) return(.pl_not_file("command"))
   }
-  path <- .pl_frame_get(frame, spec$path)
+  path <- .pl_bare_path(.pl_frame_get(frame, spec$path))
   if (is.character(path) && length(path) == 1L) return(path)
   expr <- .pl_arg_expr(rec, orig, spec$path)
   if (is.null(expr) || !is.environment(rec$caller)) return(path)
@@ -451,7 +451,16 @@
   } else {
     NULL
   }
+  val <- .pl_bare_path(val)
   if (is.character(val) && length(val) == 1L) val else path
+}
+
+# A path as the text it is. A class on it brings methods along (length(),
+# is.na(), as.character()), a script can write those, and nothing the audit
+# asks of a path may run them. `I()` stays: it marks data handed over in the
+# call.
+.pl_bare_path <- function(path) {
+  if (is.character(path) && is.object(path) && !inherits(path, "AsIs")) unclass(path) else path
 }
 
 # Stands for an input that is not a file: "inline" or "command".

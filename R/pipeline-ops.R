@@ -614,8 +614,10 @@
     # on in `...`, and one written as an expression is still one that was given.
     dots <- .pl_dots_values(rec)
     given <- .pl_frame_get(frame, "colClasses") %||% dots$values[["colClasses"]]
+    # One with a class is asked nothing: is.na() of it is a method, and a
+    # script can write that method.
     diag$types_declared <- "colClasses" %in% dots$unread ||
-      (!is.null(given) && !all(is.na(given)))
+      (!is.null(given) && (!.pl_inert(given) || !all(is.na(given))))
   }
   text_reader <- (identical(spec$pkg, "readr") &&
                     spec$fn %in% c("read_csv", "read_csv2", "read_tsv", "read_delim")) ||

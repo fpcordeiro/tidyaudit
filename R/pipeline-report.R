@@ -262,6 +262,8 @@ print.pipeline_audit <- function(x, n = 12L, ...) {
 .pl_report_data <- function(x) {
   stamp <- function(t) format(t, "%Y-%m-%d %H:%M:%S")
   list(
+    # First, where .pl_replaceable() looks for it.
+    generator = "tidyaudit",
     meta = list(
       name = x$name, mode = x$mode, created = stamp(x$created),
       duration = x$duration, overhead = x$overhead, failed = isTRUE(x$failed),
@@ -353,9 +355,18 @@ print.pipeline_audit <- function(x, n = 12L, ...) {
   head <- tryCatch(readBin(path, "raw", n = 262144L), error = function(e) NULL)
   if (is.null(head)) return(FALSE)
   if (!length(head)) return(TRUE)
-  # Every report carries its data under this name, some way into the page.
-  length(grepRaw("id=\"pipeline-data\"", head, fixed = TRUE)) > 0L
+  all(vapply(.pl_report_marks, function(mark) {
+    length(grepRaw(mark, head, fixed = TRUE)) > 0L
+  }, logical(1L)))
 }
+
+# What a report is known by: the line that names what wrote it, and its data,
+# which opens with the same name. Any page may have a part called
+# "pipeline-data", and a page about audits may say so; neither is a report.
+.pl_report_marks <- c(
+  "<meta name=\"generator\" content=\"tidyaudit pipeline audit\">",
+  "<script type=\"application/json\" id=\"pipeline-data\">{\"generator\":\"tidyaudit\","
+)
 
 .pl_html_escape <- function(x) {
   x <- gsub("&", "&amp;", x, fixed = TRUE)

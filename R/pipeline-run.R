@@ -955,8 +955,9 @@ audit_last <- function() .pl$last
     # Where source() keeps the name of the file it is running, for the scripts
     # that look it up there (`sys.frame(1)$ofile`).
     ofile <- file
-    if (is.character(file) && length(file) == 1L && !is.na(file) && file.exists(file)) {
-      script <- file
+    plain <- .pl_bare_path(file)
+    if (is.character(plain) && length(plain) == 1L && !is.na(plain) && file.exists(plain)) {
+      script <- plain
     }
   }
   followed <- !s$paused && !is.null(script) && is.environment(where)
@@ -967,14 +968,15 @@ audit_last <- function() .pl$last
 
   # Handed on: the call as it was written, with the two things worked out
   # above in place of the expressions that gave them, so that neither is
-  # evaluated a second time. A constant needs no replacing, and the call then
-  # reads as it did. Anything but an environment for `local` is for source()
-  # to refuse, in its own words.
+  # evaluated a second time. A file given as a constant needs no replacing.
+  # `local` is replaced whenever it was given: an expression that came to
+  # FALSE here may not come to FALSE again. Anything but an environment for
+  # it is for source() to refuse, in its own words.
   written <- sys.call()
   call <- match.call(expand.dots = FALSE)
   call[[1L]] <- quote(source)
   if ("file" %in% given && is.language(call$file)) call["file"] <- list(.pl_inline(file))
-  if (!isFALSE(local) || !identical(where, globalenv())) {
+  if ("local" %in% given || !identical(where, globalenv())) {
     call["local"] <- list(.pl_inline(where))
   }
   # The file is usually given first and without its name.

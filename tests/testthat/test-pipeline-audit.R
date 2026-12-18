@@ -3510,3 +3510,162 @@ test_that("a method that is not plainly a package's is not run a second time", {
                  "a method defined in the script")
   }
 })
+
+# The profile of one column, with the audit's usual settings unless told otherwise.
+pl_profile_of <- function(x, ...) {
+  opts <- utils::modifyList(tidyaudit:::.pl_default_opts(), list(...))
+  tidyaudit:::.pl_profile_column(x, opts)
+}
+
+test_that("the counts of a numeric column are what counting gives", {
+  cases <- list(
+    prices = c(1.5, 2, 10), zero = c(0, 1, 2), below = c(-3, -1), around = c(-1, 0, 1),
+    minus_zero = c(-0, 2), endless = c(1, Inf), bottomless = c(-Inf, 5), both = c(-Inf, 0, Inf),
+    undefined = c(1, NaN, 3), absent = c(1, NA, 3), neither = c(NaN, NA, -2, 0),
+    whole = c(1, 2, 3), ints = c(1L, NA, 3L), int_zero = c(0L, 5L), int_below = c(-2L, -1L),
+    huge = c(2^60, 1), named = c(a = 0.5, b = 2), one = 7
+  )
+  # A class changes nothing of what is counted.
+  cases$classed <- structure(c(0, -1, NA, 2.5), class = "pl_probe_number")
+  for (name in names(cases)) {
+    x <- cases[[name]]
+    v <- as.numeric(unclass(x)[!is.na(unclass(x))])
+    for (sampled in c(FALSE, TRUE)) {
+      p <- if (sampled) pl_profile_of(x, sample_above = 1L, sample_size = 2L) else pl_profile_of(x)
+      expect_identical(p$n_na, sum(is.na(unclass(x))), label = paste(name, "n_na"))
+      expect_identical(p$n_zero, sum(v == 0), label = paste(name, "n_zero"))
+      expect_identical(p$n_neg, sum(v < 0), label = paste(name, "n_neg"))
+      expect_identical(p$n_inf, sum(is.infinite(v)), label = paste(name, "n_inf"))
+      expect_identical(p$n_nan, sum(is.nan(unclass(x))), label = paste(name, "n_nan"))
+      expect_identical(p$min, min(v), label = paste(name, "min"))
+      expect_identical(p$max, max(v), label = paste(name, "max"))
+      if (!sampled && any(is.finite(v))) {
+        fin <- v[is.finite(v)]
+        expect_identical(p$whole, all(fin == floor(fin)), label = paste(name, "whole"))
+        expect_identical(p$median, stats::median(fin), label = paste(name, "median"))
+      }
+    }
+  }
+  expect_true(pl_profile_of(c(2^60, 1))$inexact)
+  expect_false(pl_profile_of(c(7L, 9L))$inexact)
+
+  # A column with a class is asked what it was always asked and nothing more:
+  # its answers are methods, and a script can write those. This class keeps
+  # itself through everything, down to the range of its values.
+  calls <- character()
+  note <- function(what) calls <<- c(calls, what)
+  methods <- list(
+    as.double.pl_kept = function(x, ...) {
+      note("as.double")
+      x
+    },
+    `[[.pl_kept` = function(x, i) {
+      note("[[")
+      unclass(x)[[i]]
+    },
+    `[.pl_kept` = function(x, i) {
+      note("[")
+      structure(unclass(x)[i], class = "pl_kept")
+    },
+    Summary.pl_kept = function(..., na.rm = FALSE) {
+      note(.Generic)
+      out <- do.call(.Generic, c(lapply(list(...), unclass), na.rm = na.rm))
+      structure(out, class = "pl_kept")
+    },
+    Ops.pl_kept = function(e1, e2) {
+      note(.Generic)
+      do.call(.Generic, list(unclass(e1), unclass(e2)))
+    }
+  )
+  for (name in names(methods)) assign(name, methods[[name]], envir = globalenv())
+  on.exit(rm(list = names(methods), envir = globalenv()), add = TRUE)
+  kept <- structure(c(3, 0, -1, NA, 2.5), class = "pl_kept")
+  p <- pl_profile_of(kept)
+  expect_identical(c(p$n_zero, p$n_neg, p$n_inf), c(1L, 1L, 0L))
+  expect_identical(as.vector(table(calls)[c("[", "[[", "as.double", "range")]), c(8L, 8L, 2L, 1L))
+  calls <- character()
+  pl_profile_of(kept, values = FALSE)
+  expect_identical(as.vector(table(calls)[c("[", "[[", "as.double", "range")]), c(8L, 3L, 2L, 1L))
+})
+
+test_that("the counts of a text column are what counting gives", {
+  text <- c("", " ", "\t", " \n", "\r\n", "\f", "a", " a ", "b\t", "NA", "n/a ", " N/A", "NA\n",
+            "null", "Unknown", "undefinedx", "na na", "caf\u00e9", "12", " 7", "2024-01-05")
+  # Twice each, and one of them three times, so that counts are not all one.
+  x <- c(text, text, "NA", NA)
+  for (p in list(pl_profile_of(x), pl_profile_of(factor(x)))) {
+    expect_identical(p$n_na, 1L)
+    expect_equal(p$n_distinct, length(text))
+    expect_equal(p$n_empty, 2)
+    # Nothing but what trimws() takes off: a form feed is not that.
+    expect_equal(p$n_blank, 8)
+    expect_equal(p$n_padded, 2 * sum(grepl("^[[:space:]]|[[:space:]]$", text, perl = TRUE)))
+    # "NA", "n/a ", " N/A", "NA\n", "null" and "Unknown".
+    expect_equal(p$n_na_like, 13)
+    expect_identical(p$na_like$values[[1L]], "NA")
+    expect_equal(p$na_like$counts[[1L]], 3)
+  }
+  # The same answers by the route taken when there are too many values to
+  # look for variants among them.
+  for (variants in c(0L, 5L)) {
+    q <- pl_profile_of(x, max_variants = variants)
+    p <- pl_profile_of(x)
+    expect_identical(q[c("n_blank", "n_na_like", "na_like", "n_padded", "n_empty")],
+                     p[c("n_blank", "n_na_like", "na_like", "n_padded", "n_empty")])
+    expect_null(q$n_variant_groups)
+  }
+  # And by the route for text R does not read without complaint.
+  latin <- "caf\xe9"
+  Encoding(latin) <- "latin1"
+  expect_equal(pl_profile_of(c(x, latin, " ", "N/A"), max_variants = 0L)$n_na_like, 14)
+
+  # A missing value among the levels of a factor is a value like the others,
+  # and has no length to speak of.
+  with_na <- pl_profile_of(addNA(factor(c("a", NA, "b ", "a"))), max_variants = 0L, values = FALSE)
+  expect_identical(with_na[c("kind", "n_na", "n_distinct")], list(kind = "chr", n_na = 0L, n_distinct = 3L))
+
+  # Text of great length is read the long way, with whatever shares its
+  # column: a pattern can give up on it, and R says so with a warning.
+  asked <- 0L
+  word <- tidyaudit:::.pl_na_word
+  testthat::local_mocked_bindings(
+    .pl_long_text = 40,
+    .pl_na_word = function(x) {
+      asked <<- asked + 1L
+      word(x)
+    },
+    .package = "tidyaudit"
+  )
+  short <- pl_profile_of(c("a", "N/A", " ", strrep("x", 39)), max_variants = 0L)
+  expect_identical(asked, 1L)
+  long <- pl_profile_of(c("a", "N/A", " ", strrep("x", 40)), max_variants = 0L)
+  expect_identical(asked, 1L)
+  expect_identical(long[c("n_blank", "n_na_like", "n_padded")], short[c("n_blank", "n_na_like", "n_padded")])
+})
+
+test_that("a word for a missing value is told from its lower case alone only when that is safe", {
+  word <- tidyaudit:::.pl_na_word
+  by_definition <- function(x) tidyaudit:::.pl_normalize(x) %in% tidyaudit:::.pl_na_words
+  words <- tidyaudit:::.pl_na_words
+  latin <- c("\xa0", "\xe9")
+  Encoding(latin) <- "latin1"
+  # Every ASCII character and some white space from beyond it, at either end
+  # of each word and inside it. What counts as white space is the platform's
+  # to say, so the two are compared, not written down.
+  marks <- c(vapply(1:127, function(i) rawToChar(as.raw(i)), ""), "\u00a0", "\u0085", "\u2003",
+             "\u3000", "\u00e9", "\u212a", latin)
+  stems <- c(words, toupper(words), "x", "", "undefinedx", "nil nil")
+  values <- unique(c(
+    stems, outer(marks, stems, paste0), outer(stems, marks, paste0),
+    paste0("un", marks, "known"), paste0(" ", stems, " "), strrep("a", 1:12), NA
+  ))
+  expect_identical(word(values), by_definition(values))
+  expect_true(all(word(c("NA", "n/a", "#N/A", "Undefined", "--", "?"))))
+  expect_false(any(word(c("NA NA", "nax", "undefined!", "", "a", NA))))
+  # One at a time and in other company: what R does with a string can depend
+  # on the strings next to it.
+  expect_identical(vapply(values[1:400], word, logical(1L), USE.NAMES = FALSE),
+                   by_definition(values)[1:400])
+  expect_identical(word(rev(values)), rev(by_definition(values)))
+  expect_identical(word(character()), logical())
+})

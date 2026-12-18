@@ -99,6 +99,28 @@
   tolower(trimws(gsub("[[:space:]]+", " ", as.character(x))))
 }
 
+# A value of this many bytes or more is read the long way. A pattern that has
+# to step back over some ten million characters makes R warn that it gave up,
+# and which values make a pattern do that is not the same for the patterns
+# used here as for trimws(). Below this, neither has that far to step back.
+.pl_long_text <- 1e6
+
+# `.pl_normalize(x) %in% .pl_na_words`, without putting every value into its
+# normal form. Most values need none: text that is printable ASCII from end to
+# end and neither starts nor ends with a space has no white space to take off
+# its ends, in any locale, and any space inside it rules it out, since no such
+# word has one. Its normal form is then its lower case, and only a value as
+# short as the longest of the words can be one of them. Everything else, down
+# to a tab or an accent, goes the long way.
+.pl_na_word <- function(x) {
+  out <- logical(length(x))
+  easy <- grepl("^(?! )[\\x20-\\x7e]+(?<! )\\z", x, perl = TRUE, useBytes = TRUE)
+  short <- easy & nchar(x, type = "bytes") <= max(nchar(.pl_na_words))
+  if (any(short)) out[short] <- tolower(x[short]) %in% .pl_na_words
+  if (!all(easy)) out[!easy] <- .pl_normalize(x[!easy]) %in% .pl_na_words
+  out
+}
+
 .pl_profile_column <- function(x, opts) {
   n <- NROW(x)
   p <- list(type = class(x)[[1L]], kind = "other", n_na = 0L)
@@ -143,14 +165,25 @@
       p$mean <- mean(v)
       p$sum <- p$mean * length(v)
     }
-    p$n_zero <- sum(v == 0)
-    p$n_neg <- sum(v < 0)
-    p$n_inf <- sum(is.infinite(v))
+    # What the smallest and largest value rule out is not counted: a column
+    # of prices has no zero to find, and none that is negative or infinite.
+    # Only for a vector without a class. Of one with a class nothing is known
+    # but what its methods say, so it is asked everything, as before.
+    bare <- !is.object(x)
+    # No zero outside the range, nothing negative above zero, nothing
+    # infinite between two finite ends.
+    no_zero <- bare && (isTRUE(rng[[1L]] > 0) || isTRUE(rng[[2L]] < 0))
+    no_neg <- bare && isTRUE(rng[[1L]] >= 0)
+    finite <- bare && is.finite(rng[[1L]]) && is.finite(rng[[2L]])
+    p$n_zero <- if (no_zero) 0L else sum(v == 0)
+    p$n_neg <- if (no_neg) 0L else sum(v < 0)
+    p$n_inf <- if (finite) 0L else sum(is.infinite(v))
     # NaN counts as missing above; kept apart because it has a different
-    # cause (0/0, Inf - Inf) from a value that was never recorded.
-    p$n_nan <- if (is.double(x)) sum(is.nan(x)) else 0L
+    # cause (0/0, Inf - Inf) from a value that was never recorded. With
+    # nothing missing there is none.
+    p$n_nan <- if (!is.double(x) || (bare && n_na == 0L)) 0L else sum(is.nan(x))
     xs <- as.numeric(xs)
-    fin <- xs[is.finite(xs)]
+    fin <- if (finite) xs else xs[is.finite(xs)]
     if (length(fin)) {
       qs <- stats::quantile(fin, c(0.25, 0.5, 0.75), names = FALSE)
       if (values) {
@@ -158,7 +191,7 @@
         p$median <- qs[[2L]]
         p$q75 <- qs[[3L]]
       }
-      p$whole <- all(fin == floor(fin))
+      p$whole <- (bare && is.integer(x)) || all(fin == floor(fin))
       # Whole numbers this large are identifiers that a double cannot hold.
       p$inexact <- is.double(x) && p$whole && max(abs(fin)) > 2^53
       # What the rules need to know about the values is settled here, where
@@ -195,10 +228,24 @@
     # the rows of the sample.
     counts <- est(counts)
     p$n_empty <- sum(counts[vals == ""])
-    padded <- grepl("^[[:space:]]|[[:space:]]$", vals, perl = TRUE)
+    # R warns here about text that is not valid in its encoding, and what
+    # follows fails on it or goes its own way. The shorter routes below are
+    # for text R reads without a word, in a vector without a class, and of
+    # no great length (see `.pl_long_text`).
+    plain <- !is.object(vals) && !any(Encoding(vals) == "bytes") &&
+      all(nchar(vals, type = "bytes", keepNA = FALSE) < .pl_long_text)
+    padded <- withCallingHandlers(
+      grepl("^[[:space:]]|[[:space:]]$", vals, perl = TRUE),
+      warning = function(w) plain <<- FALSE
+    )
     p$n_padded <- sum(counts[padded])
 
-    blank <- vals != "" & !nzchar(trimws(vals))
+    # Nothing but the characters trimws() takes off.
+    blank <- vals != "" & if (plain) {
+      grepl("^[ \t\r\n]+$", vals, perl = TRUE)
+    } else {
+      !nzchar(trimws(vals))
+    }
     p$n_blank <- sum(counts[blank])
 
     # Numbers stored as text, usually because of a stray "N/A" or "-".
@@ -207,7 +254,12 @@
     p$num_share <- sum(counts[is_num]) / sum(counts)
 
     # Words that stand in for a missing value without being one.
-    stand_in <- .pl_normalize(vals) %in% .pl_na_words
+    # With few enough values their normal form is needed below in any case.
+    stand_in <- if (plain && length(vals) > opts$max_variants) {
+      .pl_na_word(vals)
+    } else {
+      .pl_normalize(vals) %in% .pl_na_words
+    }
     if (any(stand_in)) {
       p$n_na_like <- sum(counts[stand_in])
       if (isTRUE(opts$values)) {

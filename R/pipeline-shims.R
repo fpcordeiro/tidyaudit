@@ -15,7 +15,8 @@
 #   of the same name from an untracked package passes straight through.
 # * A clone has the same formals, environment and body as the original, plus an
 #   entry hook and an exit hook. No frame is added, so non-standard evaluation,
-#   S3 dispatch, `parent.frame()` and error calls behave as in an unaudited run.
+#   S3 dispatch, `parent.frame()` and the calls that warnings and errors name
+#   are those of an unaudited run.
 #
 # Nothing in another package's namespace is modified. Package-internal calls
 # resolve through their own imports and never reach the shims, so only calls
@@ -30,8 +31,16 @@
 .pl$tags     <- new.env(parent = emptyenv())
 .pl$last     <- NULL
 .pl$attaching <- 0L
+.pl$attach_open <- list()
+# TRUE from the moment a package is attached by a library() call the audit did
+# not stand in for, until that call has returned (see .pl_reattach_hook()).
+.pl$transparent <- FALSE
 # NULL, or the constants a deparsed call may show (see .pl_deparse()).
 .pl$literals <- NULL
+# NULL, or what .pl_registered_methods() last found, with what it read. Kept
+# from one audit to the next: it is checked against the methods themselves
+# every time it is used.
+.pl$registered <- NULL
 
 .pl_shim_name <- "tidyaudit:shims"
 
@@ -171,58 +180,50 @@
   shim
 }
 
-.pl_instrument <- function(fn, key, enter = .pl_hook_enter, exit = .pl_hook_exit) {
-  if (is.primitive(fn) || is.null(body(fn))) return(fn)
-  # A body that registers its own exit handler without `add = TRUE` would
-  # replace ours, so those functions get a separate outer frame instead.
-  if ("on.exit" %in% all.names(body(fn))) {
-    .pl_wrap(fn, key, enter, exit)
-  } else {
-    .pl_clone(fn, key, enter, exit)
-  }
-}
-
 # Same function, with hooks at entry and exit. `returnValue()` yields the
 # result even when the body is a single UseMethod() call.
-.pl_clone <- function(fn, key, enter, exit) {
+.pl_instrument <- function(fn, key, enter = .pl_hook_enter, exit = .pl_hook_exit) {
+  if (is.primitive(fn) || is.null(body(fn))) return(fn)
+  hook <- bquote(on.exit(
+    .(exit)(.(key), environment(), returnValue(default = .(.pl_missing))),
+    add = TRUE
+  ))
   shim <- fn
   body(shim) <- bquote({
     .(enter)(.(key), environment(), sys.call(), parent.frame())
-    on.exit(
-      .(exit)(.(key), environment(), returnValue(default = .(.pl_missing))),
-      add = TRUE
-    )
-    .(body(fn))
+    .(hook)
+    .(.pl_keep_hook(body(fn), hook))
   })
   shim
 }
 
-# An outer frame owns the hooks and evaluates the original call in the
-# caller's frame, so `parent.frame()` inside the function is unchanged. The
-# inner clone only reports its own frame, which is where the arguments live.
-.pl_wrap <- function(fn, key, enter, exit) {
-  inner <- fn
-  body(inner) <- bquote({
-    .(.pl_hook_frame)(environment())
-    .(body(fn))
-  })
-  # The outer function never touches its arguments (the call is re-evaluated
-  # from sys.call()), so it can advertise the original formals to args() and
-  # editor autocompletion.
-  outer <- function(...) NULL
-  formals(outer) <- formals(fn)
-  body(outer) <- bquote({
-    .(enter)(.(key), environment(), sys.call(), parent.frame())
-    on.exit(
-      .(exit)(.(key), environment(), returnValue(default = .(.pl_missing))),
-      add = TRUE
+# A body that sets an exit handler of its own without `add = TRUE`, or clears
+# them all with a bare `on.exit()`, would take the audit's handler away with
+# the rest. Every such call in the body is followed by one that puts it back,
+# so the function keeps its own frame and nothing stands between it and its
+# caller. Where a call turns out to have added after all (`add` was written as
+# an expression) the audit's handler is registered twice, which is why it has
+# to do nothing the second time it runs.
+.pl_keep_hook <- function(expr, hook) {
+  if (!is.call(expr)) return(expr)
+  head <- expr[[1L]]
+  # Code that runs elsewhere, or not at all: a function defined in the body
+  # has exit handlers of its own, and a quoted call is data.
+  inert <- c("function", "quote", "bquote", "substitute", "expression", "~")
+  if (is.symbol(head) && as.character(head) %in% inert) return(expr)
+  if (identical(head, quote(on.exit)) || identical(head, quote(base::on.exit))) {
+    matched <- tryCatch(
+      match.call(function(expr = NULL, add = FALSE, after = TRUE) NULL, expr),
+      error = function(e) NULL
     )
-    .tidyaudit_call <- sys.call()
-    .tidyaudit_call[[1L]] <- .(inner)
-    eval(.tidyaudit_call, parent.frame())
-  })
-  environment(outer) <- baseenv()
-  outer
+    if (!is.null(matched) && isTRUE(matched$add)) return(expr)
+    return(call("{", expr, hook))
+  }
+  for (i in seq_along(expr)) {
+    part <- expr[[i]]
+    if (!missing(part) && is.call(part)) expr[[i]] <- .pl_keep_hook(part, hook)
+  }
+  expr
 }
 
 
@@ -258,6 +259,10 @@
 # The instrumented stand-in for `val` if it is a function we follow.
 .pl_stand_in <- function(name, val) {
   if (is.null(.pl$session)) return(val)
+  if (.pl$transparent) {
+    if (.pl_library_running()) return(val)
+    .pl$transparent <- FALSE
+  }
   if (name %in% .pl_attachers && .pl_is_attacher(name, val)) {
     return(.pl_attacher_for(name, val))
   }
@@ -318,16 +323,22 @@
   shim
 }
 
+# The calls to library() and require() that are under way are kept by their
+# frames, so that an exit handler that runs a second time (see
+# .pl_keep_hook()) finds its call closed already.
 .pl_attach_enter <- function(key, frame, call, caller) {
   if (is.null(.pl$session)) return(invisible(NULL))
-  .pl$attaching <- .pl$attaching + 1L
+  .pl$attach_open <- c(.pl$attach_open, list(frame))
+  .pl$attaching <- length(.pl$attach_open)
   if (.pl$attaching == 1L) .pl_detach_shims()
   invisible(NULL)
 }
 
 .pl_attach_exit <- function(key, frame, value) {
-  if (.pl$attaching < 1L) return(invisible(NULL))
-  .pl$attaching <- .pl$attaching - 1L
+  mine <- vapply(.pl$attach_open, identical, logical(1L), frame)
+  if (!any(mine)) return(invisible(NULL))
+  .pl$attach_open <- .pl$attach_open[!mine]
+  .pl$attaching <- length(.pl$attach_open)
   if (.pl$attaching == 0L && !is.null(.pl$session)) .pl_attach_shims()
   invisible(NULL)
 }
@@ -349,7 +360,7 @@
     })
   }
   assign("::", .pl_double_colon, envir = env)
-  assign("source", .pl_source, envir = env)
+  assign("source", .pl_source_shim(), envir = env)
   .pl$shim_env <- env
   # Under Rscript the environment also tells how the session ends; see
   # .pl_last().
@@ -368,6 +379,14 @@
 # Attaching a tracked package after auditing starts would mask the shims.
 # library() and require() are handled above; this covers packages attached by
 # other means (attachNamespace(), pacman, a package's own .onAttach).
+#
+# R runs this hook as soon as the package is on the search path. When it was
+# put there by a library() call made inside another package (pacman::p_load(),
+# librarian::shelf()), that call goes on to list what the new package masks
+# and what masks it, and would find the stand-ins sitting on top of every verb
+# it has just attached. So until that call returns, the stand-ins answer with
+# the functions they stand for, and library() reports what it reports without
+# the audit.
 .pl_reattach_hook <- function(...) {
   if (is.null(.pl$session) || .pl$attaching > 0L) return(invisible(NULL))
   tryCatch({
@@ -375,8 +394,18 @@
       .pl_detach_shims()
       .pl_attach_shims()
     }
+    .pl$transparent <- TRUE
   }, error = function(e) NULL)
   invisible(NULL)
+}
+
+# TRUE while a call to base R's own library() is on the stack.
+.pl_library_running <- function() {
+  lib <- get("library", envir = baseenv())
+  for (k in seq_len(sys.nframe())) {
+    if (identical(sys.function(k), lib)) return(TRUE)
+  }
+  FALSE
 }
 
 # Anything can attach an environment in front of the shims once they are in
@@ -411,6 +440,8 @@
 
 .pl_install_shims <- function() {
   .pl$attaching <- 0L
+  .pl$attach_open <- list()
+  .pl$transparent <- FALSE
   .pl_detach_shims()
   .pl_attach_shims()
   for (pkg in c(.pl_tracked_pkgs(), "tidyverse")) {
@@ -421,6 +452,9 @@
 
 .pl_remove_shims <- function() {
   .pl_detach_shims()
+  .pl$attach_open <- list()
+  .pl$attaching <- 0L
+  .pl$transparent <- FALSE
   for (pkg in c(.pl_tracked_pkgs(), "tidyverse")) {
     event <- packageEvent(pkg, "attach")
     hooks <- Filter(function(h) !identical(h, .pl_reattach_hook), getHook(event))

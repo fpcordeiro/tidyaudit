@@ -164,14 +164,20 @@
     }
     if (length(st$warnings) && all(st$warnings == .pl_withheld)) {
       # Their text was not kept, so they cannot be told apart: all are counted.
-      n <- length(st$warnings)
+      n <- st$n_warnings %||% length(st$warnings)
       add(NULL, "info", "warning", "run",
           sprintf("%d warning%s %s", n, .pl_s(n), .pl_withheld), NULL, where = where)
     } else if (length(st$warnings)) {
+      # Each different warning is listed once, however often it was raised,
+      # and a statement keeps only so many of them.
       w <- unique(st$warnings)
+      first <- .pl_trunc(gsub("\\s+", " ", w[[1L]]), 160L)
       add(NULL, "info", "warning", "run",
-          sprintf("%d warning%s: %s", length(w), .pl_s(length(w)),
-                  .pl_trunc(gsub("\\s+", " ", w[[1L]]), 160L)),
+          if (isTRUE(st$warnings_more)) {
+            sprintf("More than %d different warnings: %s", length(w), first)
+          } else {
+            sprintf("%d warning%s: %s", length(w), .pl_s(length(w)), first)
+          },
           if (length(w) > 1L) paste(.pl_trunc(gsub("\\s+", " ", w), 200L), collapse = "\n"),
           where = where)
     }

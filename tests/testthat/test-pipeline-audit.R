@@ -2712,3 +2712,267 @@ test_that("under Rscript an audit ended on the way out of a failing run says so"
   expect_true(says("block.html", '"failed":true'))
   expect_true(says("block.html", "block words"))
 })
+
+
+# ---- What a plain run shows: source(), condition calls, attach messages, methods, re-reads ----
+
+test_that("source() takes its arguments the way base R's does", {
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  child <- file.path(dir, "child.R")
+  writeLines(c("x <- 41", "x + 1"), child)
+  lines <- c(
+    # Expressions handed over directly, with no file at all.
+    "a <- source(exprs = quote(1 + 1))$value",
+    # The fourth argument of source() is `print.eval`, not `chdir`.
+    sprintf("b <- utils::capture.output(source('%s', FALSE, FALSE, TRUE))", child),
+    # An argument the audit does not handle itself is passed on, not dropped.
+    sprintf("c <- utils::capture.output(source('%s', print.eval = TRUE))", child),
+    "wrong <- tryCatch(source('nowhere.R', local = 'yes'), error = function(e) conditionMessage(e))"
+  )
+  plain <- pl_counted(lines, audited = FALSE)
+  env <- pl_counted(lines)
+  expect_identical(env$a, 2)
+  expect_identical(env$b, "[1] 42")
+  expect_identical(env$c, "[1] 42")
+  for (nm in c("a", "b", "c", "wrong")) expect_identical(env[[nm]], plain[[nm]])
+  expect_false(isTRUE(env$audit$failed))
+
+  # A script sourced the ordinary way is still audited statement by statement.
+  env <- pl_counted(c(
+    sprintf("child <- '%s'", child),
+    "source(child, local = TRUE)",
+    "d <- data.frame(k = x)"
+  ))
+  expect_equal(env$x, 41)
+  expect_length(env$audit$scripts, 2L)
+})
+
+test_that("a sourced script can ask which file it is", {
+  skip_on_cran()
+  if (!is.null(asNamespace("tidyaudit")$.__DEVTOOLS__)) skip_if_not_installed("pkgload")
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  who <- file.path(dir, "who.R")
+  master <- file.path(dir, "master.R")
+  writeLines("cat('I am', basename(sys.frame(1)$ofile), '\\n')", who)
+  writeLines(sprintf("source('%s')", who), master)
+
+  # At the top of a session, the first frame is the call to source() itself.
+  tagged <- pl_rscript(c(
+    "tidyaudit::audit_on(open = FALSE, quiet = TRUE)",
+    sprintf("source('%s')", who)
+  ))
+  expect_equal(tagged$status, 0L)
+  expect_true(any(grepl("I am who.R", tagged$output, fixed = TRUE)))
+
+  # audit_pipeline() stands where source('master.R') would.
+  run <- pl_rscript(sprintf(
+    "a <- tidyaudit::audit_pipeline('%s', open = FALSE, quiet = TRUE)", master
+  ))
+  expect_equal(run$status, 0L)
+  expect_true(any(grepl("I am master.R", run$output, fixed = TRUE)))
+})
+
+test_that("warnings and errors of a reader or writer name the call as it was written", {
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  txt <- file.path(dir, "t.txt")
+  rds <- file.path(dir, "x.rds")
+  cat("a b\n1 2", file = txt)   # no final line break: read.table() warns
+  lines <- c(
+    sprintf("w <- tryCatch(read.table('%s', header = TRUE), warning = function(w) conditionCall(w))", txt),
+    "e <- tryCatch(saveRDS(1, file = 3), error = function(e) conditionCall(e))",
+    # How many calls stand between the statement and the warning.
+    "depth <- local({",
+    "  d0 <- sys.nframe()",
+    "  d <- NA",
+    sprintf("  withCallingHandlers(read.table('%s', header = TRUE), warning = function(w) {", txt),
+    "    d <<- sys.nframe() - d0",
+    "    invokeRestart('muffleWarning')",
+    "  })",
+    "  d",
+    "})",
+    sprintf("saveRDS(data.frame(a = 1:2), '%s')", rds),
+    sprintf("back <- readRDS('%s')", rds),
+    sprintf("tab <- suppressWarnings(read.table('%s', header = TRUE))", txt)
+  )
+  plain <- pl_counted(lines, audited = FALSE)
+  env <- pl_counted(lines)
+  expect_identical(env$w, plain$w)
+  expect_identical(env$e, plain$e)
+  expect_identical(env$depth, plain$depth)
+  expect_identical(as.character(env$w[[1L]]), "read.table")
+
+  # Their own exit handlers leave the audit's in place: every call is recorded.
+  ops <- vapply(env$audit$io, `[[`, character(1L), "op")
+  expect_equal(sum(ops == "saveRDS"), 1L)
+  expect_equal(sum(ops == "readRDS"), 1L)
+  expect_equal(sum(ops == "read.table"), 2L)
+  files <- vapply(env$audit$files, `[[`, character(1L), "display")
+  expect_setequal(files, c(txt, rds))
+  expect_identical(env$back, plain$back)
+  expect_true(pl_clean())
+})
+
+test_that("a method registered for a basic type is code of the user's too", {
+  table <- asNamespace("stats")[[".__S3MethodsTable__."]]
+  skip_if(exists("median.difftime", envir = table, inherits = FALSE))
+  on.exit({
+    if (exists("median.difftime", envir = table, inherits = FALSE)) {
+      rm(list = "median.difftime", envir = table)
+    }
+  }, add = TRUE)
+  # Defined under another name and registered, so no `median.difftime` is to
+  # be found by looking through the script's variables.
+  env <- pl_counted(c(
+    "middle <- function(x, ...) { n <<- n + 1L; stats::median(unclass(x), na.rm = TRUE) }",
+    "registerS3method('median', 'difftime', middle)",
+    "d <- data.frame(gap = as.difftime(c(1, 5, NA, 9), units = 'days'))",
+    "out <- dplyr::filter(d, as.numeric(gap) > median(gap))"
+  ))
+  expect_equal(nrow(env$out), 1L)
+  expect_equal(env$n, 1L)
+  expect_equal(pl_named(env$audit, "out")$diag$na_unchecked, "a method defined in the script")
+})
+
+test_that("a statement that warns thousands of times keeps a bounded record", {
+  lines <- c(
+    "for (i in 1:3000) warning('same words')",
+    "for (i in 1:300) warning(paste('row', i))",
+    "for (i in 1:50) message('progress ', i)",
+    "d <- data.frame(x = c('1', 'a', 'b'))",
+    "out <- transform(d, y = vapply(x, function(v) as.numeric(v), 0))"
+  )
+  audit <- pl_run(lines)
+  st <- unname(audit$statements)
+  expect_identical(st[[1L]]$warnings, "same words")
+  expect_equal(st[[1L]]$n_warnings, 3000L)
+  expect_lte(length(st[[2L]]$warnings), 100L)
+  expect_equal(st[[2L]]$n_warnings, 300L)
+  # Messages are the script's own output, and nothing reads them back.
+  expect_null(st[[3L]]$messages)
+  titles <- vapply(Filter(function(f) identical(f$code, "warning"), audit$flags),
+                   `[[`, character(1L), "title")
+  expect_true("1 warning: same words" %in% titles)
+  expect_true(any(grepl("^More than 100 different warnings: row 1$", titles)))
+  expect_identical(pl_named(audit, "out")$warnings, "NAs introduced by coercion")
+
+  # Without their text all warnings look alike, and every one is counted.
+  audit <- pl_run(lines[1:2], values = FALSE)
+  titles <- vapply(Filter(function(f) identical(f$code, "warning"), audit$flags),
+                   `[[`, character(1L), "title")
+  expect_true(any(startsWith(titles, "3000 warnings ")))
+  expect_true(any(startsWith(titles, "300 warnings ")))
+})
+
+test_that("a package attached behind the audit's back announces itself as usual", {
+  skip_on_cran()
+  if (!is.null(asNamespace("tidyaudit")$.__DEVTOOLS__)) skip_if_not_installed("pkgload")
+  # pacman::p_load(), librarian::shelf() and their like call library() from
+  # inside their own namespace, where the audit's stand-in is not seen.
+  attach <- c(
+    "loader <- function(pkg) library(pkg, character.only = TRUE)",
+    "environment(loader) <- asNamespace('stats')",
+    "loader('dplyr')"
+  )
+  plain <- pl_rscript(c(attach, "cat('done\\n')"))
+  audited <- pl_rscript(c(
+    "tidyaudit::audit_on(open = FALSE, quiet = TRUE)",
+    attach,
+    "cat('done\\n')",
+    "kept <- filter(data.frame(x = c(1, NA, 3)), x > 1)",
+    "a <- tidyaudit::audit_off()",
+    "cat('steps:', vapply(a$nodes, function(n) n$op, ''), '\\n')"
+  ))
+  expect_equal(audited$status, 0L)
+  expect_false(any(grepl("tidyaudit:shims", audited$output, fixed = TRUE)))
+  announced <- function(out) out[seq_len(match("done", out))]
+  expect_identical(announced(audited$output), announced(plain$output))
+  expect_true(any(grepl("package:stats", plain$output, fixed = TRUE)))
+  # The verbs of the package are followed from that statement on.
+  expect_true(any(grepl("^steps: .*filter", audited$output)))
+})
+
+test_that("read.table() called directly is checked for what type guessing cost", {
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  csv <- file.path(dir, "z.csv")
+  writeLines(c("zip,v", "00123,1", "04567,2"), csv)
+  audit <- pl_run(c(
+    sprintf("f <- '%s'", csv),
+    "a <- read.table(f, header = TRUE, sep = ',')",
+    "b <- read.table(f, TRUE, ',', row.names = NULL)",
+    "comma <- function() ','",
+    "c <- read.table(f, header = TRUE, sep = comma())",
+    "d <- read.csv(f)"
+  ))
+  lost <- function(name) {
+    vapply(pl_named(audit, name)$diag$lost_zeros, `[[`, character(1L), "column")
+  }
+  expect_identical(lost("a"), "zip")
+  expect_identical(lost("b"), "zip")
+  expect_identical(lost("d"), "zip")
+  # An argument written as a call is not worked out a second time, so that
+  # file is not read again.
+  expect_length(lost("c"), 0L)
+  expect_length(audit$notes, 0L)
+})
+
+test_that("a writer that converts its input as it goes is still seen to write it", {
+  skip_if_not_installed("arrow")
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  out <- function(name) file.path(dir, name)
+  # arrow's writers replace their `x` with a Table before they return.
+  audit <- pl_run(c(
+    "d <- data.frame(id = 1:4, v = c(1, 5, NA, 9))",
+    sprintf("arrow::write_parquet(d, '%s')", out("named.parquet")),
+    sprintf("d |> dplyr::filter(v > 2) |> arrow::write_feather('%s')", out("piped.feather")),
+    # What reaches the writer here is not the table a verb returned.
+    sprintf("arrow::write_parquet(utils::head(dplyr::filter(d, v > 2), 1), '%s')", out("other.parquet")),
+    sprintf("saveRDS(dplyr::filter(d, v > 2)$v, '%s')", out("column.rds")),
+    sprintf("back <- arrow::read_parquet('%s')", out("named.parquet"))
+  ))
+  writes <- Filter(function(io) identical(io$type, "write"), audit$io)
+  expect_equal(vapply(writes, `[[`, character(1L), "op"), c("write_parquet", "write_feather"))
+  expect_equal(vapply(writes, `[[`, numeric(1L), "nrow"), c(4, 2))
+  expect_equal(writes[[1L]]$node, pl_named(audit, "d")$id)
+  expect_equal(audit$nodes[[writes[[2L]]$node]]$op, "filter")
+  # The file read back descends from the table that was written to it.
+  expect_equal(pl_named(audit, "back")$file, writes[[1L]]$file)
+  expect_true(all(file.exists(out(c("named.parquet", "piped.feather", "other.parquet")))))
+})
+
+test_that("a verb reached through a helper is labelled with what it was given", {
+  audit <- pl_run(c(
+    "d <- data.frame(x = c(1, 2, NA, 4), g = c('a', 'b', 'a', 'b'))",
+    "keep <- function(data, ...) dplyr::filter(data, ...)",
+    "through <- function(data, ...) keep(data, ...)",
+    "one <- keep(d, x > 1)",
+    "two <- through(d, x > 1, g == 'a')"
+  ))
+  expect_equal(pl_named(audit, "one")$label, "filter(x > 1)")
+  expect_equal(pl_named(audit, "one")$diag$na_dropped, 1L)
+  expect_equal(pl_named(audit, "two")$label, "filter(x > 1, g == \"a\")")
+})
+
+test_that("an audit that cannot start leaves nothing behind", {
+  on.exit(pl_end(), add = TRUE)
+  local_mocked_bindings(.pl_script_begin = function(...) stop("no script"),
+                        .package = "tidyaudit")
+  expect_error(audit_on(open = FALSE, quiet = TRUE), "no script")
+  expect_true(pl_clean())
+  expect_false("tidyaudit-pipeline" %in% getTaskCallbackNames())
+  expect_error(audit_off(), "No pipeline audit is running")
+})
+
+test_that("the time the audit reports for itself includes putting the result together", {
+  local_mocked_bindings(.pl_flags = function(x) {
+    Sys.sleep(0.3)
+    list()
+  }, .package = "tidyaudit")
+  audit <- pl_run("d <- data.frame(a = 1)")
+  expect_gte(audit$overhead, 0.3)
+  expect_gte(audit$duration, audit$overhead)
+})

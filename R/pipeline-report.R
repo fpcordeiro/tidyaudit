@@ -6,6 +6,10 @@
 
 .pl_result <- function(s) {
   began <- .pl_now()
+  # What was learned of a table after its steps were recorded; see .pl_settle().
+  tryCatch(.pl_settle(s), error = function(e) {
+    .pl_note(s, "bringing the record up to date failed", e)
+  })
   node_ids <- Filter(function(id) !is.null(s$nodes[[id]]),
                      .pl_node_id(seq_len(s$node_seq)))
   nodes <- lapply(node_ids, function(id) {

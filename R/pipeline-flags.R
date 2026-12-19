@@ -1224,8 +1224,9 @@
         sprintf("%d table state%s too large to read every value of. Quartiles, distinct counts and the checks on text values come from an evenly spaced sample of rows, and the counts they give are estimates. Row counts, missing values, ranges and totals are exact.",
                 length(sampled), if (length(sampled) == 1L) " is" else "s are"))
   }
-  # Columns a lazy reader still had on file when a step was recorded are left
-  # for the pipeline to read; see .pl_lazy().
+  # Columns a lazy reader still had on file are left for the pipeline to read,
+  # and so is whatever could hold one; see .pl_lazy(). Listed here are those
+  # the audit never met in memory.
   on_file <- function(n) {
     vapply(n$cols, function(id) identical(profiles[[id]]$kind, "unread"), logical(1L))
   }
@@ -1236,18 +1237,42 @@
   }
   if (length(unread)) {
     add("unread",
-        sprintf("%d table state%s columns that were still on file when the step was recorded: read lazily, and not used by the pipeline up to there. The audit reads a column only once the pipeline has brought it into memory, so nothing is known of the values of those columns at those steps. To have every column examined, read the file with `lazy = FALSE` (readr) or `altrep = FALSE` (vroom).",
+        sprintf("%d table state%s columns the audit did not read. A file read lazily stays on file until the pipeline brings a column into memory, and the audit reads a column only then: reading it sooner would parse values the script may never use, and raise the reader's warning in the script's place. Nothing is known of the values of a column that was still on file whenever the audit met it. In a run that reads lazily the same goes for a column that holds one (a packed table, a list) and for one R keeps in a form that may hold one (text made from numbers by as.character(), a vector that was given attributes or sorted). To have every column examined, read the file with `lazy = FALSE` (readr) or `altrep = FALSE` (vroom).",
                 length(unread), if (length(unread) == 1L) " has" else "s have"),
         vapply(unread, function(n) {
-          cols <- (n$col_names %||% character(length(n$cols)))[on_file(n)]
+          left <- on_file(n)
+          cols <- (n$col_names %||% character(length(n$cols)))[left]
+          why <- vapply(n$cols[left], function(id) {
+            switch(profiles[[id]]$why %||% "file",
+                   held = " (may hold a column on file)",
+                   inside = " (holds a column on file)",
+                   "")
+          }, character(1L))
+          named <- paste0("`", .pl_valid_text(cols), "`", why)
+          if (length(named) > 4L) {
+            named <- c(utils::head(named, 4L), paste0("+", length(named) - 4L, " more"))
+          }
           trimws(sprintf("%s  `%s`: %s", .pl_where(x, n), .pl_node_title(x, n$id),
-                         .pl_cols_text(cols)))
+                         paste(named, collapse = ", ")))
         }, character(1L)))
+  }
+  replaced <- unlist(lapply(visible, function(n) {
+    cols <- vapply(Filter(function(m) isTRUE(m$not_compared), n$diag$modified),
+                   `[[`, character(1L), "column")
+    if (!length(cols)) return(NULL)
+    trimws(sprintf("%s  `%s`: %s", .pl_where(x, n), .pl_node_title(x, n$id),
+                   .pl_cols_text(.pl_valid_text(cols))))
+  }))
+  if (length(replaced)) {
+    add("unread_changes",
+        sprintf("%d step%s a column that was left unread, or put one in its place. The two were not compared cell by cell, so values that went missing in a conversion, and cells that changed, are not counted there. A reader that reads lazily leaves a column on file when it is read value by value, as a conversion reads it: the audit cannot tell that from a column nothing read.",
+                length(replaced), if (length(replaced) == 1L) " replaced" else "s replaced"),
+        replaced)
   }
   unkeyed <- Filter(function(n) length(n$unread_keys) > 0L, visible)
   if (length(unkeyed)) {
     add("unread_keys",
-        sprintf("%d declared key%s not checked: a column of the key was still on file, and checking it means reading it.",
+        sprintf("%d declared key%s not checked: a column of the key was left unread whenever the audit met the table, and checking it means reading it.",
                 length(unkeyed), if (length(unkeyed) == 1L) " was" else "s were"),
         vapply(unkeyed, function(n) {
           trimws(sprintf("%s  `%s`", .pl_where(x, n), .pl_node_title(x, n$id)))

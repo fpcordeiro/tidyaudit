@@ -62,6 +62,25 @@
     invisible(NULL)
   }
   state <- s$say
+  # Tables of earlier statements of which something was learned in this one: a
+  # column that was still on file when they were recorded is in memory now
+  # (see .pl_revisit()). What is found of such a column is said here, of the
+  # earliest table first, as it would have been said then.
+  late <- s$caught_up
+  s$caught_up <- list()
+  late <- late[setdiff(names(late), stmt$nodes)]
+  late <- late[order(as.integer(sub("^n", "", names(late))))]
+  for (id in names(late)) {
+    node <- s$nodes[[id]]
+    if (is.null(node) || !is.null(node$nested_in) || isTRUE(node$abandoned)) next
+    learned <- .pl_valid_text(late[[id]])
+    state$seen <- .pl_rules_columns(x, node, function(node, severity, code, area, title,
+                                                      detail = NULL, columns = NULL,
+                                                      where = NULL) {
+      if (any(columns %in% learned)) add(node, severity, code, area, title, detail, columns, where)
+      invisible(NULL)
+    }, state$seen)
+  }
   for (id in stmt$nodes) {
     state$seen <- .pl_rules_node(x, s$nodes[[id]], add, state$seen)
   }
@@ -115,7 +134,12 @@
   # (a file written twice, a draw without a seed).
   for (k in which(!used)) {
     f <- found[[k]]
-    if (!identical(f$severity, "info")) put(f$severity, f$title)
+    if (identical(f$severity, "info")) next
+    if (f$node %in% names(late)) {
+      put(f$severity, .pl_say_prefix(s$nodes[[f$node]], f$title), s$nodes[[f$node]])
+    } else {
+      put(f$severity, f$title)
+    }
   }
 
   # What this statement did that the audit could not follow.

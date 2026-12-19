@@ -5385,7 +5385,9 @@ test_that("a list is asked about, and the reader's vectors looked for, in a run 
       }
     })
     env$pl_held <- function() {
-      v <- c(4, NA, 6)
+      # A new vector at every call: one written as a constant is the same
+      # vector each time, once R has compiled the function.
+      v <- c(4, NA, 6) + length(reader$held)
       reader$held <- c(reader$held, at(v))
       v
     }
@@ -5454,6 +5456,36 @@ test_that("a list is asked about, and the reader's vectors looked for, in a run 
     expect_true(any(grepl("`held` (may hold a column on file)", gaps[[1L]]$items, fixed = TRUE)),
                 label = name)
   }
+
+  # The script's environment is looked through from the start: the table is
+  # there before the audit begins, and so is the list that holds the reader's
+  # vector. Nothing that is running leads to that environment here but the
+  # audit itself: it is made where it is handed over, and kept nowhere.
+  handed <- function(...) pl_run("a <- dplyr::mutate(d, z = id * 2)", ...)
+  early <- handed(env = local({
+    env <- pl_env()
+    env$d <- data.frame(id = 1:3)
+    env$d$held <- c(1.5, NA, 3)
+    reader$held <- at(env$d$held)
+    env$keep <- list(1, list(inner = c(7, NA)))
+    reader$theirs <- at(env$keep[[2L]]$inner)
+    env
+  }))
+  expect_length(early$notes, 0L)
+  expect_identical(pl_column(early, "a", "held"), left)
+
+  # A search that does not finish has ruled nothing out: the vector is left
+  # alone, and the audit notes why.
+  failed <- testthat::with_mocked_bindings({
+    env <- pl_env()
+    env$d <- data.frame(id = 1:3)
+    env$d$held <- c(1.5, NA, 3)
+    reader$held <- at(env$d$held)
+    reader$theirs <- character()
+    pl_run("a <- dplyr::mutate(d, z = id * 2)", env = env)
+  }, .pl_reader_about = function(...) stop("no"), .package = "tidyaudit")
+  expect_match(failed$notes, "looking for columns still on file did not finish", fixed = TRUE)
+  expect_identical(pl_column(failed, "a", "held"), left)
 
   # A variable that is still a promise, or that runs code when it is read, is
   # passed over: looking evaluates nothing.

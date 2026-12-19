@@ -5563,7 +5563,8 @@ pl_engine <- function() {
 pl_pages <- function(audit, nodes = character()) {
   report <- tempfile(fileext = ".html")
   file <- tempfile(fileext = ".js")
-  on.exit(unlink(c(report, file)), add = TRUE)
+  said <- tempfile(fileext = ".txt")
+  on.exit(unlink(c(report, file, said)), add = TRUE)
   audit_export(audit, report)
   page <- paste(readLines(report, warn = FALSE, encoding = "UTF-8"), collapse = "\n")
   cut <- function(open, close) {
@@ -5610,10 +5611,14 @@ pl_pages <- function(audit, nodes = character()) {
     "(typeof print === 'function' ? print : console.log)(__text);"
   )
   writeLines(enc2utf8(driver), file, useBytes = TRUE)
-  out <- suppressWarnings(system2(pl_engine(), shQuote(file), stdout = TRUE, stderr = TRUE))
+  # What the engine has to say for itself is kept apart from what the page said.
+  out <- suppressWarnings(system2(pl_engine(), shQuote(file), stdout = TRUE, stderr = said))
   pages <- tryCatch(jsonlite::fromJSON(paste(out, collapse = "\n"), simplifyVector = FALSE),
                     error = function(e) NULL)
-  if (is.null(pages)) stop("the report's script failed: ", paste(utils::head(out, 5L), collapse = " "))
+  if (is.null(pages)) {
+    why <- c(utils::head(out, 3L), if (file.exists(said)) utils::head(readLines(said, warn = FALSE), 5L))
+    stop("the report's script failed: ", paste(why, collapse = " "))
+  }
   pages
 }
 

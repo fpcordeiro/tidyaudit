@@ -6,6 +6,8 @@
 
 .pl_result <- function(s) {
   began <- .pl_now()
+  # Nothing of the script's is kept past the run (see .pl_reader_about()).
+  s$looked <- NULL
   # What was learned of a table after its steps were recorded; see .pl_settle().
   tryCatch(.pl_settle(s), error = function(e) {
     .pl_note(s, "bringing the record up to date failed", e)
@@ -99,15 +101,17 @@
   }
   result$flags <- guard("flag rules", .pl_flags(result), list())
   if (!is.null(result$drift)) {
-    marked <- guard("comparison of flags", .pl_mark_new(result$flags, s$baseline))
+    marked <- guard("comparison of flags", .pl_mark_new(result, s$baseline))
     if (!is.null(marked)) {
       result$flags <- marked$flags
       result$drift$resolved <- marked$resolved
+      result$drift$unconfirmed <- marked$unconfirmed
     }
     result$drift$flags <- NULL
   }
   result$outputs <- guard("output summary", .pl_outputs(result), list())
   result$examined <- guard("area summary", .pl_examined(result), list())
+  result$partial <- guard("area summary", .pl_partial(result), list())
   result$coverage <- guard("coverage summary", .pl_coverage(result), list())
   # Putting the result together is part of the run, and of what the audit
   # cost: on a long pipeline it is most of it.
@@ -296,6 +300,8 @@ print.pipeline_audit <- function(x, n = 12L, ...) {
     flags = unname(x$flags),
     areas = lapply(.pl_areas, function(a) {
       a$examined <- x$examined[[a$id]]
+      # What the area could not look at: a column was left unread.
+      a$partial <- x$partial[[a$id]]
       a
     }),
     coverage = x$coverage,

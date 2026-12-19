@@ -147,6 +147,7 @@
   if (any(left_x) || any(left_y)) {
     diag$note <- "A key column is still on file, read lazily, or may hold a column that is; match rates are not computed."
     diag$why <- "a key column is still on file, read lazily, or may hold a column that is"
+    diag$on_file <- TRUE
     return(diag)
   }
 
@@ -417,12 +418,16 @@
     diag$sorted <- identical(parent$class, "arrange")
     # Dropping an exact copy loses nothing. Only rows that differ from the
     # one kept make the choice matter.
-    # It takes every value of every column: not while one is still on file.
-    if (diag$keep_all && as.double(nrow(x)) * ncol(x) <= s$opts$dup_cells &&
-        !any(.pl_unread(x))) {
-      exact <- tryCatch(nrow(x) - nrow(dplyr::distinct(dplyr::ungroup(x))),
-                        error = function(e) NULL)
-      if (!is.null(exact)) diag$conflicting <- max(0L, diag$dropped - exact)
+    # It takes every value of every column: not while one is still on file,
+    # and then nothing is said of how the rows differ.
+    if (diag$keep_all && as.double(nrow(x)) * ncol(x) <= s$opts$dup_cells) {
+      if (any(.pl_unread(x))) {
+        diag$on_file <- TRUE
+      } else {
+        exact <- tryCatch(nrow(x) - nrow(dplyr::distinct(dplyr::ungroup(x))),
+                          error = function(e) NULL)
+        if (!is.null(exact)) diag$conflicting <- max(0L, diag$dropped - exact)
+      }
     }
   }
   if (identical(spec$class, "drop_na") && diag$dropped > 0L) {
@@ -676,7 +681,9 @@
       } else {
         nrow(get("problems", asNamespace("readr"))(value))
       }
-    }, error = function(e) 0L)
+      # A reader that could not be asked has not said there are none. (NA, so
+      # that the field is there: `$problems` would find `problems_so_far`.)
+    }, error = function(e) NA_integer_)
     if (so_far) {
       diag$problems_so_far <- TRUE
       # Kept to ask the reader again later; see .pl_recount_problems().

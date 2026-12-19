@@ -52,6 +52,9 @@
 # TRUE once the audit that is running has met a column of a lazy reader's:
 # from then on it reads no vector that could hold one (see .pl_lazy()).
 .pl$lazy_met <- FALSE
+# The vectors that may hold a column on file which that audit has looked into
+# and read as they always were, by address (see .pl_opaque_met()).
+.pl$cleared <- NULL
 
 .pl_shim_name <- "tidyaudit:shims"
 

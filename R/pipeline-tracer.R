@@ -70,6 +70,9 @@
   # Steps of earlier statements whose columns were examined only now, for the
   # console (see .pl_caught_up()): by node, the names of those columns.
   s$caught_up  <- list()
+  # Long lists among the variables that were looked through for a column on
+  # file and held none (see .pl_reader_about()): by the name of the variable.
+  s$looked     <- list()
   # Calls that returned a table which is not a data frame (a database query,
   # an arrow or dtplyr object), and statements during which something masked
   # the shims: both are gaps the report has to own up to.
@@ -290,7 +293,10 @@
     if (is.symbol(e)) return(e)
     if (is.function(e)) return(quote(`<function>`))
     if (is.data.frame(e)) return(quote(`<data>`))
-    if (is.atomic(e) && is.null(attributes(e))) {
+    # A value put into the call that R or a reader keeps in some other form
+    # than its values may be a column still on file (see .pl_lazy()): it is
+    # not read to be shown.
+    if (is.atomic(e) && is.null(attributes(e)) && !.pl_kept_apart(e)) {
       if (is.null(literals)) {
         if (length(e) <= 6L) return(e)
       } else if (length(e) == 1L &&
@@ -894,25 +900,30 @@
 # so in what vroom_str() prints. `vroom_str_()`, which that function calls for
 # each column, returns the same text without printing it, some twenty times
 # faster for a wide table, and is asked when it is there. Neither reads a
-# value.
+# value. A vector of the reader's that is on file is left alone wherever it
+# is, and whatever the run has met before: as a column, as a column of a
+# packed table, which is looked into here, or anywhere in a list (see
+# .pl_holds_unread()).
 #
-# A column on file does not have to be a column of the reader's any more. R
+# A column on file does not have to be a vector of the reader's any more. R
 # keeps some of its own vectors in a form that holds another vector and reads
 # it only when asked: the text as.character() makes of numbers, and the copy
 # it makes when attributes are set on a vector that is shared. Made from a
 # column on file, they are a column on file. What such a vector holds cannot
-# be seen from R, so in a run that has met a column of the reader's every one
-# of them is left alone, and so is any vector in a form the audit does not
-# know to hold nothing. In a run that has met none they are read as they
-# always were. A column on file can also sit inside a column: in a packed
-# table, which is looked into here, or in a list (see .pl_holds_unread()).
+# be seen from R. So the first time one turns up, the reader's vectors are
+# looked for wherever the script could have one (see .pl_look_for_reader()).
+# In a run where there is one, met in a table or found then, every such
+# vector is left alone, and so is any vector in a form the audit does not
+# know to hold nothing. In a run where there is none they are read as they
+# always were.
 #
 # NULL when no column is the reader's or is left alone, which is nearly
 # always. Otherwise, for each column: `unread` is TRUE when it is left alone,
 # `why` says what it is ("file": still on file, "held": in a form that may
 # hold such a column, "inside": a table with such a column in it), and `guard`
 # holds what stands in for its first and last value (see .pl_col_guard()).
-.pl_lazy <- function(df) {
+# `addr` is the address of each column, when the caller has them.
+.pl_lazy <- function(df, addr = NULL) {
   n <- length(df)
   if (!n) return(NULL)
   # Without the reader's package there is no column of the reader's.
@@ -930,19 +941,33 @@
   altrep <- startsWith(said, "altrep:true")
   if (!packed && !any(altrep)) return(NULL)
   theirs <- altrep & startsWith(said, .pl_theirs)
+  # And of those, few are the reader's or could hold one: a sequence is
+  # neither, in any table.
+  opaque <- altrep & !theirs & !.pl_holds_none(said)
+  if (!packed && !any(theirs) && !any(opaque)) return(NULL)
+  if (any(theirs)) .pl$lazy_met <- TRUE
+  if (any(opaque) && !isTRUE(.pl$lazy_met)) {
+    .pl_opaque_met(if (is.null(addr)) {
+      vapply(which(opaque), function(j) rlang::obj_address(.subset2(df, j)), character(1L))
+    } else {
+      addr[opaque]
+    }, df)
+    # Read as they always were, which is all there is to say of most tables.
+    if (!packed && !any(theirs) && !isTRUE(.pl$lazy_met)) return(NULL)
+  }
   met <- isTRUE(.pl$lazy_met)
-  # And of those, few are the reader's: a sequence is one, in any table.
-  if (!packed && !met && !any(theirs)) return(NULL)
-  why <- .pl_why_unread(said, altrep, theirs)
+  why <- character(n)
+  why[theirs & grepl("materialized:false", said, fixed = TRUE)] <- "file"
+  if (met) why[opaque] <- "held"
   if (packed) {
     for (j in seq_len(n)) {
       col <- .subset2(df, j)
       if (is.data.frame(col) && any(.pl_lazy(col)$unread)) why[[j]] <- "inside"
     }
+    # The first column of the reader's a run meets changes what is made of
+    # the columns looked at before it, in this table too.
+    if (!met && isTRUE(.pl$lazy_met)) return(.pl_lazy(df, addr))
   }
-  # The first column of the reader's a run meets changes what is made of the
-  # columns looked at before it, in this table too.
-  if (!met && isTRUE(.pl$lazy_met)) return(.pl_lazy(df))
   unread <- nzchar(why)
   stands_in <- (unread | theirs) & altrep
   if (!any(unread) && !any(stands_in)) return(NULL)
@@ -957,28 +982,6 @@
   list(unread = unread, why = why, guard = guard)
 }
 
-# What the reader said of each vector, made into why it is left alone: "" for
-# one that is read. Meeting a vector of the reader's is remembered for the
-# rest of the run.
-.pl_why_unread <- function(said, altrep = startsWith(said, "altrep:true"),
-                           theirs = altrep & startsWith(said, .pl_theirs)) {
-  why <- character(length(said))
-  if (!any(altrep)) return(why)
-  if (any(theirs)) {
-    .pl$lazy_met <- TRUE
-    why[theirs & grepl("materialized:false", said, fixed = TRUE)] <- "file"
-  }
-  if (isTRUE(.pl$lazy_met)) {
-    other <- altrep & !theirs
-    if (any(other)) {
-      holds_nothing <- startsWith(said, .pl_holds_nothing[[1L]]) |
-        startsWith(said, .pl_holds_nothing[[2L]]) | startsWith(said, .pl_holds_nothing[[3L]])
-      why[other & !holds_nothing] <- "held"
-    }
-  }
-  why
-}
-
 # How what the reader says of a vector of its own begins.
 .pl_theirs <- "altrep:true\ttype:vroom::"
 
@@ -987,25 +990,282 @@
 .pl_holds_nothing <- c("altrep:true\ttype:base::compact_", "altrep:true\ttype:base::mmap_",
                        "altrep:true\ttype:arrow::")
 
+# TRUE where what the reader said is of such a form.
+.pl_holds_none <- function(said) {
+  startsWith(said, .pl_holds_nothing[[1L]]) | startsWith(said, .pl_holds_nothing[[2L]]) |
+    startsWith(said, .pl_holds_nothing[[3L]])
+}
+
 # What a guard that read nothing begins with: no hash and no class does.
 .pl_unread_guard <- "\001"
 
+# TRUE for a vector that R or a reader keeps in a form that is, or may hold, a
+# column on file. For where a value is only shown, and can as well not be.
+.pl_kept_apart <- function(x) {
+  ask <- .pl_ask_reader()
+  if (is.null(ask) || !is.atomic(x) || is.null(x)) return(FALSE)
+  if (!is.object(x) && length(x) > .Machine$integer.max) return(TRUE)
+  said <- ask(x)
+  startsWith(said, "altrep:true") && !.pl_holds_none(said)
+}
+
+# What the reader says of each element of the list `x` that is a vector, and
+# what kind of thing each element is. A list is asked all at once: there may
+# be a great many of them.
+.pl_ask_all <- function(x, ask) {
+  # Without its class, so that nothing of the list's own is called on it.
+  x <- unclass(x)
+  types <- vapply(x, typeof, character(1L), USE.NAMES = FALSE)
+  vectors <- types %in% .pl_vector_types
+  said <- if (any(vectors)) vapply(x[vectors], ask, character(1L), USE.NAMES = FALSE)
+  list(x = x, types = types, said = said)
+}
+
+# The reader cannot measure a vector of more than 2^31 values, and fails when
+# asked about one. Nothing it reads is that long. `ask` as it is fails there,
+# and the whole of what was being looked through is asked again with this.
+.pl_ask_with_care <- function(ask) {
+  function(v) if (!is.object(v) && length(v) > .Machine$integer.max) "" else ask(v)
+}
+
+.pl_vector_types <- c("logical", "integer", "double", "complex", "character", "raw")
+.pl_list_types <- c("list", "pairlist")
+
 # TRUE when reading `x` could read a column still on file: `x` is one, or is
 # in a form that may hold one, or is a list or a table with one somewhere in
-# it. Every element of a list is asked, so this is for the moment before a
-# column would be read, not for every look at a table, and only in a run that
-# has met a column of the reader's.
+# it. Every element of a list is asked, whatever the run has met before, so
+# this is for the moment before a column would be read, not for every look at
+# a table.
 .pl_holds_unread <- function(x) {
   ask <- .pl_ask_reader()
   if (is.null(ask)) return(FALSE)
-  inside <- function(x) {
-    if (is.atomic(x)) return(nzchar(.pl_why_unread(ask(x))))
-    if (is.list(x)) {
-      for (el in x) if (inside(el)) return(TRUE)
+  opaque <- FALSE
+  # What the reader said of some vectors: TRUE when one of them is left alone.
+  left <- function(said) {
+    said <- said[startsWith(said, "altrep:true")]
+    if (!length(said)) return(FALSE)
+    theirs <- startsWith(said, .pl_theirs)
+    if (any(theirs)) {
+      .pl$lazy_met <- TRUE
+      if (any(grepl("materialized:false", said[theirs], fixed = TRUE))) return(TRUE)
+    }
+    if (!any(!theirs & !.pl_holds_none(said))) return(FALSE)
+    opaque <<- TRUE
+    isTRUE(.pl$lazy_met)
+  }
+  inside <- function(x, ask) {
+    if (!is.list(x)) x <- list(x)
+    all <- .pl_ask_all(x, ask)
+    if (!is.null(all$said) && left(all$said)) return(TRUE)
+    for (el in all$x[all$types %in% .pl_list_types]) if (inside(el, ask)) return(TRUE)
+    FALSE
+  }
+  found <- tryCatch(inside(x, ask), error = function(e) inside(x, .pl_ask_with_care(ask)))
+  if (found) return(TRUE)
+  if (!opaque) return(FALSE)
+  # A vector that may hold another was passed over while the run had met no
+  # column of the reader's. It has since, further on in this list, or does
+  # when the reader's vectors are looked for.
+  if (!isTRUE(.pl$lazy_met)) .pl_opaque_met(rlang::obj_address(x), x)
+  isTRUE(.pl$lazy_met)
+}
+
+# A vector in a form that may hold another has turned up in a run that has met
+# no column of the reader's. Before it is read as it always was, the reader's
+# vectors are looked for (see .pl_look_for_reader()). Looking takes a while,
+# so each such vector is looked into once: what it holds was settled when it
+# was made, and a vector of the reader's it could hold was there by then.
+# `addr` is where they are, or the list they were found in, and `at` the table
+# or list at hand. A table is asked this every time it is looked at, so it is
+# asked plainly.
+.pl_opaque_met <- function(addr, at) {
+  cleared <- .pl$cleared
+  if (is.null(cleared)) cleared <- .pl$cleared <- new.env(hash = TRUE, parent = emptyenv())
+  known <- TRUE
+  for (a in addr) {
+    if (!exists(a, envir = cleared, inherits = FALSE)) {
+      known <- FALSE
+      break
+    }
+  }
+  if (known) return(invisible(NULL))
+  if (.pl_look_for_reader(at)) return(invisible(NULL))
+  for (a in addr) assign(a, TRUE, envir = cleared)
+  invisible(NULL)
+}
+
+# Look for a vector of the reader's wherever the script could have one: in
+# the table or list at hand (`at`), in every variable of the environment the
+# audit runs in and of every function that is running, in the tables and
+# lists those hold, at any depth, and in the environments they hold, a few
+# levels down. Finding one makes this a run that reads lazily, in which no
+# vector that may hold a column on file is read. Asking reads nothing, and
+# nothing is evaluated: a variable that is still a promise, or that runs code
+# when it is read, is passed over.
+#
+# This is as far as R lets the audit see. A vector of the reader's that is in
+# no variable, such as the result of a call the audit does not follow, used
+# inside the expression that wraps it, is not found. TRUE when one was found,
+# or when the search failed or was given up: what cannot be ruled out is
+# taken to be there, and the audit notes why.
+.pl_look_for_reader <- function(at = NULL) {
+  if (isTRUE(.pl$lazy_met)) return(TRUE)
+  s <- .pl$session
+  frames <- sys.frames()
+  # The audit's own functions hold its record of the run, which grows with
+  # the run and has nothing of the script's but what is at hand.
+  ns <- topenv()
+  own <- vapply(seq_along(frames), function(i) {
+    env <- environment(sys.function(i))
+    !is.null(env) && identical(topenv(env), ns)
+  }, logical(1L))
+  ask <- .pl_ask_reader()
+  found <- tryCatch(
+    tryCatch(.pl_reader_about(s, frames, own, at, ask),
+             error = function(e) .pl_reader_about(s, frames, own, at, .pl_ask_with_care(ask))),
+    error = function(e) {
+      if (!is.null(s)) .pl_note(s, "looking for columns still on file did not finish", e)
+      TRUE
+    }
+  )
+  if (found) .pl$lazy_met <- TRUE
+  found
+}
+
+# How many vectors are asked before a search is given up.
+.pl_look_limit <- 5e6
+
+# A table, or a list of this many elements or more, that was looked through
+# is kept, so that it is not looked through again (see .pl_reader_about()).
+.pl_keep_from <- 256L
+
+# `s` is the session, whose environment is looked through, `frames` those of
+# the functions that are running, `own` which of them are the audit's, `at`
+# what is at hand, and `ask` how the reader is asked.
+#
+# The tables among the variables, and a long list, take a while to look
+# through, and would be looked through again at every search. So one that
+# held nothing of the reader's is kept by the session (`s$looked`, by the name
+# of its variable). While the audit holds it, R cannot change it in place: the
+# script changing it makes a new table or list, which is a new object, and is
+# looked through. So a variable that still holds the very object that was kept
+# holds what was looked through, and its address is not that of another
+# object that took its place. One with an environment or a function in it is
+# not kept: those do change in place. Nothing kept is a table read lazily, or
+# there would be no search. .pl_release_lists() drops what is kept once its
+# variable holds something else, so that nothing the script has done with is
+# kept from R past the statement that ran.
+.pl_reader_about <- function(s, frames, own, at, ask) {
+  if (is.null(ask)) return(FALSE)
+  seen <- new.env(hash = TRUE, parent = emptyenv())
+  first_time <- function(x) {
+    key <- rlang::obj_address(x)
+    if (exists(key, envir = seen, inherits = FALSE)) return(FALSE)
+    assign(key, TRUE, envir = seen)
+    TRUE
+  }
+  # Not to be looked through, from wherever they are reached.
+  for (mine in c(list(s, .pl), frames[own])) if (is.environment(mine)) first_time(mine)
+  asked <- 0
+  changeable <- FALSE
+  # `x` is a list. `depth` counts the environments it was reached through.
+  walk <- function(x, depth) {
+    all <- .pl_ask_all(x, ask)
+    asked <<- asked + length(all$said)
+    if (asked > .pl_look_limit) stop("too much to look through")
+    if (length(all$said) && any(startsWith(all$said, .pl_theirs))) return(TRUE)
+    types <- all$types
+    for (el in all$x[types %in% .pl_list_types]) {
+      # The same table is held by many variables and frames.
+      if (first_time(el) && walk(el, depth)) return(TRUE)
+    }
+    for (el in all$x[types == "closure"]) {
+      changeable <<- TRUE
+      if (within(environment(el), depth + 1L)) return(TRUE)
+    }
+    for (el in all$x[types == "environment"]) {
+      changeable <<- TRUE
+      if (within(el, depth + 1L)) return(TRUE)
     }
     FALSE
   }
-  inside(x)
+  # The ordinary variables of an environment, by name. Where a variable
+  # cannot be told from a promise or from one that runs code, none is read.
+  variables <- function(env) {
+    nms <- ls(env, all.names = TRUE, sorted = FALSE)
+    if (!length(nms)) return(list())
+    plain <- !rlang::env_binding_are_lazy(env, nms) & !rlang::env_binding_are_active(env, nms)
+    nms <- nms[plain]
+    # All at once, which fails where a function has an argument it was not
+    # given: that one has no value to look at, and the rest are had one by one.
+    tryCatch(mget(nms, envir = env, inherits = FALSE), error = function(e) {
+      values <- lapply(nms, function(nm) {
+        tryCatch(get0(nm, envir = env, inherits = FALSE), error = function(e) NULL)
+      })
+      names(values) <- nms
+      values
+    })
+  }
+  within <- function(env, depth) {
+    # A package has no data of the script's.
+    if (depth > 3L || is.null(env) || isNamespace(env) || identical(env, baseenv()) ||
+        identical(env, emptyenv()) || !is.null(attr(env, "name", exact = TRUE))) return(FALSE)
+    if (!first_time(env)) return(FALSE)
+    walk(variables(env), depth)
+  }
+  if (!is.null(at) && walk(list(at), 0L)) return(TRUE)
+  env <- s$env
+  if (is.environment(env) && first_time(env)) {
+    values <- variables(env)
+    long <- vapply(values, function(v) {
+      is.data.frame(v) || (is.list(v) && !is.object(v) && length(v) >= .pl_keep_from)
+    }, logical(1L))
+    looked <- s$looked
+    for (i in which(long)) {
+      v <- values[[i]]
+      nm <- names(values)[[i]]
+      kept <- looked[[nm]]
+      if (!is.null(kept) && identical(rlang::obj_address(kept), rlang::obj_address(v))) {
+        first_time(v)
+        next
+      }
+      changeable <- FALSE
+      if (first_time(v) && walk(v, 0L)) return(TRUE)
+      looked[nm] <- list(if (!changeable) v)
+    }
+    s$looked <- looked
+    if (walk(values[!long], 0L)) return(TRUE)
+  }
+  for (frame in frames[!own]) {
+    if (is.environment(frame) && within(frame, 0L)) return(TRUE)
+  }
+  FALSE
+}
+
+# Drop what a search kept (see .pl_reader_about()) whose variable is gone or
+# holds something else by now: at the end of every statement.
+.pl_release_lists <- function(s) {
+  looked <- s$looked
+  if (!length(looked)) return(invisible(NULL))
+  env <- s$env
+  nms <- names(looked)
+  here <- nms %in% ls(env, all.names = TRUE, sorted = FALSE)
+  keep <- logical(length(nms))
+  if (any(here)) {
+    # Read only where reading runs nothing.
+    plain <- tryCatch(
+      !rlang::env_binding_are_lazy(env, nms[here]) & !rlang::env_binding_are_active(env, nms[here]),
+      error = function(e) logical(sum(here))
+    )
+    for (i in which(here)[plain]) {
+      kept <- looked[[i]]
+      keep[[i]] <- !is.null(kept) &&
+        identical(rlang::obj_address(get0(nms[[i]], envir = env, inherits = FALSE)),
+                  rlang::obj_address(kept))
+    }
+  }
+  if (!all(keep)) s$looked <- looked[keep]
+  invisible(NULL)
 }
 
 # How the reader is asked about one column: looked up once for the namespace
@@ -1036,11 +1296,17 @@
 .pl_unread <- function(df) {
   lazy <- .pl_lazy(df)
   out <- if (is.null(lazy)) logical(length(df)) else lazy$unread
-  if (isTRUE(.pl$lazy_met)) {
-    for (j in which(!out)) {
-      col <- .subset2(df, j)
-      if (is.list(col) && .pl_holds_unread(col)) out[[j]] <- TRUE
-    }
+  # Without the reader's package there is nothing to ask of a list.
+  if (is.null(.pl_ask_reader())) return(out)
+  for (j in which(!out)) {
+    col <- .subset2(df, j)
+    if (is.list(col) && .pl_holds_unread(col)) out[[j]] <- TRUE
+  }
+  # A list that held the first vector of the reader's this run has met changes
+  # what is made of the columns asked before it.
+  if (is.null(lazy) && isTRUE(.pl$lazy_met)) {
+    lazy <- .pl_lazy(df)
+    if (!is.null(lazy)) out <- out | lazy$unread
   }
   out
 }
@@ -1074,11 +1340,12 @@
 
 .pl_fp <- function(value) {
   n <- nrow(value)
-  lazy <- .pl_lazy(value)
+  col_addr <- .pl_col_addr(value)
+  lazy <- .pl_lazy(value, col_addr)
   list(
     addr      = rlang::obj_address(value),
     nrow      = n,
-    col_addr  = .pl_col_addr(value),
+    col_addr  = col_addr,
     col_guard = .pl_col_guard(value, n, lazy$guard),
     # TRUE for each column that is left alone, and why. NULL when every one
     # can be read.
@@ -1140,7 +1407,6 @@
   # list is asked again every time, since `fp` does not say what is in it.
   if (isTRUE(node$lazy) &&
       !(exists(id, envir = s$left, inherits = FALSE) && identical(fp$unread, s$left[[id]]))) {
-    met <- isTRUE(.pl$lazy_met)
     left <- FALSE
     deep <- FALSE
     for (j in seq_along(node$cols)) {
@@ -1151,7 +1417,7 @@
         left <- TRUE
         next
       }
-      if (met && is.list(col) && .pl_holds_unread(col)) {
+      if (is.list(col) && .pl_holds_unread(col)) {
         left <- TRUE
         deep <- TRUE
         next
@@ -1619,6 +1885,7 @@
                             logical(1L))]
   }
 
+  .pl_release_lists(s)
   live <- character()
   for (nm in .pl_env_names(env)) {
     value <- get0(nm, envir = env, inherits = FALSE)

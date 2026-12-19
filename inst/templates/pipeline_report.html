@@ -136,6 +136,7 @@ aside.open { width: min(480px, 46vw); }
 .area .at { font-weight: 600; font-size: 13px; display: block; }
 .area .ae { display: block; color: var(--ink-2); font-size: 12px; margin-top: 2px; }
 .area .as { margin-top: 7px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--ink-2); }
+.area .partial { flex-basis: 100%; }
 .area.off { cursor: default; opacity: .75; }
 
 /* Findings grouped by step */
@@ -666,7 +667,7 @@ function flagMini(f) {
   return '<div class="flag-mini ' + f.severity + '">' + sevDot(f.severity) + '<div><div class="t">' + rich(f.title) + ruleTag(f) + '</div>' +
     (f.detail ? '<div class="dt">' + rich(f.detail) + '</div>' : '') + '</div></div>';
 }
-function ruleTag(f) { var a = AREA[f.area]; return (a ? '<span class="atag" title="' + esc(a.checks) + '">' + esc(a.title) + '</span>' : '') + (f['new'] ? '<span class="atag new" title="Not present in the earlier run">new</span>' : ''); }
+function ruleTag(f) { var a = AREA[f.area]; return (a ? '<span class="atag" title="' + esc(a.checks) + '">' + esc(a.title) + '</span>' : '') + (f['new'] ? '<span class="atag new" title="Not present in the earlier run">new</span>' : (f.unchecked ? '<span class="atag" title="The earlier run did not read what this finding is about, so it is not known to be new">not checked before</span>' : '')); }
 function codeBlock(n) {
   var st = S[n.stmt];
   if (!st || !st.code) return '';
@@ -717,7 +718,7 @@ function diagHtml(n) {
   } else if (n.cls === 'summarise') {
     h += kv([['Rows', fInt(d.n_in) + ' → ' + fInt(d.n_out) + ' group' + (d.n_out === 1 ? '' : 's')], ['Grouped by', d.keys_unknown ? 'could not be read from the call' : (A(d.keys).length ? codeList(d.keys) : 'nothing (one row)')]]);
   } else if (n.cls === 'read') {
-    h += kv([['Column types', d.types_declared === true ? 'declared in the call' : d.types_declared === false ? 'guessed by the parser' : null], ['Parsing problems', d.problems != null ? fInt(d.problems) : null]]);
+    h += kv([['Column types', d.types_declared === true ? 'declared in the call' : d.types_declared === false ? 'guessed by the parser' : null], ['Parsing problems', d.problems == null ? null : (d.problems_so_far ? (d.problems ? 'at least ' + fInt(d.problems) : 'none met yet') + ' <span class="muted">\u00b7 read lazily: what is still on file has not been parsed</span>' : fInt(d.problems))]]);
   } else if (n.cls === 'bind') {
     h += kv([['Inputs', d.unread ? fInt(d.n_inputs) + ' argument' + (d.n_inputs === 1 ? '' : 's') + ', ' + fInt(d.unread) + ' of which could not be followed' : fInt(d.n_inputs) + ' tables (' + A(d.rows).map(fInt).join(' + ') + ' rows)'],
       ['Rows from inputs that were not followed', d.unaccounted ? fInt(d.unaccounted) : null]]);
@@ -729,7 +730,12 @@ function diagHtml(n) {
   }
   if (A(d.modified).length) {
     h += '<table class="t" style="margin-top:8px"><tr><th>Changed column</th><th class="num">Values changed</th><th class="num">Became NA</th><th class="num">NA filled</th></tr>';
-    A(d.modified).forEach(function (m) { h += '<tr><td><code>' + esc(m.column) + '</code></td><td class="num">' + (m.n_changed == null ? '–' : fInt(m.n_changed)) + '</td><td class="num">' + fInt(m.na_new || 0) + '</td><td class="num">' + fInt(m.na_filled || 0) + '</td></tr>'; });
+    // A count that was not taken is not a count of none: a column left
+    // unread was not compared, and one that is not a plain vector has no
+    // cells to compare.
+    A(d.modified).forEach(function (m) {
+      h += '<tr><td><code>' + esc(m.column) + '</code></td>' + (m.not_compared ? '<td class="num muted" colspan="3" title="A column that was left unread is not read to be compared">not compared: a column was not read</td>' : '<td class="num">' + fInt(m.n_changed) + '</td><td class="num">' + fInt(m.na_new) + '</td><td class="num">' + fInt(m.na_filled) + '</td>') + '</tr>';
+    });
     h += '</table>';
   }
   return h ? '<div class="sec"><h3>What this step did</h3>' + h + '</div>' : '';
@@ -755,7 +761,7 @@ function topLabel(v) { return v == null ? '(missing)' : (v === '' ? '(empty)' : 
 function colSummary(p) {
   // A column the audit did not read: a lazy reader still had it on file, or
   // it could hold one that was.
-  if (p.kind === 'unread') return '<span class="muted">' + (p.why === 'held' ? 'not read: it may hold a column still on file' : (p.why === 'inside' ? 'not read: it holds a column still on file' : 'still on file: read lazily, not yet used')) + '</span>';
+  if (p.kind === 'unread') return '<span class="muted">' + (p.why === 'held' ? 'not read: it may hold a column still on file' : (p.why === 'inside' ? 'not read: it holds a column still on file' : 'still on file: read lazily, and not in memory when the audit met it')) + '</span>';
   if (!p) return '';
   if (p.kind === 'num') {
     if (p.min == null) return '<span class="muted">' + (meta.values === false ? 'values not recorded' : 'all missing') + '</span>';
@@ -807,7 +813,7 @@ function columnsTable(n) {
     var tag = added.indexOf(name) >= 0 ? '<span class="tag new">new</span>' : (modified.indexOf(name) >= 0 && (n.cls === 'mutate' || n.cls === 'fill' || n.cls === 'modify') ? '<span class="tag new">changed</span>' : '');
     var key = p.unique ? '<span class="tag" title="Every row has a different value and none is missing">unique</span>' : '';
     h += '<tr class="click" data-col="' + n.id + ':' + j + '"><td><code>' + esc(name) + '</code>' + tag + key + '</td><td class="muted">' + esc(p.type || '') + '</td>' +
-      '<td class="num">' + (p.kind === 'unread' ? '' : (p.n_na ? fInt(p.n_na) + ' <span class="muted">(' + fPct(n.nrow ? p.n_na / n.nrow : 0, 0) + ')</span>' : '<span class="muted">0</span>')) + '</td>' +
+      '<td class="num">' + (p.kind === 'unread' ? '' : (p.n_na == null ? '<span class="muted" title="Could not be counted">\u2013</span>' : (p.n_na ? fInt(p.n_na) + ' <span class="muted">(' + fPct(n.nrow ? p.n_na / n.nrow : 0, 0) + ')</span>' : '<span class="muted">0</span>'))) + '</td>' +
       '<td class="num">' + (p.n_distinct == null ? '' : fInt(p.n_distinct) + (p.approx ? '~' : '')) + '</td><td>' + colSummary(p) + '</td></tr>';
   });
   return h + '</table>';
@@ -820,7 +826,14 @@ function stateFacts(n) {
     var why = A(k.absent).length ? 'column missing: ' + codeList(k.absent) : (k.valid ? 'identifies every row' : [k.duplicates ? fInt(k.duplicates) + ' repeated value' + (k.duplicates === 1 ? '' : 's') : '', A(k.missing).length ? 'missing values in ' + codeList(k.missing) : ''].filter(Boolean).join(', '));
     rows.push(['Declared key' + (keyed.length > 1 && k.name ? ' of <code>' + esc(k.name) + '</code>' : ''), codeList(k.columns) + ' \u00b7 ' + (k.valid ? '<span class="sev" style="color:var(--good-ink)"><span class="dot ok">\u2713</span>' + why + '</span>' : '<span class="sev high">' + sevDot('high') + why + '</span>')]);
   });
+  // A key that was not checked, or rows that were not counted, because a
+  // column was left unread: said, where a verdict would stand.
+  A(n.unread_keys).forEach(function (nm) {
+    var cols = (D.keys || {})[nm];
+    rows.push(['Declared key' + (nm !== n.name ? ' of <code>' + esc(nm) + '</code>' : ''), (cols ? codeList(cols) + ' \u00b7 ' : '') + '<span class="muted">not checked: a column of the key was not read</span>']);
+  });
   if (n.dup_rows != null) rows.push(['Repeated rows', n.dup_rows ? fInt(n.dup_rows) + ' (' + fPct(n.dup_rows / n.nrow) + ')' : 'none']);
+  else if (n.rows_unread) rows.push(['Repeated rows', '<span class="muted">not counted: a column was not read</span>']);
   if (state.track) {
     var v = total(n, state.track), w = p ? total(p, state.track) : null;
     if (v != null) rows.push(['Total of <code>' + esc(state.track) + '</code>', fNum(v) + (w != null && w !== v ? ' <span class="muted">(was ' + fNum(w) + ', ' + (v > w ? '+' : '\u2212') + fNum(Math.abs(v - w)) + ')</span>' : '')]);
@@ -939,7 +952,10 @@ function renderOverview() {
   A(D.areas).forEach(function (a) {
     var fl = flags.filter(function (f) { return f.area === a.id; });
     var off = a.id === 'drift' && !D.drift;
-    var status = off ? 'not compared' : (fl.length ? sevChips(sevCounts(fl), true) : '<span class="sev" style="color:var(--good-ink)"><span class="dot ok">✓</span>nothing flagged</span>');
+    // An area that could not look at everything (a column was left unread)
+    // says so next to its verdict, and gets no tick for finding nothing.
+    var status = off ? 'not compared' : (fl.length ? sevChips(sevCounts(fl), true) : (a.partial ? '<span class="sev">nothing flagged</span>' : '<span class="sev" style="color:var(--good-ink)"><span class="dot ok">✓</span>nothing flagged</span>'));
+    if (!off && a.partial) status += '<span class="partial">' + esc(a.partial) + '</span>';
     h += '<button class="card area' + (off ? ' off' : '') + '"' + (off ? '' : ' data-area="' + a.id + '"') + ' aria-pressed="' + (state.area === a.id) + '" title="' + esc(a.checks) + '"><span class="at">' + esc(a.title) + '</span><span class="ae">' + esc(a.examined || '') + '</span><span class="as">' + status + '</span></button>';
   });
   h += '</div></div>';
@@ -961,7 +977,9 @@ function renderOverview() {
     var unchanged = 0;
     A(D.drift.tables).forEach(function (t) {
       var r0 = A(t.rows)[0], r1 = A(t.rows)[1];
-      if (t.status === 'compared' && r0 === r1 && !A(t.added).length && !A(t.removed).length && !A(t.retyped).length && !t.reordered && !A(t.categories).length && !A(t.missing).length) { unchanged++; return; }
+      // Columns that could not be compared: not read in one of the two runs.
+      var unchecked = A(t.unchecked);
+      if (t.status === 'compared' && r0 === r1 && !A(t.added).length && !A(t.removed).length && !A(t.retyped).length && !t.reordered && !A(t.categories).length && !A(t.missing).length && !unchecked.length) { unchanged++; return; }
       if (t.status !== 'compared') {
         h += '<tr><td><b>' + esc(t.name) + '</b></td><td colspan="5" class="muted">' + (t.status === 'new' ? 'new in this run' : 'no longer produced') + '</td></tr>';
         return;
@@ -973,12 +991,24 @@ function renderOverview() {
       if (t.reordered) cols.push('reordered');
       var cats = A(t.categories).map(function (c) { return '<code>' + esc(c.column) + '</code>' + (c.n_appeared ? ' +' + c.n_appeared : '') + (c.n_vanished ? ' −' + c.n_vanished : ''); });
       var miss = A(t.missing).map(function (m) { return '<code>' + esc(m.column) + '</code> ' + fPct(m.from) + ' → ' + fPct(m.to); });
-      h += '<tr class="click" data-sel="node:' + esc(t.node) + '"><td><b>' + esc(t.name) + '</b>' + (t.point !== 'only' ? '<span class="tag">' + (t.point === 'first' ? 'as first assigned' : 'final') + '</span>' : '') + '</td><td class="num">' + fInt(r0) + '</td><td class="num">' + fInt(r1) + (r0 && r1 !== r0 ? ' <span class="muted">(' + (r1 > r0 ? '+' : '') + fPct((r1 - r0) / r0) + ')</span>' : '') + '</td><td>' + (cols.join('; ') || '<span class="muted">same</span>') + '</td><td>' + (cats.join(', ') || '<span class="muted">same</span>') + '</td><td>' + (miss.join(', ') || '<span class="muted">same</span>') + '</td></tr>';
+      // What changed, then what could not be compared. "Same" is said only of
+      // columns that were compared.
+      var compared = function (changes, what) {
+        var u = unchecked.filter(function (c) { return A(c.what).indexOf(what) >= 0; });
+        var rest = changes.join(', ') || (t.n_common != null && u.length >= t.n_common ? '' : '<span class="muted">' + (u.length ? 'others same' : 'same') + '</span>');
+        var not = u.length ? '<span class="muted">not checked:</span> ' + u.map(function (c) { return '<code>' + esc(c.column) + '</code> <span class="muted">(' + esc(c.why) + ')</span>'; }).join(', ') : '';
+        return [rest, not].filter(Boolean).join('; ');
+      };
+      h += '<tr class="click" data-sel="node:' + esc(t.node) + '"><td><b>' + esc(t.name) + '</b>' + (t.point !== 'only' ? '<span class="tag">' + (t.point === 'first' ? 'as first assigned' : 'final') + '</span>' : '') + '</td><td class="num">' + fInt(r0) + '</td><td class="num">' + fInt(r1) + (r0 && r1 !== r0 ? ' <span class="muted">(' + (r1 > r0 ? '+' : '') + fPct((r1 - r0) / r0) + ')</span>' : '') + '</td><td>' + (cols.join('; ') || '<span class="muted">same</span>') + '</td><td>' + compared(cats, 'categories') + '</td><td>' + compared(miss, 'missing') + '</td></tr>';
     });
     if (unchanged) h += '<tr><td colspan="6" class="muted">' + unchanged + ' other table state' + (unchanged === 1 ? '' : 's') + ' compared: same rows, columns, categories and missing rates.</td></tr>';
     h += '</table></div>';
     var gone = A(D.drift.resolved);
-    if (gone.length) h += '<details class="fold"><summary>' + gone.length + ' finding' + (gone.length === 1 ? '' : 's') + ' from the earlier run no longer appear' + (gone.length === 1 ? 's' : '') + '</summary><div class="card">' + gone.map(function (f) { return '<div class="gap">' + sevDot(f.severity) + ' ' + rich(f.title) + ' <span class="mono muted">' + esc(f.where || '') + '</span></div>'; }).join('') + '</div></details>';
+    var listed = function (fs) { return '<div class="card">' + fs.map(function (f) { return '<div class="gap">' + sevDot(f.severity) + ' ' + rich(f.title) + ' <span class="mono muted">' + esc(f.where || '') + '</span></div>'; }).join('') + '</div>'; };
+    if (gone.length) h += '<details class="fold"><summary>' + gone.length + ' finding' + (gone.length === 1 ? '' : 's') + ' from the earlier run no longer appear' + (gone.length === 1 ? 's' : '') + '</summary>' + listed(gone) + '</details>';
+    // Not the same as gone: this run did not read what they are about.
+    var left = A(D.drift.unconfirmed);
+    if (left.length) h += '<details class="fold" open><summary>' + left.length + ' finding' + (left.length === 1 ? '' : 's') + ' from the earlier run could not be looked for in this run: what ' + (left.length === 1 ? 'it is' : 'they are') + ' about was not read</summary>' + listed(left) + '</details>';
     h += '</div>';
   }
 
@@ -1012,7 +1042,7 @@ function renderTables() {
     var n = N[b.tail], k = { high: 0, medium: 0, info: 0 };
     b.flags.forEach(function (f) { k[f.severity]++; });
     var verbs = b.steps.map(function (id) { return stepParts(N[id]).verb; });
-    h += '<tr class="click" data-sel="box:' + b.id + '"><td><span class="sw" style="background:' + scriptColor(n.script) + '"></span> <b>' + esc(n.name) + '</b>' + (n.version > 1 ? '<span class="tag">v' + n.version + '</span>' : '') + '</td><td class="muted mono">' + esc(verbs.slice(0, 5).join(' → ')) + (verbs.length > 5 ? ' → …' : '') + '</td><td class="num">' + fInt(n.nrow) + '</td><td class="num">' + fInt(n.ncol) + '</td><td class="num">' + fInt(n.n_na) + '</td><td>' +
+    h += '<tr class="click" data-sel="box:' + b.id + '"><td><span class="sw" style="background:' + scriptColor(n.script) + '"></span> <b>' + esc(n.name) + '</b>' + (n.version > 1 ? '<span class="tag">v' + n.version + '</span>' : '') + '</td><td class="muted mono">' + esc(verbs.slice(0, 5).join(' → ')) + (verbs.length > 5 ? ' → …' : '') + '</td><td class="num">' + fInt(n.nrow) + '</td><td class="num">' + fInt(n.ncol) + '</td><td class="num">' + (n.n_na == null ? '<span class="muted" title="A column was not read">not known</span>' : fInt(n.n_na)) + '</td><td>' +
       ['high', 'medium', 'info'].filter(function (s) { return k[s]; }).map(function (s) { return '<span class="sev ' + s + '" style="margin-right:8px">' + sevDot(s) + k[s] + '</span>'; }).join('') + '</td><td class="mono muted">' + esc(where(n)) + '</td></tr>';
   });
   h += '</table></div></div>';

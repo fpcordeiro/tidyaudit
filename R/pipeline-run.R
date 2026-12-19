@@ -52,11 +52,14 @@
 #' file) are given as not known, or as known so far. When the pipeline comes
 #' back to the table with the column in memory, the column is examined then,
 #' for the step that read it and every step that carried it along.
-#' `coverage` lists the columns that were never met in memory. In a run that
-#' reads lazily, the same holds for a column that could hold one without
-#' showing it: a packed table or a list, text made from numbers by
-#' `as.character()`, a vector that was given attributes or sorted. To have
-#' every column examined, read with `lazy = FALSE` (readr) or
+#' `coverage` lists the columns that were never met in memory. A packed
+#' table or a list with such a column in it is left alone with it. In a run
+#' that reads lazily, so is a column that could hold one without showing it:
+#' text made from numbers by `as.character()`, a vector that was given
+#' attributes or sorted. What was not examined is not reported as fine: the
+#' report gives a count that was not taken as not known, a comparison that
+#' was not made as not checked, and says so next to each area it covers. To
+#' have every column examined, read with `lazy = FALSE` (readr) or
 #' `altrep = FALSE` (vroom).
 #'
 #' Data frames are followed by object identity, so pipes, nested calls, helper
@@ -530,13 +533,19 @@ audit_last <- function() .pl$last
   if (!interactive()) reg.finalizer(s, .pl_session_exit, onexit = TRUE)
   # Data frames that already exist are inputs to explain only if used. One
   # read lazily before the audit began is a lazy read the run has met all the
-  # same; see .pl_lazy(). Asking that reads nothing.
+  # same, and so is a column of one that is kept in a variable of its own; see
+  # .pl_lazy(). Asking that reads nothing.
   .pl$lazy_met <- FALSE
+  .pl$cleared <- NULL
+  ask <- .pl_ask_reader()
   for (nm in .pl_env_names(env)) {
     val <- get0(nm, envir = env, inherits = FALSE)
     if (is.data.frame(val)) {
       s$seen[[nm]] <- rlang::obj_address(val)
       tryCatch(.pl_lazy(val), error = function(e) NULL)
+    } else if (!is.null(ask) && is.atomic(val) && !is.null(val)) {
+      said <- tryCatch(ask(val), error = function(e) "")
+      if (startsWith(said, .pl_theirs)) .pl$lazy_met <- TRUE
     }
   }
   .pl$session <- s

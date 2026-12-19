@@ -60,7 +60,6 @@
   known <- TRUE
   lazy <- FALSE
   unread <- fp$unread
-  met <- isTRUE(.pl$lazy_met)
   for (j in seq_len(n)) {
     id <- ids[[j]]
     # A profile taken while the column was left alone (see .pl_lazy()) holds
@@ -72,8 +71,9 @@
       col <- .subset2(value, j)
       why <- if (!is.null(unread) && unread[[j]]) {
         fp$why[[j]]
-      } else if (met && is.list(col) && .pl_holds_unread(col)) {
-        # A list, or a packed table with a list in it: every element is asked.
+      } else if (is.list(col) && .pl_holds_unread(col)) {
+        # A list, or a packed table with a list in it: every element is asked,
+        # whatever the run has met before.
         "inside"
       }
       prof <- if (is.null(why)) {
@@ -150,6 +150,9 @@
     if (is.null(node)) next
     node$n_na <- .pl_missing_cells(s, node)
     node$lazy <- NULL
+    # Repeated rows were to be counted once every column was in memory, and
+    # that never came: said in the report, where a count would stand.
+    if (isTRUE(node$rows_due)) node$rows_unread <- TRUE
     node$rows_due <- NULL
     s$nodes[[id]] <- node
   }

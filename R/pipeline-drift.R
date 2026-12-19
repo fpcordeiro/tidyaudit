@@ -106,12 +106,40 @@
   categories <- list()
   missing <- list()
   shifted <- list()
+  unchecked <- list()
+  # Nothing is known of the values of a column that was not read (a lazy
+  # reader still had it on file), or whose profile could not be taken.
+  unknown <- function(p) is.null(p) || isTRUE(p$kind %in% c("unread", "other"))
+  counted <- function(p) !is.null(p$n_na) && !is.na(p$n_na)
   for (col in common) {
     a <- prof(baseline, old, col)
     b <- prof(x, new, col)
     if (!identical(a$type, b$type)) {
       retyped[[length(retyped) + 1L]] <- list(column = col, from = a$type, to = b$type)
       next
+    }
+    # What could not be compared for this column is not the same as what was
+    # compared and found the same, and is kept apart from it: its missing
+    # rate when a count is not known on either side, and its categories when
+    # it is text whose values are not known on either side.
+    no_rate <- !counted(a) || !counted(b)
+    no_values <- (unknown(a) || unknown(b)) && isTRUE(b$type %in% c("character", "factor"))
+    if (no_rate || no_values) {
+      unread_a <- identical(a$kind, "unread")
+      unread_b <- identical(b$kind, "unread")
+      unchecked[[length(unchecked) + 1L]] <- list(
+        column = col,
+        what = c(if (no_values) "categories", if (no_rate) "missing"),
+        why = if (unread_a && unread_b) {
+          "not read in either run"
+        } else if (unread_b) {
+          "not read in this run"
+        } else if (unread_a) {
+          "not read in the earlier run"
+        } else {
+          "could not be examined"
+        }
+      )
     }
     if (!is.null(a$levels) && !is.null(b$levels)) {
       appeared <- setdiff(b$levels, a$levels)
@@ -126,9 +154,8 @@
     }
     share_a <- if (isTRUE(old$nrow > 0)) (a$n_na %||% NA) / old$nrow else 0
     share_b <- if (isTRUE(new$nrow > 0)) (b$n_na %||% NA) / new$nrow else 0
-    # A column whose profile could not be taken, or that was not read, has no
-    # count to compare.
-    if (isTRUE(abs(share_b - share_a) >= 0.05)) {
+    # Without a count on both sides there is no rate to compare (`unchecked`).
+    if (!no_rate && isTRUE(abs(share_b - share_a) >= 0.05)) {
       missing[[length(missing) + 1L]] <- list(column = col, from = share_a, to = share_b)
     }
     # Identifiers grow with the table; a moving mean says nothing about them.
@@ -149,7 +176,10 @@
     added = added, removed = removed, retyped = retyped,
     reordered = !length(added) && !length(removed) &&
       !identical(old$col_names, new$col_names),
-    categories = categories, missing = missing, shifted = shifted
+    categories = categories, missing = missing, shifted = shifted,
+    # Columns the two runs share, and those of them that could not be
+    # compared, each with what was not and why.
+    n_common = length(common), unchecked = unchecked
   )
 }
 
@@ -231,14 +261,73 @@
   paste(f$code, table, paste(sort(unlist(f$columns)), collapse = ","), sep = "|")
 }
 
-.pl_mark_new <- function(flags, baseline) {
+#
+# A flag that one run has and the other lacks is new, or gone, only if the run
+# that lacks it looked: a run that left a column unread (see .pl_lazy()) says
+# nothing of it either way. Such a flag is kept apart: `unchecked` on a flag of
+# this run that the earlier one could not have raised, and `unconfirmed` for
+# those of the earlier run that this one could not have.
+.pl_mark_new <- function(x, baseline) {
+  flags <- x$flags
   old <- vapply(baseline$flags, .pl_flag_key, character(1L))
   keys <- vapply(flags, .pl_flag_key, character(1L))
+  looked_then <- .pl_looked_at(baseline)
   for (i in seq_along(flags)) {
-    flags[[i]]$new <- !identical(flags[[i]]$area, "drift") && !(keys[[i]] %in% old)
+    fresh <- !identical(flags[[i]]$area, "drift") && !(keys[[i]] %in% old)
+    if (fresh && !looked_then(flags[[i]])) {
+      fresh <- FALSE
+      flags[[i]]$unchecked <- TRUE
+    }
+    flags[[i]]$new <- fresh
   }
   gone <- baseline$flags[!(old %in% keys)]
   gone <- Filter(function(f) !identical(f$area, "drift") && !identical(f$severity, "info"), gone)
-  list(flags = flags,
-       resolved = lapply(gone, function(f) f[c("severity", "title", "where", "table")]))
+  looked_now <- .pl_looked_at(x)
+  looked <- vapply(gone, looked_now, logical(1L))
+  brief <- function(fs) lapply(fs, function(f) f[c("severity", "title", "where", "table")])
+  list(flags = flags, resolved = brief(gone[looked]), unconfirmed = brief(gone[!looked]))
+}
+
+# For an audit, a function that says of a flag whether that audit examined
+# what the flag is about: FALSE when the table it names is there and the
+# columns it names were left unread, or the check it comes from was not made
+# for want of a column. TRUE for every flag when the audit left nothing
+# unread, which is nearly always, and when the table is not there at all.
+.pl_looked_at <- function(audit) {
+  kinds <- vapply(audit$columns, function(p) p$kind %||% "other", character(1L))
+  skipped <- function(n) {
+    isTRUE(n$rows_unread) || length(n$unread_keys) > 0L || isTRUE(n$diag$on_file) ||
+      isTRUE(n$diag$problems_so_far) ||
+      any(vapply(n$diag$modified, function(m) isTRUE(m$not_compared), logical(1L)))
+  }
+  if (!any(kinds == "unread") && !any(vapply(audit$nodes, skipped, logical(1L)))) {
+    return(function(f) TRUE)
+  }
+  audit$children <- .pl_children(audit)
+  bare <- function(title) sub(" \\(v[0-9]+\\)$", "", title %||% "")
+  titles <- vapply(names(audit$nodes), function(id) bare(.pl_node_title(audit, id)), character(1L))
+  function(f) {
+    for (n in audit$nodes[titles == bare(f$table)]) {
+      unread <- kinds[n$cols] %in% "unread"
+      cols <- unlist(f$columns)
+      # Named as the flag names them: with what is not valid text spelled out.
+      named <- .pl_valid_text(n$col_names %||% character(length(n$cols)))
+      about <- if (length(cols)) named %in% cols else rep(TRUE, length(unread))
+      if (any(unread & about)) return(FALSE)
+      join <- identical(n$class, "join")
+      missed <- switch(
+        f$area %||% "",
+        keys = isTRUE(n$rows_unread) || length(n$unread_keys) > 0L ||
+          (!join && isTRUE(n$diag$on_file)),
+        joins = join && isTRUE(n$diag$on_file),
+        types = isTRUE(n$diag$problems_so_far) ||
+          any(vapply(n$diag$modified, function(m) {
+            isTRUE(m$not_compared) && (!length(cols) || m$column %in% cols)
+          }, logical(1L))),
+        FALSE
+      )
+      if (missed) return(FALSE)
+    }
+    TRUE
+  }
 }

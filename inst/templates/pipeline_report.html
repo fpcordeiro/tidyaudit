@@ -674,11 +674,13 @@ function codeBlock(n) {
 }
 function shapeHtml(n) {
   var p = n.parents.length ? N[n.parents[0]] : null;
-  function cell(l, a, b) {
+  // A count that is not known (a column was not read) is shown as that, and
+  // compared with nothing.
+  function cell(l, a, b, unknown) {
     var d = (p && a != null && b != null) ? b - a : null;
-    return '<div><div class="l">' + l + '</div><div class="v">' + fInt(b) + '</div><div class="d">' + (d == null ? '&nbsp;' : (d === 0 ? 'unchanged' : fDelta(d) + ' from ' + fInt(a))) + '</div></div>';
+    return '<div><div class="l">' + l + '</div><div class="v">' + (b == null && unknown ? '<span class="muted" title="' + unknown + '">not known</span>' : fInt(b)) + '</div><div class="d">' + (d == null ? (b == null && unknown ? unknown : '&nbsp;') : (d === 0 ? 'unchanged' : fDelta(d) + ' from ' + fInt(a))) + '</div></div>';
   }
-  return '<div class="shape">' + cell('Rows', p && p.nrow, n.nrow) + cell('Columns', p && p.ncol, n.ncol) + cell('Missing cells', p && p.n_na, n.n_na) + '</div>';
+  return '<div class="shape">' + cell('Rows', p && p.nrow, n.nrow) + cell('Columns', p && p.ncol, n.ncol) + cell('Missing cells', p && p.n_na, n.n_na, 'a column was not read') + '</div>';
 }
 function kv(pairs) {
   var h = '<dl class="kv">';
@@ -751,8 +753,9 @@ function changesHtml(n) {
 function topValues(p) { var n = A(p.top.counts).length, v = p.top.values == null ? [] : A(p.top.values).slice(); while (v.length < n) v.push(null); return v; }
 function topLabel(v) { return v == null ? '(missing)' : (v === '' ? '(empty)' : v); }
 function colSummary(p) {
-  // A column a lazy reader still had on file: the audit did not read it.
-  if (p.kind === 'unread') return '<span class="muted">still on file: read lazily, not yet used</span>';
+  // A column the audit did not read: a lazy reader still had it on file, or
+  // it could hold one that was.
+  if (p.kind === 'unread') return '<span class="muted">' + (p.why === 'held' ? 'not read: it may hold a column still on file' : (p.why === 'inside' ? 'not read: it holds a column still on file' : 'still on file: read lazily, not yet used')) + '</span>';
   if (!p) return '';
   if (p.kind === 'num') {
     if (p.min == null) return '<span class="muted">' + (meta.values === false ? 'values not recorded' : 'all missing') + '</span>';
@@ -841,7 +844,7 @@ function asideNode(n) {
 function asideBox(b) {
   var n = N[b.tail], body = '';
   if (b.flags.length) body += '<div>' + b.flags.map(flagMini).join('') + '</div>';
-  body += '<div class="sec" style="margin-top:' + (b.flags.length ? 14 : 0) + 'px"><h3>Table</h3>' + kv([['Rows', fInt(n.nrow)], ['Columns', fInt(n.ncol)], ['Missing cells', fInt(n.n_na)], ['Grouped by', A(n.groups).length ? codeList(n.groups) : null], ['Also known as', A(n.aliases).length ? codeList(n.aliases) : null], ['Class', esc(n.tbl_class || '')]]) + stateFacts(n) + '</div>';
+  body += '<div class="sec" style="margin-top:' + (b.flags.length ? 14 : 0) + 'px"><h3>Table</h3>' + kv([['Rows', fInt(n.nrow)], ['Columns', fInt(n.ncol)], ['Missing cells', n.n_na == null ? '<span class="muted">not known: a column was not read</span>' : fInt(n.n_na)], ['Grouped by', A(n.groups).length ? codeList(n.groups) : null], ['Also known as', A(n.aliases).length ? codeList(n.aliases) : null], ['Class', esc(n.tbl_class || '')]]) + stateFacts(n) + '</div>';
   body += '<div class="sec"><h3>How it was built</h3><table class="t"><tr><th>Step</th><th class="num">Rows</th><th class="num">Cols</th><th></th></tr>';
   b.steps.forEach(function (id) {
     var s = N[id], parts = stepParts(s), sv = worst(flagsByNode[id] || []);

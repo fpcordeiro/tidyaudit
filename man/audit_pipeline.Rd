@@ -140,8 +140,17 @@ when your code asks for it, and a warning about values that cannot be
 parsed is given then, once. The audit leaves such a column alone until
 your code has read it into memory, so that it neither parses what the
 script never uses nor raises that warning in the script's place. Until
-then it records the type of the column and nothing else, and \code{coverage}
-lists the tables that had such columns.
+then it records the type of the column and nothing else, and counts that
+depend on it (the missing cells of the table, the parsing problems of the
+file) are given as not known, or as known so far. When the pipeline comes
+back to the table with the column in memory, the column is examined then,
+for the step that read it and every step that carried it along.
+\code{coverage} lists the columns that were never met in memory. In a run that
+reads lazily, the same holds for a column that could hold one without
+showing it: a packed table or a list, text made from numbers by
+\code{as.character()}, a vector that was given attributes or sorted. To have
+every column examined, read with \code{lazy = FALSE} (readr) or
+\code{altrep = FALSE} (vroom).
 
 Data frames are followed by object identity, so pipes, nested calls, helper
 functions and loops are all traced. Changes made outside the tracked

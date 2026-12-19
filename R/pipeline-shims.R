@@ -49,6 +49,9 @@
 # that answer was looked up in (see .pl_ask_reader()).
 .pl$reader_ask <- NULL
 .pl$reader_ns <- NULL
+# TRUE once the audit that is running has met a column of a lazy reader's:
+# from then on it reads no vector that could hold one (see .pl_lazy()).
+.pl$lazy_met <- FALSE
 
 .pl_shim_name <- "tidyaudit:shims"
 

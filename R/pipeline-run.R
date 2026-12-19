@@ -47,8 +47,17 @@
 #' parsed is given then, once. The audit leaves such a column alone until
 #' your code has read it into memory, so that it neither parses what the
 #' script never uses nor raises that warning in the script's place. Until
-#' then it records the type of the column and nothing else, and `coverage`
-#' lists the tables that had such columns.
+#' then it records the type of the column and nothing else, and counts that
+#' depend on it (the missing cells of the table, the parsing problems of the
+#' file) are given as not known, or as known so far. When the pipeline comes
+#' back to the table with the column in memory, the column is examined then,
+#' for the step that read it and every step that carried it along.
+#' `coverage` lists the columns that were never met in memory. In a run that
+#' reads lazily, the same holds for a column that could hold one without
+#' showing it: a packed table or a list, text made from numbers by
+#' `as.character()`, a vector that was given attributes or sorted. To have
+#' every column examined, read with `lazy = FALSE` (readr) or
+#' `altrep = FALSE` (vroom).
 #'
 #' Data frames are followed by object identity, so pipes, nested calls, helper
 #' functions and loops are all traced. Changes made outside the tracked
@@ -519,10 +528,16 @@ audit_last <- function() .pl$last
   # the script called quit(), its error option did, or, under Rscript, it
   # simply reached its end.
   if (!interactive()) reg.finalizer(s, .pl_session_exit, onexit = TRUE)
-  # Data frames that already exist are inputs to explain only if used.
+  # Data frames that already exist are inputs to explain only if used. One
+  # read lazily before the audit began is a lazy read the run has met all the
+  # same; see .pl_lazy(). Asking that reads nothing.
+  .pl$lazy_met <- FALSE
   for (nm in .pl_env_names(env)) {
     val <- get0(nm, envir = env, inherits = FALSE)
-    if (is.data.frame(val)) s$seen[[nm]] <- rlang::obj_address(val)
+    if (is.data.frame(val)) {
+      s$seen[[nm]] <- rlang::obj_address(val)
+      tryCatch(.pl_lazy(val), error = function(e) NULL)
+    }
   }
   .pl$session <- s
   tryCatch(.pl_install_shims(), error = function(e) {

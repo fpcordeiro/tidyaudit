@@ -45,6 +45,10 @@
 .pl$tables <- NULL
 # The stand-in for source() while the shims are attached (see .pl_source()).
 .pl$source_shim <- NULL
+# How a lazy reader is asked whether a column is in memory, and the namespace
+# that answer was looked up in (see .pl_ask_reader()).
+.pl$reader_ask <- NULL
+.pl$reader_ns <- NULL
 
 .pl_shim_name <- "tidyaudit:shims"
 
@@ -261,8 +265,17 @@
 }
 
 # The instrumented stand-in for `val` if it is a function we follow.
+#
+# Finding what a name means is R's work, done before this is called, and what
+# R says while doing it is the script's to hear. Working out what stands in
+# for it is the audit's own; see .pl_own_code().
 .pl_stand_in <- function(name, val) {
-  if (is.null(.pl$session)) return(val)
+  s <- .pl$session
+  if (is.null(s)) return(val)
+  .pl_own_code(s, paste0("warning while standing in for ", name), .pl_stand_in_for(name, val))
+}
+
+.pl_stand_in_for <- function(name, val) {
   if (.pl$transparent) {
     if (.pl_library_running()) return(val)
     .pl$transparent <- FALSE
@@ -335,11 +348,17 @@
 # The calls to library() and require() that are under way are kept by their
 # frames, so that an exit handler that runs a second time (see
 # .pl_keep_hook()) finds its call closed already.
+#
+# Taking the stand-ins away and putting them back is the audit's own work
+# around a call that is the script's; see .pl_own_code().
 .pl_attach_enter <- function(key, frame, call, caller) {
-  if (is.null(.pl$session)) return(invisible(NULL))
-  .pl$attach_open <- c(.pl$attach_open, list(frame))
-  .pl$attaching <- length(.pl$attach_open)
-  if (.pl$attaching == 1L) .pl_detach_shims()
+  s <- .pl$session
+  if (is.null(s)) return(invisible(NULL))
+  .pl_own_code(s, "warning while a package was attached", {
+    .pl$attach_open <- c(.pl$attach_open, list(frame))
+    .pl$attaching <- length(.pl$attach_open)
+    if (.pl$attaching == 1L) .pl_detach_shims()
+  })
   invisible(NULL)
 }
 
@@ -348,7 +367,10 @@
   if (!any(mine)) return(invisible(NULL))
   .pl$attach_open <- .pl$attach_open[!mine]
   .pl$attaching <- length(.pl$attach_open)
-  if (.pl$attaching == 0L && !is.null(.pl$session)) .pl_attach_shims()
+  s <- .pl$session
+  if (.pl$attaching == 0L && !is.null(s)) {
+    .pl_own_code(s, "warning while a package was attached", .pl_attach_shims())
+  }
   invisible(NULL)
 }
 
@@ -399,14 +421,15 @@
 # the functions they stand for, and library() reports what it reports without
 # the audit.
 .pl_reattach_hook <- function(...) {
-  if (is.null(.pl$session) || .pl$attaching > 0L) return(invisible(NULL))
-  tryCatch({
+  s <- .pl$session
+  if (is.null(s) || .pl$attaching > 0L) return(invisible(NULL))
+  .pl_own_code(s, "warning while a package was attached", tryCatch({
     if (!identical(match(.pl_shim_name, search()), 2L)) {
       .pl_detach_shims()
       .pl_attach_shims()
     }
     .pl$transparent <- TRUE
-  }, error = function(e) NULL)
+  }, error = function(e) NULL))
   invisible(NULL)
 }
 

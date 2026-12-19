@@ -57,14 +57,29 @@
   ids <- unname(known)[found]
   cols <- character(n)
   n_na <- 0
+  unread <- fp$unread
   for (j in seq_len(n)) {
     id <- ids[[j]]
+    # A column still on file is not read (see .pl_lazy()): its type is all
+    # that is known of it. It shares that with the input it came from for as
+    # long as it stays on file, and is profiled where it is first in memory.
+    on_file <- !is.null(unread) && unread[[j]]
+    if (!on_file && !is.na(id) && isTRUE(s$unread_seen) &&
+        identical(s$colprof[[id]]$kind, "unread")) {
+      id <- NA_character_
+    }
     if (is.na(id)) {
-      prof <- tryCatch(
+      prof <- if (on_file) {
+        s$unread_seen <- TRUE
+        list(type = class(.subset2(value, j))[[1L]], kind = "unread")
+      } else tryCatch(
         .pl_profile_column(.subset2(value, j), s$opts),
         error = function(e) {
+          # Nothing is known of the values, but the missing ones can usually
+          # still be counted.
           list(type = class(.subset2(value, j))[[1L]], kind = "other",
-               n_na = NA_integer_)
+               n_na = tryCatch(as.integer(.column_na_count(.subset2(value, j))),
+                               error = function(e) NA_integer_))
         }
       )
       s$col_seq <- s$col_seq + 1L
@@ -85,8 +100,33 @@
   )
 }
 
+# Text the audit can match, cut and write out. A string that is not valid in
+# its encoding (a file in Latin-1 read as UTF-8, say) makes most of R's string
+# functions fail or warn. One such column name, message or line of code would
+# cost the run every finding, and its report. So the bytes that are no
+# character are spelled out, the way R writes them in its own messages:
+# `caf<e9>`. Text that is valid is returned as it is.
+#
+# This is for text that is shown or matched against a pattern. What the audit
+# has to find again in the data is kept as the data has it: the name of a
+# column is recorded as it is, and written out like this only where it is put
+# into a finding, a line or the report.
+.pl_valid_text <- function(x) {
+  if (!is.character(x) || !length(x)) return(x)
+  enc <- Encoding(x)
+  # Text marked as bytes is refused by the same functions.
+  bad <- !validEnc(x) | enc == "bytes"
+  if (!any(bad)) return(x)
+  # Each string is read as what it says it is: UTF-8, or the session's own.
+  utf8 <- bad & enc == "UTF-8"
+  rest <- bad & !utf8
+  if (any(utf8)) x[utf8] <- iconv(x[utf8], "UTF-8", "UTF-8", sub = "byte")
+  if (any(rest)) x[rest] <- iconv(x[rest], "", "UTF-8", sub = "byte")
+  x
+}
+
 .pl_trunc <- function(x, n = 60L) {
-  x <- as.character(x)
+  x <- .pl_valid_text(as.character(x))
   long <- !is.na(x) & nchar(x) > n
   x[long] <- paste0(substr(x[long], 1L, n - 1L), "\u2026")
   x
@@ -234,7 +274,13 @@
     # From here on `counts` are rows of the column: exact, or estimated from
     # the rows of the sample.
     counts <- est(counts)
-    p$n_empty <- sum(counts[vals == ""])
+    # A factor can have a missing value among its levels. It is a value like
+    # the others and is counted with them, but a comparison with it has no
+    # answer: it is not an empty string, and no more in the way of a number
+    # than an empty string is.
+    absent <- is.na(vals)
+    empty <- !absent & vals == ""
+    p$n_empty <- sum(counts[empty])
     # R warns here about text that is not valid in its encoding, and what
     # follows fails on it or goes its own way. The shorter routes below are
     # for text R reads without a word, in a vector without a class, and of
@@ -248,7 +294,7 @@
     p$n_padded <- sum(counts[padded])
 
     # Nothing but the characters trimws() takes off.
-    blank <- vals != "" & if (plain) {
+    blank <- !empty & if (plain) {
       grepl("^[ \t\r\n]+$", vals, perl = TRUE)
     } else {
       !nzchar(trimws(vals))
@@ -257,8 +303,12 @@
 
     # Numbers stored as text, usually because of a stray "N/A" or "-".
     num <- suppressWarnings(as.numeric(vals))
-    is_num <- !is.na(num) | vals == ""
-    p$num_share <- sum(counts[is_num]) / sum(counts)
+    is_num <- !is.na(num) | empty | absent
+    # A share of the rows that hold a value. With none among the rows that
+    # were read, nothing was found, as for every count above.
+    total <- sum(counts)
+    share <- function(found) if (total > 0) sum(counts[found]) / total else 0
+    p$num_share <- share(is_num)
 
     # Words that stand in for a missing value without being one.
     # With few enough values their normal form is needed below in any case.
@@ -276,7 +326,7 @@
       }
     }
     looks_date <- grepl(.pl_date_pattern, vals, perl = TRUE)
-    p$date_share <- sum(counts[looks_date]) / sum(counts)
+    p$date_share <- share(looks_date)
     if (isTRUE(opts$values) && length(vals) <= opts$max_levels) {
       p$levels <- .pl_trunc(vals)
     }
@@ -378,11 +428,15 @@
       types[[length(types) + 1L]] <- list(column = common[[k]], from = pa$type,
                                           to = pb$type)
     }
-    if (!identical(pa$n_na, pb$n_na)) {
+    # Of a column that was not read on one side there is no count to compare.
+    if (!is.null(pa$n_na) && !is.null(pb$n_na) && !identical(pa$n_na, pb$n_na)) {
       nas[[length(nas) + 1L]] <- list(column = common[[k]], from = pa$n_na,
                                       to = pb$n_na)
     }
-    if (!identical(parent$cols[[ia[[k]]]], node$cols[[ib[[k]]]])) {
+    # A column that was still on file in the input and is in memory now has
+    # a profile of its own, and is the same vector all the same.
+    if (!identical(parent$cols[[ia[[k]]]], node$cols[[ib[[k]]]]) &&
+        !identical(unname(parent$col_addr[ia[[k]]]), unname(node$col_addr[ib[[k]]]))) {
       modified <- c(modified, common[[k]])
     }
   }

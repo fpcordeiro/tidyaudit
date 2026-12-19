@@ -3799,15 +3799,11 @@ test_that("a problem is reported where it first appears in a lineage, and again 
   # The join has both lineages behind it, and its columns have new names.
   expect_identical(where("padded", "k.x"), "joined")
   expect_identical(where("padded", "k.y"), "joined")
-  # Columns without names all answer to the same name, which is none: the
+  # Columns without names all answer to the same name, the empty one: the
   # table is checked like any other.
-  nameless <- function(code) {
-    hits <- Filter(function(f) identical(f$code, code) && is.null(f$columns), audit$flags)
-    vapply(hits, `[[`, character(1L), "table")
-  }
   expect_identical(where("infinite", "b"), "bare")
-  expect_identical(nameless("infinite"), "bare (v2)")
-  expect_identical(nameless("nan"), "bare (v2)")
+  expect_identical(where("infinite", ""), "bare (v2)")
+  expect_identical(where("nan", ""), "bare (v2)")
   expect_length(audit$notes, 0L)
 })
 
@@ -3927,4 +3923,906 @@ test_that("the cells a mutate changed are counted the same for every kind of col
   # Two changed, one filled in, one lost; NaN is missing on both sides.
   expect_identical(changed$num$n_changed, 4L)
   expect_identical(changed$fct$n_changed, 4L)
+})
+
+# ---- Warnings of the audit's own, missing values among levels, tables without column names ----
+
+# What a call warns about, as whoever made the call hears it.
+pl_heard <- function(expr) {
+  texts <- character()
+  withCallingHandlers(expr, warning = function(w) {
+    texts <<- c(texts, conditionMessage(w))
+    invokeRestart("muffleWarning")
+  })
+  texts
+}
+
+test_that("what the audit's own code warns about is not a warning of the script", {
+  warned <- function(audit) {
+    vapply(unname(audit$statements), function(st) length(st$warnings), integer(1L))
+  }
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  child <- file.path(dir, "child.R")
+  writeLines("h <- data.frame(z = c('u', 'v'))", child)
+  lines <- function(text) c(
+    sprintf("d <- data.frame(x = c(%s, 'b', ' c '), y = 1:3)", text),
+    "e <- dplyr::filter(d, y < 3)",
+    # A handler the script sets up is for what the script's own calls raise.
+    "f <- tryCatch(dplyr::filter(d, y < 2), warning = function(w) 'a warning')",
+    # A warning of the script's, raised inside a tracked call.
+    "g <- transform(d, n = as.numeric(x))",
+    sprintf("source('%s')", child)
+  )
+  run <- function(lines, ...) {
+    env <- pl_env()
+    path <- pl_script(lines)
+    on.exit(unlink(path), add = TRUE)
+    said <- cli::cli_fmt(
+      raised <- pl_heard(audit <- audit_pipeline(path, env = env, open = FALSE, quiet = TRUE, ...))
+    )
+    list(audit = audit, raised = raised, said = said, f = env$f)
+  }
+
+  # Text that is not valid in its encoding: R warns whoever matches a pattern
+  # against it, which the audit does to profile the column and the script
+  # never does.
+  odd <- lines("'a\\xff'")
+  plain <- pl_counted(odd, audited = FALSE)
+  got <- run(odd)
+  expect_identical(got$raised, "NAs introduced by coercion")
+  expect_identical(got$f, plain$f)
+  expect_identical(warned(got$audit), c(0L, 0L, 0L, 1L, 0L, 0L))
+  expect_equal(sum(pl_codes(got$audit) == "warning"), 1L)
+  expect_identical(pl_named(got$audit, "g")$warnings, "NAs introduced by coercion")
+  expect_true(pl_clean())
+
+  # The same for anything the audit's own code warns about, wherever it does:
+  # while a call is recorded, when a statement is gone over at its end, in a
+  # script run from another, in the lines for the console, and when the audit
+  # is put together after the last statement.
+  profile <- tidyaudit:::.pl_profile_column
+  say <- tidyaudit:::.pl_say_filter
+  examined <- tidyaudit:::.pl_examined
+  testthat::local_mocked_bindings(
+    .pl_profile_column = function(x, opts) {
+      warning("the audit's own, about ", length(x), " values")
+      profile(x, opts)
+    },
+    .pl_say_filter = function(node) {
+      warning("the audit's own, about a line")
+      say(node)
+    },
+    .pl_examined = function(x) {
+      warning("the audit's own, about the run")
+      examined(x)
+    },
+    .package = "tidyaudit"
+  )
+  usual <- lines("'a'")
+  plain <- pl_counted(usual, audited = FALSE)
+  got <- run(usual, messages = TRUE)
+  expect_identical(got$raised, "NAs introduced by coercion")
+  expect_identical(got$f, plain$f)
+  expect_identical(warned(got$audit), c(0L, 0L, 0L, 1L, 0L, 0L))
+  expect_identical(unname(got$audit$statements)[[4L]]$n_warnings, 1L)
+  expect_equal(sum(pl_codes(got$audit) == "warning"), 1L)
+  expect_identical(pl_named(got$audit, "g")$warnings, "NAs introduced by coercion")
+  # Every step is recorded all the same, and every line is said.
+  expect_equal(pl_named(got$audit, "e")$diag$n_out, 2L)
+  expect_equal(pl_named(got$audit, "h")$nrow, 2L)
+  expect_equal(sum(grepl("filter: dropped", got$said, fixed = TRUE)), 2L)
+
+  # It is kept as a note of the audit's, each different one once.
+  notes <- got$audit$notes
+  expect_true(any(grepl("the audit's own, about 3 values", notes, fixed = TRUE)))
+  expect_true(any(grepl("the audit's own, about 2 values", notes, fixed = TRUE)))
+  expect_true(any(grepl("the audit's own, about a line", notes, fixed = TRUE)))
+  expect_true(any(grepl("the audit's own, about the run", notes, fixed = TRUE)))
+  expect_gt(length(got$audit$examined), 0L)
+  expect_identical(anyDuplicated(notes), 0L)
+  expect_false(any(grepl("could not|failed", notes)))
+  expect_true("internal" %in% vapply(got$audit$coverage, `[[`, character(1L), "kind"))
+  # Without values the note says where, and not what: a warning can quote data.
+  bare <- run(usual, values = FALSE)
+  expect_identical(bare$raised, "NAs introduced by coercion")
+  expect_gt(length(bare$audit$notes), 0L)
+  expect_false(any(grepl("the audit's own", bare$audit$notes, fixed = TRUE)))
+
+  # A session that turns warnings into errors stops for the script's warnings
+  # and for no other.
+  path <- pl_script(usual[1:3])
+  on.exit(unlink(path), add = TRUE)
+  env <- pl_env()
+  old <- options(warn = 2)
+  on.exit(options(old), add = TRUE)
+  strict <- audit_pipeline(path, env = env, open = FALSE, quiet = TRUE)
+  options(old)
+  expect_false(strict$failed)
+  expect_identical(env$f, plain$f)
+  expect_equal(pl_named(strict, "e")$diag$n_out, 2L)
+  expect_false(any(grepl("could not|failed", strict$notes)))
+  expect_true(pl_clean())
+})
+
+test_that("a factor with NA among its levels is a text column like any other", {
+  f <- addNA(factor(c("a", NA, "b ", "a", NA, "", "12", "N/A", "12")))
+  counts <- c("n_na", "n_distinct", "n_empty", "n_padded", "n_blank", "num_share", "n_na_like",
+              "date_share", "n_variant_groups")
+  for (values in c(TRUE, FALSE)) {
+    for (variants in c(5000L, 0L)) {
+      p <- pl_profile_of(f, values = values, max_variants = variants)
+      label <- sprintf("values = %s, max_variants = %d", values, variants)
+      expect_identical(p$kind, "chr", label = label)
+      expect_false(anyNA(unlist(p[counts])), label = label)
+      # The missing level is a value, counted among the values. It is not an
+      # empty string, nor padded, nor a word that stands for a missing value.
+      expect_identical(p$n_na, 0L, label = label)
+      expect_equal(p$n_distinct, 6, label = label)
+      expect_equal(p$n_empty, 1, label = label)
+      expect_equal(p$n_padded, 1, label = label)
+      expect_equal(p$n_blank, 0, label = label)
+      expect_equal(p$n_na_like, 1, label = label)
+      expect_equal(p$date_share, 0, label = label)
+      # And no more in the way of a number than the empty string is: "",
+      # "12" twice and the two rows of the missing level, of nine.
+      expect_equal(p$num_share, 5 / 9, label = label)
+    }
+  }
+  # With values it is among the levels and the most frequent values.
+  p <- pl_profile_of(f)
+  expect_true(anyNA(p$levels))
+  expect_setequal(p$top$values[1:3], c("a", "12", NA))
+  expect_equal(p$top$counts[1:3], c(2, 2, 2))
+  # Numbers but for one value: the missing level is not that value.
+  nearly <- pl_profile_of(addNA(factor(c(1:19, "x", NA)[c(1:20, 1:20, 21)])))
+  expect_equal(nearly$num_share, 39 / 41)
+  expect_identical(nearly$not_numeric, "x")
+  whole <- pl_profile_of(addNA(factor(c(1:19, NA))))
+  expect_equal(whole$num_share, 1)
+  expect_null(whole$not_numeric)
+
+  # A column too long to read in full, with nothing but missing values among
+  # the rows that are read, has no value to take a share of.
+  sparse <- c(NA, "a", rep(NA, 7))
+  for (values in c(TRUE, FALSE)) {
+    p <- pl_profile_of(sparse, values = values, sample_above = 5L, sample_size = 2L)
+    expect_identical(p[c("kind", "n_na", "n_distinct")], list(kind = "chr", n_na = 8L, n_distinct = 0L))
+  }
+
+  # In an audit the column costs nothing its neighbours have to say, with
+  # values and without.
+  lines <- c(
+    "d <- data.frame(row = 1:6, f = addNA(factor(c('a', NA, 'b', 'a', NA, 'b'))),",
+    "                k = c('p', 'q ', 'r', 'N/A', 's', 't'))",
+    "e <- dplyr::filter(d, row > 2)"
+  )
+  with <- pl_run(lines)
+  without <- pl_run(lines, values = FALSE)
+  about <- function(audit) {
+    vapply(audit$flags, function(f) paste(f$code, f$table, f$columns), character(1L))
+  }
+  expect_setequal(about(with), c("na_words d k", "padded d k"))
+  expect_identical(about(without), about(with))
+  for (audit in list(with, without)) {
+    expect_length(audit$notes, 0L)
+    node <- pl_named(audit, "d")
+    p <- audit$columns[[node$cols[[match("f", node$col_names)]]]]
+    expect_identical(p[c("type", "kind", "n_na")], list(type = "factor", kind = "chr", n_na = 0L))
+  }
+  expect_match(pl_flag(with, "na_words")$title, "\"N/A\" (1)", fixed = TRUE)
+  expect_identical(pl_flag(without, "na_words")$title,
+                   "`k` spells out missing values as text in 1 row")
+})
+
+test_that("no rule depends on a count being there", {
+  audit <- pl_run(c(
+    "raw <- data.frame(order_id = c(1:21, 21), ref_key = c(sprintf('k%02d', 1:21), 'k21'),",
+    "                  note = c('ok', 'OK ', '', ' ', 'N/A', 'null', rep('fine', 16)),",
+    "                  qty = c(as.character(1:20), '21 ', 'many'),",
+    "                  day = c(rep('2024-01-05', 21), '2024-02-28'),",
+    "                  pay = c(-99, seq(10, 200, by = 10), 9999), debt = c(-5, 1:21),",
+    "                  ratio = c(1, Inf, NaN, 4:22), big = c(2^60, 2^61, 3:22), same = 1, gone = NA,",
+    "                  seen = as.Date('2024-01-01') + c(-90000, 90000, 1:20))",
+    "kept <- dplyr::filter(raw, pay > 100)",
+    "by_note <- dplyr::count(raw, note)",
+    "fewer <- dplyr::distinct(raw, ref_key, .keep_all = TRUE)"
+  ))
+  expect_length(audit$notes, 0L)
+  found <- pl_codes(audit)
+  # Each of these is raised from a count in the profile of a column.
+  counted <- c("near_unique", "category_variants", "split_groups", "padded", "na_words",
+               "empty_strings", "text_number", "text_date", "sentinel", "negatives", "infinite",
+               "nan", "constant", "all_missing", "future_date", "ancient_date")
+  expect_true(all(counted %in% found))
+
+  # The rules read a finished audit, so they can be run again on one whose
+  # profiles lack a count: each count in turn, in every column that has it,
+  # and then all of them at once.
+  rules <- function(audit) {
+    tryCatch(pl_codes(list(flags = tidyaudit:::.pl_flags(audit))), error = function(e) NULL)
+  }
+  expect_identical(rules(audit), found)
+  fields <- unique(unlist(lapply(audit$columns, function(p) {
+    names(p)[vapply(p, function(v) is.numeric(v) && length(v) == 1L, logical(1L))]
+  })))
+  expect_true(all(c("n_na", "n_distinct", "n_empty", "n_blank", "n_padded", "n_na_like", "num_share",
+                    "date_share", "n_variant_groups", "n_neg", "n_zero", "n_inf", "n_nan",
+                    "n_future", "n_ancient", "min", "max") %in% fields))
+  without <- function(lacking) {
+    out <- audit
+    out$columns <- lapply(audit$columns, function(p) {
+      for (field in intersect(lacking, names(p))) p[[field]] <- p[[field]][NA]
+      p
+    })
+    out
+  }
+  for (field in fields) {
+    codes <- rules(without(field))
+    expect_false(is.null(codes), label = paste("the rules failing without", field))
+    # A count that is not known raises nothing, and costs no finding that is
+    # raised from something else.
+    expect_true(all(setdiff(found, codes) %in% counted), label = paste("what is found without", field))
+  }
+  codes <- rules(without(fields))
+  expect_false(is.null(codes))
+  expect_true(all(c("filter_most", "distinct_arbitrary", "inexact_number") %in% codes))
+})
+
+test_that("a table without column names is spoken of like any other", {
+  lines <- function(rename) c(
+    "bare <- data.frame(a = 1:6, b = c(1, Inf, 2, NaN, 5, 6))",
+    rename,
+    "part <- bare[1:4, ]"
+  )
+  about <- function(audit) {
+    vapply(audit$flags, function(f) {
+      paste(c(f$code, f$table, f$title, f$columns), collapse = " | ")
+    }, character(1L))
+  }
+  # What is said, without the place in the script it is said of.
+  spoken <- function(said) sub("^(.) .*\\.R:[0-9]+ +", "\\1 ", said)
+
+  said <- pl_said(lines("names(bare) <- NULL"))
+  audit <- audit_last()
+  expect_length(audit$notes, 0L)
+  expect_null(pl_named(audit, "part")$col_names)
+  expect_identical(pl_codes(audit), c("infinite", "nan", "infinite", "nan"))
+  expect_true(all(vapply(audit$flags, function(f) length(f$title) == 1L && !is.na(f$title),
+                         logical(1L))))
+  # A line for each finding of each statement: about the table as it was
+  # made, and again once its columns can no longer be told by name from the
+  # ones before. Nothing new is found in the rows taken from it.
+  expect_length(said, 4L)
+  expect_identical(spoken(said)[1:2],
+                   c("! bare: `b` has 1 infinite value", "! bare: `b` has 1 NaN value"))
+  expect_true(all(startsWith(spoken(said), "! bare: ")))
+  expect_equal(sum(grepl("has 1 infinite value", said, fixed = TRUE)), 2L)
+  expect_equal(sum(grepl("has 1 NaN value", said, fixed = TRUE)), 2L)
+  expect_equal(sum(grepl("\\.R:2 ", said)), 2L)
+
+  # A column without a name is spoken of as one whose name is empty.
+  empty <- pl_said(lines("names(bare) <- c('', '')"))
+  expect_identical(spoken(said), spoken(empty))
+  expect_identical(about(audit), about(audit_last()))
+  expect_length(audit_last()$notes, 0L)
+
+  # One column and no name, in a table that comes into the pipeline that way.
+  said <- pl_said("lone <- stats::setNames(data.frame(v = c(1, Inf, 3)), NULL)")
+  audit <- audit_last()
+  expect_length(audit$notes, 0L)
+  # It is also said to have a column without a name, which is not said aloud.
+  expect_identical(pl_codes(audit), c("infinite", "unnamed_columns"))
+  expect_identical(pl_flag(audit, "infinite")$title, "`` has 1 infinite value")
+  expect_identical(spoken(said), "! lone: `` has 1 infinite value")
+  expect_true(pl_clean())
+})
+
+# ---- Warnings a reader puts off, text that is not valid, what was left after the three defects ----
+
+test_that("a warning a reader puts off until the data is read still reaches the script", {
+  # A reader that parses a column only when it is first read gives its warning
+  # about values it could not parse then, once, to whoever reads first. Under
+  # the audit that is the audit. The warning is the script's all the same.
+  issue <- structure(class = c("vroom_parse_issue", "warning", "condition"),
+                     list(message = "One or more parsing issues", call = NULL))
+  told <- FALSE
+  profile <- tidyaudit:::.pl_profile_column
+  testthat::local_mocked_bindings(
+    .pl_profile_column = function(x, opts) {
+      if (!told) {
+        told <<- TRUE
+        warning(issue)
+      }
+      profile(x, opts)
+    },
+    .package = "tidyaudit"
+  )
+  lines <- c(
+    "kept <- tryCatch(nrow(dplyr::filter(d, v > 12)), warning = function(w) 'rejected')",
+    "again <- tryCatch(nrow(dplyr::filter(d, v > 12)), warning = function(w) 'rejected')"
+  )
+  run <- function(...) {
+    told <<- FALSE
+    env <- pl_env()
+    env$d <- data.frame(v = c(12, NA, 23))
+    path <- pl_script(lines)
+    on.exit(unlink(path), add = TRUE)
+    raised <- pl_heard(audit <- audit_pipeline(path, env = env, open = FALSE, quiet = TRUE, ...))
+    list(audit = audit, raised = raised, kept = env$kept, again = env$again)
+  }
+  got <- run()
+  # The handler the script set up hears it, the first time and only then.
+  expect_identical(got$kept, "rejected")
+  expect_identical(got$again, 1L)
+  expect_identical(got$raised, character())
+  # It is not a note of the audit's, and the call it came out of is recorded
+  # in full: it is handed on when the audit's own work is done.
+  expect_length(got$audit$notes, 0L)
+  filters <- Filter(function(n) identical(n$op, "filter"), got$audit$nodes)
+  expect_length(filters, 2L)
+  expect_equal(filters[[1L]]$diag$n_out, 1L)
+
+  # With nothing set up to hear it, it is a warning of the statement, as it
+  # would be without the audit.
+  lines <- "kept <- nrow(dplyr::filter(d, v > 12))"
+  got <- run()
+  expect_identical(got$raised, "One or more parsing issues")
+  expect_identical(got$kept, 1L)
+  expect_identical(unname(got$audit$statements)[[1L]]$warnings, "One or more parsing issues")
+  expect_length(got$audit$notes, 0L)
+  # Read first when a statement is gone over at its end, it reaches whoever
+  # runs the script.
+  lines <- c("e <- d[1:2, , drop = FALSE]", "n <- nrow(e)")
+  got <- run()
+  expect_identical(got$raised, "One or more parsing issues")
+  expect_length(got$audit$notes, 0L)
+  expect_true(pl_clean())
+})
+
+test_that("a lazy reader's parsing issue rejects the data with the audit as without", {
+  skip_if_not_installed("readr")
+  read <- function(lazy) {
+    sprintf("readr::read_csv(I('v\\n12\\nbad\\n23\\n'), col_types = 'd', lazy = %s)", lazy)
+  }
+  for (lazy in c(TRUE, FALSE)) {
+    lines <- c(
+      "total <- tryCatch(",
+      sprintf("  sum(%s$v, na.rm = TRUE),", read(lazy)),
+      "  warning = function(w) 'rejected'",
+      ")",
+      # The same reader with nothing set up to hear it.
+      sprintf("loose <- %s", read(lazy)),
+      "kept <- sum(loose$v, na.rm = TRUE)"
+    )
+    label <- paste("lazy =", lazy)
+    path <- pl_script(lines)
+    plain <- pl_env()
+    heard_plain <- pl_heard(source(path, local = plain))
+    env <- pl_env()
+    heard <- pl_heard(audit <- audit_pipeline(path, env = env, open = FALSE, quiet = TRUE))
+    expect_identical(env$total, plain$total, label = label)
+    expect_identical(env$kept, plain$kept, label = label)
+    expect_identical(heard, heard_plain, label = label)
+    expect_length(audit$notes, 0L)
+    expect_true(pl_clean())
+
+    # Started from inside the script.
+    tagged <- pl_script(c("tidyaudit::audit_on(open = FALSE, quiet = TRUE)", lines,
+                          "tidyaudit::audit_off()"))
+    env <- pl_env()
+    heard <- pl_heard(source(tagged, local = env))
+    expect_identical(env$total, plain$total, label = label)
+    expect_identical(env$kept, plain$kept, label = label)
+    expect_identical(heard, heard_plain, label = label)
+    expect_length(audit_last()$notes, 0L)
+    expect_true(pl_clean())
+    unlink(c(path, tagged))
+    # What makes this a test: this reader does reject the row when it is read.
+    if (lazy) expect_identical(plain$total, "rejected")
+  }
+})
+
+test_that("text that is not valid in its encoding costs the audit neither its findings nor its report", {
+  # A byte that is no character where every text is UTF-8: a file in Latin-1,
+  # read without saying so. Elsewhere any byte is a character.
+  skip_if_not(isTRUE(l10n_info()[["UTF-8"]]), "this session takes any byte for a character")
+  failed <- function(audit) grep("failed|could not", audit$notes, value = TRUE)
+  audits <- list()
+  usual <- c("d <- data.frame(id = c(1, 1, 2), k = c('a', 'b ', 'N/A'))", "e <- dplyr::filter(d, id > 1)")
+
+  # In the name of a column of a table that comes into the pipeline.
+  env <- pl_env()
+  env$d <- data.frame(id = c(1, 1, 2), k = c("a", "b ", "N/A"))
+  names(env$d)[1L] <- "id\xff"
+  path <- pl_script(c("e <- dplyr::filter(d, k != 'a')", "g <- transform(e, z = 1)"))
+  said <- cli::cli_fmt(audits$name <- audit_pipeline(path, env = env, open = FALSE, quiet = TRUE,
+                                                     messages = TRUE))
+  unlink(path)
+  expect_identical(failed(audits$name), character())
+  expect_true(all(c("na_words", "padded") %in% pl_codes(audits$name)))
+  # The name is kept as the table has it, and written out where it is shown.
+  expect_identical(pl_named(audits$name, "e")$col_names, c("id\xff", "k"))
+  shown <- unlist(lapply(audits$name$flags, function(f) c(f$title, f$detail, f$columns)))
+  expect_true(all(validEnc(shown)))
+  expect_true(any(grepl("filter: dropped 1 of 3 rows", said, fixed = TRUE)))
+  expect_true(any(grepl("spells out missing values as text", said, fixed = TRUE)))
+
+  # In a comment inside a statement.
+  path <- tempfile("pl-", fileext = ".R")
+  writeLines(c("d <- data.frame(id = c(1, 1, 2),  # caf\xe9", "                k = c('a', 'b ', 'N/A'))",
+               usual[[2L]]), path, useBytes = TRUE)
+  said <- cli::cli_fmt(audits$code <- audit_pipeline(path, env = pl_env(), open = FALSE, quiet = TRUE,
+                                                     messages = TRUE))
+  unlink(path)
+  expect_identical(failed(audits$code), character())
+  expect_true(all(c("na_words", "padded", "filter_most") %in% pl_codes(audits$code)))
+  code <- unname(audits$code$statements)[[1L]]$code
+  expect_true(validEnc(code))
+  expect_match(code, "# caf<e9>", fixed = TRUE)
+  expect_true(any(grepl("filter: dropped 2 of 3 rows", said, fixed = TRUE)))
+
+  # In what a warning says. The script's own warning is left as it is.
+  lines <- c(usual, "warning('caf\\xe9')")
+  path <- pl_script(lines)
+  raised <- pl_heard(audits$warning <- audit_pipeline(path, env = pl_env(), open = FALSE, quiet = TRUE))
+  unlink(path)
+  expect_identical(raised, "caf\xe9")
+  expect_identical(failed(audits$warning), character())
+  expect_identical(unname(audits$warning$statements)[[3L]]$warnings, "caf<e9>")
+  expect_identical(pl_flag(audits$warning, "warning")$title, "1 warning: caf<e9>")
+  expect_true("na_words" %in% pl_codes(audits$warning))
+
+  # In what the error that stops the run says.
+  path <- pl_script(c(usual, "stop('caf\\xe9 again')"))
+  expect_error(suppressMessages(audit_pipeline(path, env = pl_env(), open = FALSE, quiet = TRUE)))
+  unlink(path)
+  audits$error <- audit_last()
+  expect_true(audits$error$failed)
+  expect_identical(failed(audits$error), character())
+  expect_identical(pl_flag(audits$error, "error")$title, "Error: caf<e9> again")
+  expect_true("na_words" %in% pl_codes(audits$error))
+
+  # In the values of a key.
+  audits$key <- pl_run(c(
+    "x <- data.frame(k = c('a\\xff', 'b', 'c'), v = 1:3)",
+    "y <- data.frame(k = c('b', 'c', 'd'), w = 1:3)",
+    "j <- dplyr::left_join(x, y, by = 'k')"
+  ))
+  expect_identical(failed(audits$key), character())
+  expect_equal(pl_named(audits$key, "j")$diag$n_only_x, 1L)
+  expect_identical(pl_named(audits$key, "j")$diag$only_x, "\"a<ff>\"")
+  expect_true("join_unmatched" %in% pl_codes(audits$key))
+  expect_true(pl_clean())
+
+  # Every one of them prints, and goes into a report that is valid text.
+  skip_if_not_installed("jsonlite")
+  for (name in names(audits)) {
+    expect_true(any(grepl("Pipeline audit", cli::cli_fmt(print(audits[[name]])), fixed = TRUE)),
+                label = name)
+    out <- tempfile(fileext = ".html")
+    written <- tryCatch(audit_export(audits[[name]], out), error = function(e) conditionMessage(e))
+    expect_identical(written, normalizePath(out, winslash = "/", mustWork = FALSE), label = name)
+    if (file.exists(out)) expect_true(all(validUTF8(readLines(out, warn = FALSE))), label = name)
+    unlink(out)
+  }
+})
+
+test_that("a column that cannot be read in full says what is known of it", {
+  # The profile of a column whose values cannot be taken out fails. Its
+  # missing values can still be counted.
+  methods <- list(
+    `[.pl_stubborn` = function(x, i) stop("no taking out"),
+    `[.pl_mute` = function(x, i) stop("no taking out"),
+    is.na.pl_mute = function(x) stop("no saying")
+  )
+  for (name in names(methods)) assign(name, methods[[name]], envir = globalenv())
+  on.exit(rm(list = names(methods), envir = globalenv()), add = TRUE)
+  table <- function(shift = 0) {
+    env <- pl_env()
+    env$d <- data.frame(row = 1:6 + shift, k = c("p", "q ", "r", "N/A", "s", "t"))
+    env$d$odd <- structure(c("a", NA, "b", "a", NA, "b"), class = "pl_stubborn")
+    env$d$mute <- structure(c("a", NA, "b", "a", NA, "b"), class = "pl_mute")
+    env
+  }
+  lines <- "e <- transform(d, z = row * 2)"
+  first <- pl_run(lines, env = table())
+  node <- pl_named(first, "d")
+  profile <- function(column) first$columns[[node$cols[[match(column, node$col_names)]]]]
+  expect_identical(profile("odd")[c("kind", "n_na")], list(kind = "other", n_na = 2L))
+  expect_identical(profile("mute")[c("kind", "n_na")], list(kind = "other", n_na = NA_integer_))
+  expect_identical(node$n_na, 2)
+  expect_true(all(c("na_words", "padded") %in% pl_codes(first)))
+
+  # A missing count that is not known is no change since an earlier run, and
+  # does not stop the two from being compared.
+  second <- pl_run(lines, env = table(shift = 100), baseline = first)
+  expect_length(second$notes, 0L)
+  expect_false(is.null(second$drift))
+  compared <- Filter(function(t) identical(t$status, "compared"), second$drift$tables)
+  expect_gt(length(compared), 0L)
+  expect_true(all(vapply(compared, function(t) !length(t$missing), logical(1L))))
+
+  # Nothing read is nothing found: no share of the values is a number or a
+  # date when none of the rows that were read holds a value.
+  sparse <- pl_profile_of(c(NA, "a", rep(NA, 7)), sample_above = 5L, sample_size = 2L)
+  expect_identical(sparse[c("n_distinct", "num_share", "date_share")],
+                   list(n_distinct = 0L, num_share = 0, date_share = 0))
+})
+
+test_that("columns without a name are reported as such, however the table lacks them", {
+  audit <- pl_run(c(
+    "bare <- stats::setNames(data.frame(a = 1:3, b = 4:6), NULL)",
+    "blank <- stats::setNames(data.frame(a = 1:3, b = 4:6), c('', ''))",
+    "half <- stats::setNames(data.frame(a = 1:3, b = 4:6), c('a', NA))",
+    "auto <- stats::setNames(data.frame(a = 1:3, b = 4:6), c('...1', 'b'))",
+    "named <- data.frame(a = 1:3, A = 4:6)"
+  ))
+  expect_length(audit$notes, 0L)
+  titles <- function(code) {
+    vapply(Filter(function(f) identical(f$code, code), audit$flags), `[[`, character(1L), "title")
+  }
+  expect_setequal(titles("unnamed_columns"), c(
+    "`bare` has 2 columns without a name",
+    "`blank` has 2 columns without a name",
+    "`half` has 1 column without a name",
+    "`auto` has 1 column without a name: `...1`"
+  ))
+  # Having no name is not having a name that differs from another by its case.
+  expect_identical(titles("similar_names"), "Column names differ only by case or spacing: `a`, `A`")
+})
+
+test_that("the audit's own code stays behind its boundary wherever a script meets it", {
+  # Standing in for a function the script looks up, putting the stand-ins
+  # back when a package is attached, and reading a script that another runs.
+  owner <- tidyaudit:::.pl_owner
+  attach_shims <- tidyaudit:::.pl_attach_shims
+  srcref_text <- tidyaudit:::.pl_srcref_text
+  attached <- 0L
+  testthat::local_mocked_bindings(
+    .pl_owner = function(name, fn) {
+      if (identical(name, "filter")) warning("the audit's own, about a stand-in")
+      owner(name, fn)
+    },
+    .pl_attach_shims = function() {
+      attached <<- attached + 1L
+      # The first time is the audit starting, before any of the script.
+      if (attached > 1L) warning("the audit's own, about the search path")
+      attach_shims()
+    },
+    .pl_srcref_text = function(srcrefs, n, parsed = NULL) {
+      if (n == 1L) warning("the audit's own, about a script")
+      srcref_text(srcrefs, n, parsed)
+    },
+    .package = "tidyaudit"
+  )
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  child <- file.path(dir, "child.R")
+  writeLines("h <- data.frame(z = 1:2)", child)
+  lines <- c(
+    "library(stats)",
+    "d <- data.frame(x = 1:3)",
+    "e <- dplyr::filter(d, x > 1)",
+    "f <- tryCatch(dplyr::filter(d, x > 2), warning = function(w) 'a warning')",
+    sprintf("source('%s')", child)
+  )
+  plain <- pl_counted(lines, audited = FALSE)
+  env <- pl_env()
+  path <- pl_script(lines)
+  on.exit(unlink(path), add = TRUE)
+  raised <- pl_heard(audit <- audit_pipeline(path, env = env, open = FALSE, quiet = TRUE))
+  expect_identical(raised, character())
+  expect_identical(env$f, plain$f)
+  expect_true(all(vapply(audit$statements, function(st) !length(st$warnings), logical(1L))))
+  expect_false("warning" %in% pl_codes(audit))
+  for (about in c("a stand-in", "the search path", "a script")) {
+    expect_true(any(grepl(paste("the audit's own, about", about), audit$notes, fixed = TRUE)),
+                label = about)
+  }
+  expect_identical(anyDuplicated(audit$notes), 0L)
+  expect_equal(pl_named(audit, "e")$diag$n_out, 2L)
+  expect_equal(pl_named(audit, "h")$nrow, 2L)
+  expect_true(pl_clean())
+})
+
+test_that("a stage that fails while the audit is put together costs the others nothing", {
+  testthat::local_mocked_bindings(
+    .pl_outputs = function(x) stop("no outputs today"),
+    .package = "tidyaudit"
+  )
+  lines <- c("d <- data.frame(k = c(1, 2, NA))", "e <- dplyr::filter(d, k > 1)")
+  audit <- pl_run(lines)
+  expect_identical(audit$notes, "output summary failed: no outputs today")
+  expect_identical(audit$outputs, list())
+  expect_true("filter_na" %in% pl_codes(audit))
+  expect_true("internal" %in% vapply(audit$coverage, `[[`, character(1L), "kind"))
+  # What it failed on is data, for all the audit knows.
+  expect_identical(pl_run(lines, values = FALSE)$notes, "output summary failed")
+})
+
+# ---- Columns still on file, an audit that always ends, names kept as they are ----
+
+test_that("a column still on file is left there for the script to read", {
+  skip_if_not_installed("readr")
+  # A reader that parses a column only when it is asked for a value gives its
+  # warning about what it cannot parse then, once. Whether and when that
+  # happens is the script's doing: the audit reads no column that is still on
+  # file. Every case runs in a session that turns warnings into errors, where
+  # a column read by the audit alone stops the script.
+  both <- "readr::read_csv(I('good,bad\\n12,4\\n23,oops\\n'), col_types = 'dd', lazy = TRUE)"
+  one <- "readr::read_csv(I('v\\n12\\nbad\\n23\\n'), col_types = 'd', lazy = TRUE)"
+  cases <- list(
+    # Only the column that parses is ever read.
+    unused = sprintf("total <- sum(%s$good)", both),
+    # Read in one statement, used in another that is ready for the warning.
+    later = c(sprintf("d <- %s", one),
+              "total <- tryCatch(sum(d$v, na.rm = TRUE), warning = function(w) 'rejected')"),
+    # Verbs that carry the unread column along, change it, or sit next to it.
+    carried = c(
+      sprintf("d <- %s", both),
+      # A filter reads the rows it keeps, of every column: here the one row
+      # whose `bad` parses.
+      "kept <- dplyr::filter(d, good < 20)",
+      "over <- dplyr::mutate(d, bad = 0)",
+      "twice <- dplyr::mutate(d, good = good * 2)",
+      "first <- dplyr::distinct(d, good, .keep_all = TRUE)",
+      "joined <- dplyr::left_join(d, data.frame(good = 12, z = 1), by = 'good')",
+      "picked <- dplyr::select(d, bad, good)",
+      "alias <- d",
+      "total <- c(nrow(kept), sum(over$bad), sum(twice$good), nrow(first), nrow(joined), ncol(picked))"
+    )
+  )
+  # What the reader says of each column once the script has run: which are in
+  # memory, which still on file.
+  state <- "state <- if (exists('d')) utils::capture.output(vroom::vroom_str(d)) else NULL"
+  run <- function(lines, how, ...) {
+    env <- pl_env()
+    lines <- c(lines, state)
+    if (identical(how, "tagged")) {
+      lines <- c("tidyaudit::audit_on(open = FALSE, quiet = TRUE)", lines, "tidyaudit::audit_off()")
+    }
+    path <- pl_script(lines)
+    old <- options(warn = 2)
+    on.exit({
+      options(old)
+      unlink(path)
+      pl_end()
+    }, add = TRUE)
+    failed <- tryCatch({
+      if (identical(how, "pipeline")) {
+        audit_pipeline(path, env = env, open = FALSE, quiet = TRUE, ...)
+      } else {
+        source(path, local = env)
+      }
+      NULL
+    }, error = function(e) conditionMessage(e))
+    list(failed = failed, total = env$total, state = env$state,
+         audit = if (identical(how, "plain")) NULL else audit_last())
+  }
+  for (name in names(cases)) {
+    plain <- run(cases[[name]], "plain")
+    expect_null(plain$failed, label = paste(name, "plain"))
+    for (how in c("pipeline", "tagged")) {
+      label <- paste(name, how)
+      got <- run(cases[[name]], how)
+      expect_null(got$failed, label = label)
+      expect_identical(got$total, plain$total, label = label)
+      # The audit read nothing the script did not: the same columns are in
+      # memory, and the same still on file.
+      expect_identical(got$state, plain$state, label = label)
+      expect_length(got$audit$notes, 0L)
+      expect_true(pl_clean())
+    }
+  }
+  expect_identical(run(cases$unused, "plain")$total, 35)
+  expect_identical(run(cases$later, "plain")$total, "rejected")
+  # The reader's parsing problems are reported as far as the reader has met
+  # them, which is as far as the script has read: none of a column nothing
+  # read, and the one the script was warned of.
+  expect_false("parse_problems" %in% pl_codes(run(cases$unused, "pipeline")$audit))
+  for (how in c("pipeline", "tagged")) {
+    met <- pl_flag(run(cases$later, how)$audit, "parse_problems")
+    expect_match(met$title, "reported at least 1 parsing problem", fixed = TRUE, label = how)
+    expect_match(met$detail, "read lazily", fixed = TRUE, label = how)
+  }
+
+  # What the audit says of such a table: the type of a column it did not read
+  # and nothing else, and that it was not read.
+  audit <- run(cases$carried, "pipeline", keys = list(d = "bad", kept = "good"))$audit
+  expect_length(audit$notes, 0L)
+  profile <- function(table, column) {
+    node <- pl_named(audit, table)
+    audit$columns[[node$cols[[match(column, node$col_names)]]]]
+  }
+  expect_identical(profile("d", "bad"), list(type = "numeric", kind = "unread"))
+  expect_identical(profile("d", "good"), list(type = "numeric", kind = "unread"))
+  # What a verb returns in memory is examined: the rows a filter kept, a
+  # column the script made, whatever it replaced.
+  expect_identical(profile("kept", "good")[c("kind", "n_na")], list(kind = "num", n_na = 0L))
+  expect_identical(profile("kept", "bad")$kind, "num")
+  expect_identical(profile("over", "bad")$kind, "num")
+  expect_identical(profile("twice", "good")$kind, "num")
+  # A column carried along unread stays unread, under whatever name.
+  for (table in c("twice", "first", "joined", "picked")) {
+    expect_identical(profile(table, "bad")$kind, "unread", label = table)
+  }
+  # A column the script only read is examined where it is first in memory,
+  # and is not said to have been changed there.
+  expect_identical(profile("picked", "good")$kind, "num")
+  expect_identical(pl_named(audit, "picked")$changes$modified, character())
+  expect_identical(pl_named(audit, "over")$changes$modified, "bad")
+  # The join compared `good`, which is in memory by then, and is checked.
+  expect_identical(pl_named(audit, "joined")$diag$relation, "one-to-one")
+  expect_null(pl_named(audit, "d")$dup_rows)
+  # A declared key is checked where its column is in memory, and not where it
+  # is still on file.
+  expect_true(pl_named(audit, "kept")$key$valid)
+  expect_null(pl_named(audit, "d")$key)
+  expect_false("key_invalid" %in% pl_codes(audit))
+  gaps <- Filter(function(g) identical(g$kind, "unread"), audit$coverage)
+  expect_length(gaps, 1L)
+  expect_match(gaps[[1L]]$text, "still on file", fixed = TRUE)
+  expect_true(any(grepl("`d`: `good`, `bad`", gaps[[1L]]$items, fixed = TRUE)))
+  keys <- Filter(function(g) identical(g$kind, "unread_keys"), audit$coverage)
+  expect_length(keys, 1L)
+  expect_true(any(grepl("`d`", keys[[1L]]$items, fixed = TRUE)))
+  skip_if_not_installed("jsonlite")
+  out <- tempfile(fileext = ".html")
+  on.exit(unlink(out), add = TRUE)
+  expect_identical(audit_export(audit, out), normalizePath(out, winslash = "/"))
+})
+
+test_that("an audit ends, and leaves nothing behind, whatever its last step meets", {
+  after <- function() {
+    clean <- pl_clean()
+    pl_end()
+    another <- tryCatch({
+      pl_run("i <- 1")
+      TRUE
+    }, error = function(e) conditionMessage(e))
+    list(clean = clean, another = another)
+  }
+
+  # Going over the last statement fails outright.
+  testthat::local_mocked_bindings(
+    .pl_tag_rest_end = function(s) stop("nothing closes today"),
+    .package = "tidyaudit"
+  )
+  lines <- c("d <- data.frame(k = c(1, 2, NA))", "e <- dplyr::filter(d, k > 1)")
+  audit <- tryCatch(pl_run(lines), error = function(e) conditionMessage(e))
+  last <- audit_last()
+  left <- after()
+  expect_true(left$clean)
+  expect_true(left$another)
+  # The audit of everything up to there is still handed over.
+  expect_s3_class(audit, "pipeline_audit")
+  expect_true("filter_na" %in% pl_codes(audit))
+  expect_identical(audit$notes, "closing the audit failed: nothing closes today")
+  expect_identical(last, audit)
+
+  # audit_off() cannot work out how the run is going: it fails, and the
+  # audit is over all the same.
+  testthat::local_mocked_bindings(
+    .pl_exit_verdict = function(f) stop("no verdict today"),
+    .package = "tidyaudit"
+  )
+  job <- function() {
+    audit_on(open = FALSE, quiet = TRUE)
+    d <- data.frame(k = 1:3)
+    audit_off()
+  }
+  expect_error(job(), "no verdict today")
+  left <- after()
+  expect_true(left$clean)
+  expect_true(left$another)
+})
+
+test_that("an audit ended by its script leaves nothing behind when a warning is owed", {
+  # A warning the script is owed (see the test of a reader's warning above) is
+  # raised while the audit goes over the last statement, in a session that
+  # turns warnings into errors.
+  issue <- structure(class = c("vroom_parse_issue", "warning", "condition"),
+                     list(message = "One or more parsing issues", call = NULL))
+  profile <- tidyaudit:::.pl_profile_column
+  testthat::local_mocked_bindings(
+    .pl_profile_column = function(x, opts) {
+      warning(issue)
+      profile(x, opts)
+    },
+    .package = "tidyaudit"
+  )
+  job <- function() {
+    audit_on(name = "ended by the script", open = FALSE, quiet = TRUE)
+    d <- data.frame(v = c(12, NA, 23))
+    audit_off()
+    nrow(d)
+  }
+  old <- options(warn = 2)
+  on.exit({
+    options(old)
+    pl_end()
+  }, add = TRUE)
+  out <- tryCatch(job(), error = function(e) conditionMessage(e))
+  options(old)
+  # The script hears what it is owed, as the error this session makes of it,
+  # once the audit has ended and handed over its result.
+  expect_match(out, "One or more parsing issues", fixed = TRUE)
+  expect_true(pl_clean())
+  expect_identical(audit_last()$name, "ended by the script")
+  expect_equal(pl_named(audit_last(), "d")$nrow, 3L)
+  expect_true(isTRUE(audit_last()$delivered))
+  expect_s3_class(pl_run("i <- 1"), "pipeline_audit")
+})
+
+test_that("a table read lazily and never used does not stop audit_off()", {
+  skip_if_not_installed("readr")
+  env <- pl_env()
+  path <- pl_script("incoming <- readr::read_csv(I('v\\n12\\nbad\\n23\\n'), col_types = 'd', lazy = TRUE)")
+  source(path, local = env)
+  unlink(path)
+  job <- function() {
+    audit_on(open = FALSE, quiet = TRUE)
+    d <- env$incoming
+    audit_off()
+    nrow(d)
+  }
+  old <- options(warn = 2)
+  on.exit({
+    options(old)
+    pl_end()
+  }, add = TRUE)
+  out <- tryCatch(job(), error = function(e) conditionMessage(e))
+  options(old)
+  expect_identical(out, 3L)
+  expect_true(pl_clean())
+  expect_length(audit_last()$notes, 0L)
+  expect_s3_class(pl_run("i <- 1"), "pipeline_audit")
+})
+
+test_that("a column whose name is not valid text is still found by its name", {
+  skip_if_not(isTRUE(l10n_info()[["UTF-8"]]), "this session takes any byte for a character")
+  lines <- function(name) c(
+    "d <- data.frame(id = 1:3, amount = c('10', 'oops', '20'))",
+    sprintf("names(d)[2] <- '%s'", name),
+    "parsed <- suppressWarnings(dplyr::mutate(d, dplyr::across(2, as.numeric)))",
+    # A total that moves because a join repeats rows.
+    "pay <- stats::setNames(data.frame(k = c(1, 1, 2), v = c(10, 10, 30)), c('k', names(d)[2]))",
+    "more <- dplyr::left_join(pay, data.frame(k = c(2, 2), z = 1:2), by = 'k')"
+  )
+  about <- function(audit) vapply(audit$flags, function(f) paste(f$severity, f$code), character(1L))
+  for (values in c(TRUE, FALSE)) {
+    odd <- pl_run(lines("amount\\xe9"), values = values)
+    usual <- pl_run(lines("amount_e"), values = values)
+    # Everything found for a name that is valid text is found for this one.
+    expect_identical(about(odd), about(usual))
+    expect_true("high coercion_na" %in% about(odd))
+    expect_length(odd$notes, 0L)
+    changed <- pl_named(odd, "parsed")$diag$modified
+    expect_length(changed, 1L)
+    expect_identical(changed[[1L]]$na_new, 1L)
+    expect_identical(changed[[1L]]$n_changed, pl_named(usual, "parsed")$diag$modified[[1L]]$n_changed)
+    # Totals are only kept with values.
+    expect_length(pl_named(odd, "more")$diag$sums, if (values) 1L else 0L)
+    # The record keeps the name as the table has it. Where it is shown, the
+    # byte that is no character is written out.
+    expect_identical(pl_named(odd, "parsed")$col_names, c("id", "amount\xe9"))
+    expect_identical(changed[[1L]]$column, "amount\xe9")
+    flag <- pl_flag(odd, "coercion_na")
+    expect_match(flag$title, "of `amount<e9>` became NA", fixed = TRUE)
+    expect_identical(flag$columns, "amount<e9>")
+    if (values) {
+      expect_match(pl_flag(odd, "join_row_growth")$detail, "sum of `amount<e9>`", fixed = TRUE)
+    }
+    shown <- unlist(lapply(odd$flags, function(f) c(f$title, f$detail, f$columns)))
+    expect_true(all(validEnc(shown)))
+  }
+  said <- pl_said(lines("amount\\xe9"))
+  expect_true(any(grepl("of `amount<e9>` became NA", said, fixed = TRUE)))
+  expect_length(audit_last()$notes, 0L)
+  skip_if_not_installed("jsonlite")
+  out <- tempfile(fileext = ".html")
+  on.exit(unlink(out), add = TRUE)
+  expect_identical(audit_export(audit_last(), out), normalizePath(out, winslash = "/"))
+  expect_true(all(validUTF8(readLines(out, warn = FALSE))))
 })

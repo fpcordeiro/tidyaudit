@@ -745,7 +745,14 @@ function changesHtml(n) {
   return rows.length ? '<div class="sec"><h3>Columns</h3>' + kv(rows) + '</div>' : '';
 }
 
+// The most frequent values of a text column, one for each count. A missing
+// value among the levels of a factor arrives as null, and when it is the only
+// value, in place of the list.
+function topValues(p) { var n = A(p.top.counts).length, v = p.top.values == null ? [] : A(p.top.values).slice(); while (v.length < n) v.push(null); return v; }
+function topLabel(v) { return v == null ? '(missing)' : (v === '' ? '(empty)' : v); }
 function colSummary(p) {
+  // A column a lazy reader still had on file: the audit did not read it.
+  if (p.kind === 'unread') return '<span class="muted">still on file: read lazily, not yet used</span>';
   if (!p) return '';
   if (p.kind === 'num') {
     if (p.min == null) return '<span class="muted">' + (meta.values === false ? 'values not recorded' : 'all missing') + '</span>';
@@ -757,7 +764,7 @@ function colSummary(p) {
     return '<div>' + fNum(p.min) + ' – ' + fNum(p.max) + ' <span class="muted">· median ' + fNum(p.median) + '</span></div>' + bar;
   }
   if (p.kind === 'chr') {
-    var top = p.top ? A(p.top.values).slice(0, 3).map(function (v, i) { return esc(v === '' ? '(empty)' : v) + ' <span class="muted">' + fInt(A(p.top.counts)[i]) + '</span>'; }).join(' · ') : '';
+    var top = p.top ? topValues(p).slice(0, 3).map(function (v, i) { return esc(topLabel(v)) + ' <span class="muted">' + fInt(A(p.top.counts)[i]) + '</span>'; }).join(' · ') : '';
     return top || '<span class="muted">' + fInt(p.n_distinct) + ' distinct</span>';
   }
   if (p.kind === 'date') return p.min == null ? '<span class="muted">values not recorded</span>' : esc(p.min) + ' → ' + esc(p.max);
@@ -778,7 +785,7 @@ function colDetail(p, nrow) {
     if (p.top) {
       var mx = Math.max.apply(null, A(p.top.counts).concat([1]));
       h += '<div class="bars" style="margin-top:8px">';
-      A(p.top.values).forEach(function (v, i) { var c = A(p.top.counts)[i]; h += '<span class="bl" title="' + esc(v) + '">' + esc(v === '' ? '(empty)' : v) + '</span><span><span class="bb" style="display:block;width:' + (100 * c / mx) + '%"></span></span><span class="bv">' + fInt(c) + '</span>'; });
+      topValues(p).forEach(function (v, i) { var c = A(p.top.counts)[i]; h += '<span class="bl" title="' + esc(v == null ? topLabel(v) : v) + '">' + esc(topLabel(v)) + '</span><span><span class="bb" style="display:block;width:' + (100 * c / mx) + '%"></span></span><span class="bv">' + fInt(c) + '</span>'; });
       h += '</div>';
     }
     A(p.variants).forEach(function (g) { h += '<p class="muted" style="margin:6px 0 0">Same value, written differently: ' + A(g.values).map(function (v, i) { return '<code>' + esc(JSON.stringify(v)) + '</code> ' + fInt(A(g.counts)[i]); }).join(' · ') + '</p>'; });
@@ -797,7 +804,7 @@ function columnsTable(n) {
     var tag = added.indexOf(name) >= 0 ? '<span class="tag new">new</span>' : (modified.indexOf(name) >= 0 && (n.cls === 'mutate' || n.cls === 'fill' || n.cls === 'modify') ? '<span class="tag new">changed</span>' : '');
     var key = p.unique ? '<span class="tag" title="Every row has a different value and none is missing">unique</span>' : '';
     h += '<tr class="click" data-col="' + n.id + ':' + j + '"><td><code>' + esc(name) + '</code>' + tag + key + '</td><td class="muted">' + esc(p.type || '') + '</td>' +
-      '<td class="num">' + (p.n_na ? fInt(p.n_na) + ' <span class="muted">(' + fPct(n.nrow ? p.n_na / n.nrow : 0, 0) + ')</span>' : '<span class="muted">0</span>') + '</td>' +
+      '<td class="num">' + (p.kind === 'unread' ? '' : (p.n_na ? fInt(p.n_na) + ' <span class="muted">(' + fPct(n.nrow ? p.n_na / n.nrow : 0, 0) + ')</span>' : '<span class="muted">0</span>')) + '</td>' +
       '<td class="num">' + (p.n_distinct == null ? '' : fInt(p.n_distinct) + (p.approx ? '~' : '')) + '</td><td>' + colSummary(p) + '</td></tr>';
   });
   return h + '</table>';

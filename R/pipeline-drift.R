@@ -124,14 +124,16 @@
         )
       }
     }
-    share_a <- if (isTRUE(old$nrow > 0)) (a$n_na %||% 0) / old$nrow else 0
-    share_b <- if (isTRUE(new$nrow > 0)) (b$n_na %||% 0) / new$nrow else 0
-    if (abs(share_b - share_a) >= 0.05) {
+    share_a <- if (isTRUE(old$nrow > 0)) (a$n_na %||% NA) / old$nrow else 0
+    share_b <- if (isTRUE(new$nrow > 0)) (b$n_na %||% NA) / new$nrow else 0
+    # A column whose profile could not be taken, or that was not read, has no
+    # count to compare.
+    if (isTRUE(abs(share_b - share_a) >= 0.05)) {
       missing[[length(missing) + 1L]] <- list(column = col, from = share_a, to = share_b)
     }
     # Identifiers grow with the table; a moving mean says nothing about them.
     counter <- isTRUE(a$unique) || isTRUE(b$unique) ||
-      grepl(.pl_id_like, tolower(col), perl = TRUE)
+      grepl(.pl_id_like, tolower(.pl_valid_text(col)), perl = TRUE)
     if (!counter && identical(a$kind, "num") && isTRUE(is.finite(a$mean)) &&
         isTRUE(is.finite(b$mean)) && a$mean != 0) {
       rel <- (b$mean - a$mean) / abs(a$mean)

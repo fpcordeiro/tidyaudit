@@ -189,6 +189,17 @@
 
   flags <- c(flags, x$drift$flags)
   if (!length(flags)) return(flags)
+  # What a finding says is for reading. The names and values it quotes are
+  # the data's own, and are written out here if they are not valid text; see
+  # .pl_valid_text().
+  said <- c("table", "title", "detail", "columns", "where")
+  for (i in seq_along(flags)) {
+    for (field in said) {
+      if (is.character(flags[[i]][[field]])) {
+        flags[[i]][[field]] <- .pl_valid_text(flags[[i]][[field]])
+      }
+    }
+  }
   rank <- c(high = 1L, medium = 2L, info = 3L)
   ord <- order(rank[vapply(flags, `[[`, character(1L), "severity")])
   flags <- flags[ord]
@@ -672,15 +683,20 @@
         columns = z$column)
   }
   if (isTRUE(d$problems > 0)) {
+    # Of a file read lazily the reader has only met the problems in what the
+    # pipeline has read; see .pl_recount_problems().
+    so_far <- isTRUE(d$problems_so_far)
     add(node, "high", "parse_problems", "types",
-        sprintf("%s reported %s parsing problem%s", what, .pl_n(d$problems), .pl_s(d$problems)),
-        "Some cells did not fit the column type and were set to NA. Inspect them with readr::problems().")
+        sprintf("%s reported %s%s parsing problem%s", what, if (so_far) "at least " else "",
+                .pl_n(d$problems), .pl_s(d$problems)),
+        paste0("Some cells did not fit the column type and were set to NA. Inspect them with readr::problems().",
+               if (so_far) " The file was read lazily: these are the problems the reader had met when the pipeline last used the table, and what is still on file may hold more." else ""))
   }
   if (identical(d$types_declared, FALSE)) {
     flagged <- vapply(d$lost_zeros, `[[`, character(1L), "column")
     kinds <- vapply(node$cols, function(id) x$columns[[id]]$kind %||% "", character(1L))
     ids <- node$col_names[kinds == "num" &
-                            grepl(.pl_id_like, tolower(node$col_names), perl = TRUE)]
+                            grepl(.pl_id_like, tolower(.pl_valid_text(node$col_names)), perl = TRUE)]
     ids <- setdiff(ids, flagged)
     add(node, "info", "types_guessed", "types",
         sprintf("%s: column types were guessed", what),
@@ -701,17 +717,32 @@
 .pl_rules_columns <- function(x, node, add, seen) {
   entry <- node$class %in% c("read", "source", "collect")
   upstream <- NULL
+  # A table without column names has none to read. Its columns go by the
+  # empty name, as those of a table whose names are all empty do.
+  #
+  # `called` is what the table calls its columns, and what a problem already
+  # reported is remembered by. `legible` is the same names as they can be
+  # matched and said: a name that is not valid text is written out there, and
+  # nowhere else (see .pl_valid_text()).
+  called <- node$col_names %||% character(length(node$cols))
+  legible <- .pl_valid_text(called)
   if (entry) {
-    odd <- grepl("^\\.\\.\\.[0-9]+$|^$", node$col_names)
+    # No name at all, or one a reader made up for a column that had none.
+    nameless <- is.na(called) | !nzchar(called)
+    odd <- nameless | grepl("^\\.\\.\\.[0-9]+$", legible)
     if (any(odd)) {
+      made_up <- legible[odd & !nameless]
       add(node, "info", "unnamed_columns", "types",
-          sprintf("`%s` has %s column%s without a name: %s", .pl_node_title(x, node$id),
-                  sum(odd), .pl_s(sum(odd)), .pl_cols_text(node$col_names[odd])),
+          sprintf("`%s` has %s column%s without a name%s", .pl_node_title(x, node$id),
+                  sum(odd), .pl_s(sum(odd)),
+                  if (length(made_up)) paste0(": ", .pl_cols_text(made_up)) else ""),
           "Often a row index that was saved into the file along with the data.",
-          columns = node$col_names[odd])
+          columns = legible[odd])
     }
-    folded <- tolower(trimws(node$col_names))
-    twins <- node$col_names[folded %in% folded[duplicated(folded)]]
+    # Having no name is not having one that differs from another by its case.
+    folded <- tolower(trimws(legible))
+    folded[nameless] <- NA
+    twins <- legible[folded %in% folded[duplicated(folded) & !nameless]]
     if (length(twins)) {
       add(node, "info", "similar_names", "types",
           sprintf("Column names differ only by case or spacing: %s", .pl_cols_text(twins)),
@@ -732,12 +763,12 @@
   fresh <- character()
   for (j in seq_along(node$cols)) {
     p <- x$columns[[node$cols[[j]]]]
-    col <- node$col_names[[j]]
+    col <- legible[[j]]
     if (is.null(p)) next
     # TRUE the first time this problem shows up in this column's lineage.
     once <- function(code) {
       if (twins) {
-        key <- paste(code, col, sep = "\r")
+        key <- paste(code, called[[j]], sep = "\r")
         if (length(seen[[key]])) {
           if (is.null(upstream)) upstream <<- .pl_upstream(x, node$id)
           if (any(seen[[key]] %in% upstream)) return(FALSE)
@@ -752,7 +783,7 @@
       }
       i <- at[[j]]
       if (is.na(i)) {
-        fresh[[length(fresh) + 1L]] <<- paste(code, col, sep = "\r")
+        fresh[[length(fresh) + 1L]] <<- paste(code, called[[j]], sep = "\r")
         return(TRUE)
       }
       if (is.null(upstream)) upstream <<- .pl_upstream(x, node$id)
@@ -808,7 +839,8 @@
             "R does not treat these as missing: is.na() is FALSE, and they count as a category of their own.",
             columns = col)
       }
-      empties <- (p$n_empty %||% 0) + (p$n_blank %||% 0)
+      # Whichever of the two counts is known.
+      empties <- sum(p$n_empty, p$n_blank, na.rm = TRUE)
       if (empties > 0 && once("empty_strings")) {
         add(node, "info", "empty_strings", "missing",
             sprintf("`%s` has %s empty or blank string%s", col, .pl_n_rows(p, empties),
@@ -875,7 +907,7 @@
                    " A code such as 999 standing in for \"missing\" will distort every mean and sum."),
             columns = col)
       }
-      rare_neg <- isTRUE(p$n_neg > 0) && n_ok > 0 && p$n_neg / n_ok <= 0.05 &&
+      rare_neg <- isTRUE(p$n_neg > 0) && isTRUE(n_ok > 0 && p$n_neg / n_ok <= 0.05) &&
         isTRUE(p$mostly_positive)
       if (rare_neg && isTRUE(p$code_min)) {
         if (once("sentinel_min")) {
@@ -1025,9 +1057,10 @@
 # An identifier that is unique for almost every row usually marks duplicates.
 .pl_near_unique <- function(node, col, p, add, once) {
   n_ok <- node$nrow - (p$n_na %||% 0)
-  if (isTRUE(p$approx) || n_ok < 2 || is.null(p$n_distinct)) return(invisible(NULL))
+  # Without both counts there is nothing to say.
+  if (isTRUE(p$approx) || !isTRUE(n_ok >= 2) || is.null(p$n_distinct)) return(invisible(NULL))
   ratio <- p$n_distinct / n_ok
-  if (ratio >= 0.9 && ratio < 1 && once("near_unique")) {
+  if (isTRUE(ratio >= 0.9 && ratio < 1) && once("near_unique")) {
     add(node, "medium", "near_unique", "keys",
         sprintf("`%s` is almost a key: %s row%s share a value with another row", col,
                 .pl_n(n_ok - p$n_distinct), .pl_s(n_ok - p$n_distinct)),
@@ -1190,6 +1223,35 @@
     add("sampled",
         sprintf("%d table state%s too large to read every value of. Quartiles, distinct counts and the checks on text values come from an evenly spaced sample of rows, and the counts they give are estimates. Row counts, missing values, ranges and totals are exact.",
                 length(sampled), if (length(sampled) == 1L) " is" else "s are"))
+  }
+  # Columns a lazy reader still had on file when a step was recorded are left
+  # for the pipeline to read; see .pl_lazy().
+  on_file <- function(n) {
+    vapply(n$cols, function(id) identical(profiles[[id]]$kind, "unread"), logical(1L))
+  }
+  unread <- if (any(vapply(x$columns, function(p) identical(p$kind, "unread"), logical(1L)))) {
+    Filter(function(n) any(on_file(n)), visible)
+  } else {
+    list()
+  }
+  if (length(unread)) {
+    add("unread",
+        sprintf("%d table state%s columns that were still on file when the step was recorded: read lazily, and not used by the pipeline up to there. The audit reads a column only once the pipeline has brought it into memory, so nothing is known of the values of those columns at those steps. To have every column examined, read the file with `lazy = FALSE` (readr) or `altrep = FALSE` (vroom).",
+                length(unread), if (length(unread) == 1L) " has" else "s have"),
+        vapply(unread, function(n) {
+          cols <- (n$col_names %||% character(length(n$cols)))[on_file(n)]
+          trimws(sprintf("%s  `%s`: %s", .pl_where(x, n), .pl_node_title(x, n$id),
+                         .pl_cols_text(cols)))
+        }, character(1L)))
+  }
+  unkeyed <- Filter(function(n) length(n$unread_keys) > 0L, visible)
+  if (length(unkeyed)) {
+    add("unread_keys",
+        sprintf("%d declared key%s not checked: a column of the key was still on file, and checking it means reading it.",
+                length(unkeyed), if (length(unkeyed) == 1L) " was" else "s were"),
+        vapply(unkeyed, function(n) {
+          trimws(sprintf("%s  `%s`", .pl_where(x, n), .pl_node_title(x, n$id)))
+        }, character(1L)))
   }
   if (length(x$foreign)) {
     n <- x$foreign_n %||% length(x$foreign)

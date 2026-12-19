@@ -4431,7 +4431,10 @@ test_that("a column that cannot be read in full says what is known of it", {
   profile <- function(column) first$columns[[node$cols[[match(column, node$col_names)]]]]
   expect_identical(profile("odd")[c("kind", "n_na")], list(kind = "other", n_na = 2L))
   expect_identical(profile("mute")[c("kind", "n_na")], list(kind = "other", n_na = NA_integer_))
-  expect_identical(node$n_na, 2)
+  # A total with a count missing from it is not known either: it is not the
+  # total of the counts there are.
+  expect_identical(node$n_na, NA_real_)
+  expect_identical(pl_named(first, "e")$changes$n_na, c(NA_real_, NA_real_))
   expect_true(all(c("na_words", "padded") %in% pl_codes(first)))
 
   # A missing count that is not known is no change since an earlier run, and
@@ -4543,6 +4546,42 @@ test_that("a stage that fails while the audit is put together costs the others n
 
 # ---- Columns still on file, an audit that always ends, names kept as they are ----
 
+# Runs a script in a session that turns warnings into errors: as it is
+# ("plain"), under audit_pipeline() ("pipeline"), or between audit_on() and
+# audit_off() ("tagged"). Returns whether it stopped, what it left in `total`,
+# what the reader says of each column of `d` once it has run (which are in
+# memory, which still on file), and the audit.
+pl_strict_run <- function(lines, how, ...) {
+  env <- pl_env()
+  lines <- c(lines, "state <- if (exists('d')) utils::capture.output(vroom::vroom_str(d)) else NULL")
+  if (identical(how, "tagged")) {
+    lines <- c("tidyaudit::audit_on(open = FALSE, quiet = TRUE)", lines, "tidyaudit::audit_off()")
+  }
+  path <- pl_script(lines)
+  old <- options(warn = 2)
+  on.exit({
+    options(old)
+    unlink(path)
+    pl_end()
+  }, add = TRUE)
+  failed <- tryCatch({
+    if (identical(how, "pipeline")) {
+      audit_pipeline(path, env = env, open = FALSE, quiet = TRUE, ...)
+    } else {
+      source(path, local = env)
+    }
+    NULL
+  }, error = function(e) conditionMessage(e))
+  list(failed = failed, total = env$total, state = env$state,
+       audit = if (identical(how, "plain")) NULL else audit_last())
+}
+
+# The profile the audit holds of one column of the table that goes by `table`.
+pl_column <- function(audit, table, column) {
+  node <- pl_named(audit, table)
+  audit$columns[[node$cols[[match(column, node$col_names)]]]]
+}
+
 test_that("a column still on file is left there for the script to read", {
   skip_if_not_installed("readr")
   # A reader that parses a column only when it is asked for a value gives its
@@ -4573,33 +4612,7 @@ test_that("a column still on file is left there for the script to read", {
       "total <- c(nrow(kept), sum(over$bad), sum(twice$good), nrow(first), nrow(joined), ncol(picked))"
     )
   )
-  # What the reader says of each column once the script has run: which are in
-  # memory, which still on file.
-  state <- "state <- if (exists('d')) utils::capture.output(vroom::vroom_str(d)) else NULL"
-  run <- function(lines, how, ...) {
-    env <- pl_env()
-    lines <- c(lines, state)
-    if (identical(how, "tagged")) {
-      lines <- c("tidyaudit::audit_on(open = FALSE, quiet = TRUE)", lines, "tidyaudit::audit_off()")
-    }
-    path <- pl_script(lines)
-    old <- options(warn = 2)
-    on.exit({
-      options(old)
-      unlink(path)
-      pl_end()
-    }, add = TRUE)
-    failed <- tryCatch({
-      if (identical(how, "pipeline")) {
-        audit_pipeline(path, env = env, open = FALSE, quiet = TRUE, ...)
-      } else {
-        source(path, local = env)
-      }
-      NULL
-    }, error = function(e) conditionMessage(e))
-    list(failed = failed, total = env$total, state = env$state,
-         audit = if (identical(how, "plain")) NULL else audit_last())
-  }
+  run <- pl_strict_run
   for (name in names(cases)) {
     plain <- run(cases[[name]], "plain")
     expect_null(plain$failed, label = paste(name, "plain"))
@@ -4635,8 +4648,11 @@ test_that("a column still on file is left there for the script to read", {
     node <- pl_named(audit, table)
     audit$columns[[node$cols[[match(column, node$col_names)]]]]
   }
-  expect_identical(profile("d", "bad"), list(type = "numeric", kind = "unread"))
-  expect_identical(profile("d", "good"), list(type = "numeric", kind = "unread"))
+  expect_identical(profile("d", "bad"), list(type = "numeric", kind = "unread", why = "file"))
+  # `good` was on file when `d` was read, and in memory once the script had
+  # doubled it: it is examined then, for the step that read it.
+  expect_identical(profile("d", "good")[c("kind", "n_na", "sum")],
+                   list(kind = "num", n_na = 0L, sum = 35))
   # What a verb returns in memory is examined: the rows a filter kept, a
   # column the script made, whatever it replaced.
   expect_identical(profile("kept", "good")[c("kind", "n_na")], list(kind = "num", n_na = 0L))
@@ -4647,9 +4663,10 @@ test_that("a column still on file is left there for the script to read", {
   for (table in c("twice", "first", "joined", "picked")) {
     expect_identical(profile(table, "bad")$kind, "unread", label = table)
   }
-  # A column the script only read is examined where it is first in memory,
-  # and is not said to have been changed there.
-  expect_identical(profile("picked", "good")$kind, "num")
+  # A column the script only read is the column it was: every step that
+  # carries it shares what was found of it, and none is said to have changed
+  # it.
+  expect_identical(profile("picked", "good"), profile("d", "good"))
   expect_identical(pl_named(audit, "picked")$changes$modified, character())
   expect_identical(pl_named(audit, "over")$changes$modified, "bad")
   # The join compared `good`, which is in memory by then, and is checked.
@@ -4663,7 +4680,9 @@ test_that("a column still on file is left there for the script to read", {
   gaps <- Filter(function(g) identical(g$kind, "unread"), audit$coverage)
   expect_length(gaps, 1L)
   expect_match(gaps[[1L]]$text, "still on file", fixed = TRUE)
-  expect_true(any(grepl("`d`: `good`, `bad`", gaps[[1L]]$items, fixed = TRUE)))
+  expect_match(gaps[[1L]]$text, "did not read", fixed = TRUE)
+  expect_true(any(grepl("`d`: `bad`", gaps[[1L]]$items, fixed = TRUE)))
+  expect_false(any(grepl("`good`", gaps[[1L]]$items, fixed = TRUE)))
   keys <- Filter(function(g) identical(g$kind, "unread_keys"), audit$coverage)
   expect_length(keys, 1L)
   expect_true(any(grepl("`d`", keys[[1L]]$items, fixed = TRUE)))
@@ -4825,4 +4844,395 @@ test_that("a column whose name is not valid text is still found by its name", {
   on.exit(unlink(out), add = TRUE)
   expect_identical(audit_export(audit_last(), out), normalizePath(out, winslash = "/"))
   expect_true(all(validUTF8(readLines(out, warn = FALSE))))
+})
+
+
+# ---- A table read lazily: what is left alone, what is examined later, what is not known ----
+
+test_that("a column still on file is left alone wherever it sits and whatever R has made of it", {
+  skip_if_not_installed("readr")
+  skip_if_not_installed("tidyr")
+  # A column on file does not have to be a column of the table. It can sit in
+  # a packed table or in a list, or inside the vector R makes of it when it is
+  # turned into text or given an attribute, which holds the column and reads
+  # it only when asked. Reading any of them reads the file. Every case runs in
+  # a session that turns warnings into errors, where a column read by the
+  # audit alone stops the script.
+  both <- "readr::read_csv(I('good,bad\\n12,4\\n23,oops\\n'), col_types = 'dd', lazy = TRUE)"
+  # R copies a short vector that is given an attribute, and wraps a long one.
+  long <- paste0("readr::read_csv(I(paste0('good,bad\\n', paste(1:99, 1:99, sep = ',', ",
+                 "collapse = '\\n'), '\\n100,oops\\n')), col_types = 'dd', lazy = TRUE)")
+  cases <- list(
+    packed = c(sprintf("d <- %s", both),
+               "result <- tidyr::pack(d, extra = bad)",
+               "total <- sum(result$good)"),
+    deferred = c(sprintf("d <- %s", both),
+                 "result <- dplyr::mutate(d, bad = as.character(bad))",
+                 "total <- sum(result$good)"),
+    wrapped = c(sprintf("d <- %s", long),
+                "result <- data.frame(good = d$good + 0)",
+                "result$bad <- structure(d$bad, unit = 'kg')",
+                "total <- sum(result$good)"),
+    listed = c(sprintf("d <- %s", both),
+               "result <- data.frame(good = d$good + 0)",
+               # All but the first value: one value, the one that does not parse,
+               # and still on file.
+               "result$bad <- list(d$bad[-1], d$bad[-1])",
+               "total <- sum(result$good)"),
+    inline = sprintf(paste0("total <- sum(tidyr::pack(dplyr::mutate(%s, text = as.character(bad)), ",
+                            "extra = c(bad, text))$good)"), both)
+  )
+  why <- list(packed = c("extra", "inside"), deferred = c("bad", "held"),
+              wrapped = c("bad", "held"), listed = c("bad", "inside"))
+  said <- c(held = "(may hold a column on file)", inside = "(holds a column on file)")
+  for (name in names(cases)) {
+    plain <- pl_strict_run(cases[[name]], "plain")
+    expect_null(plain$failed, label = paste(name, "plain"))
+    for (how in c("pipeline", "tagged")) {
+      label <- paste(name, how)
+      got <- pl_strict_run(cases[[name]], how)
+      expect_null(got$failed, label = label)
+      expect_identical(got$total, plain$total, label = label)
+      # The audit read nothing the script did not.
+      expect_identical(got$state, plain$state, label = label)
+      expect_length(got$audit$notes, 0L)
+      expect_true(pl_clean())
+      if (is.null(why[[name]])) next
+      # What the audit says of such a column: that it was not read, and why.
+      column <- why[[name]][[1L]]
+      expect_identical(pl_column(got$audit, "result", column)[c("kind", "why")],
+                       list(kind = "unread", why = why[[name]][[2L]]), label = label)
+      gaps <- Filter(function(g) identical(g$kind, "unread"), got$audit$coverage)
+      expect_length(gaps, 1L)
+      expect_true(any(grepl(paste0("`", column, "` ", said[[why[[name]][[2L]]]]),
+                            gaps[[1L]]$items, fixed = TRUE)), label = label)
+      # The missing cells of a table with such a column are not known.
+      expect_identical(pl_named(got$audit, "result")$n_na, NA_real_, label = label)
+      # A column put in the place of another is not compared with it when
+      # either was left unread, and the audit says so.
+      if (identical(name, "deferred")) {
+        changes <- Filter(function(g) identical(g$kind, "unread_changes"), got$audit$coverage)
+        expect_length(changes, 1L)
+        expect_true(any(grepl("`result`: `bad`", changes[[1L]]$items, fixed = TRUE)), label = label)
+      }
+    }
+  }
+  expect_identical(pl_strict_run(cases$packed, "plain")$total, 35)
+  # A column in memory next to one that is left alone is examined as ever.
+  expect_identical(pl_column(pl_strict_run(cases$listed, "pipeline")$audit, "result", "good")$kind,
+                   "num")
+
+  # In a run that reads nothing lazily, the forms R keeps a vector in are read
+  # as they always were: nothing in them can be on file. That holds for a run
+  # that follows one which did read lazily, too.
+  ordinary <- c(
+    "x <- data.frame(id = as.character(seq(0.5, 50, by = 0.5)), v = sort(seq(100, 1)))",
+    "y <- dplyr::mutate(x, w = structure(v, unit = 'kg'))",
+    "forms <- utils::capture.output(vroom::vroom_str(y))"
+  )
+  env <- pl_env()
+  audit <- pl_run(ordinary, env = env)
+  expect_gte(sum(grepl("altrep:true", env$forms, fixed = TRUE)), 2L)
+  for (column in c("id", "v", "w")) {
+    expect_false(identical(pl_column(audit, "y", column)$kind, "unread"), label = column)
+  }
+  expect_identical(pl_column(audit, "y", "id")$kind, "chr")
+  expect_false("unread" %in% vapply(audit$coverage, function(g) g$kind %||% "", character(1L)))
+  expect_identical(pl_named(audit, "y")$n_na, 0)
+})
+
+test_that("the audit reads no vector its reader does not say is in memory", {
+  # The reader is stood in for, so that this runs where no lazy reader is
+  # installed: it says of each vector what vroom says. A vector is on file
+  # from when the stand-in is told so until the script "reads" it, and a
+  # vector that is read while on file is caught at it.
+  reader <- new.env()
+  reader$theirs <- character()
+  reader$file <- character()
+  reader$held <- character()
+  reader$touched <- character()
+  at <- function(x) rlang::obj_address(x)
+  ask <- function(x) {
+    here <- at(x)
+    if (here %in% reader$theirs) {
+      sprintf("altrep:true\ttype:vroom::vroom_dbl\tlength:%d\tmaterialized:%s\n", length(x),
+              if (here %in% reader$file) "false" else "true")
+    } else if (here %in% reader$held) {
+      "altrep:true\ttype:base::wrap_real\tmaterialized:true\n"
+    } else {
+      sprintf("altrep:false\ttype: %s\tlength:%d\n", typeof(x), length(x))
+    }
+  }
+  testthat::local_mocked_bindings(.pl_ask_reader = function() ask, .package = "tidyaudit")
+  caught <- function(x, how) {
+    if (at(x) %in% reader$file) reader$touched <- c(reader$touched, how)
+    invisible(NULL)
+  }
+  methods <- list(
+    is.na.pl_tripwire = function(x) {
+      caught(x, "is.na")
+      is.na(unclass(x))
+    },
+    `[.pl_tripwire` = function(x, i) {
+      caught(x, "[")
+      unclass(x)[i]
+    }
+  )
+  for (name in names(methods)) assign(name, methods[[name]], envir = globalenv())
+  on.exit(rm(list = names(methods), envir = globalenv()), add = TRUE)
+  wire <- function(x) structure(x, class = "pl_tripwire")
+
+  table <- function(lazy) {
+    env <- pl_env()
+    env$d <- data.frame(id = 1:3)
+    env$d$amt <- wire(c(NA, NA, 10))
+    env$d$held <- c(1.5, NA, 3)
+    env$d$box <- list(wire(7), 2, 3)
+    env$d$pack <- data.frame(inner = wire(c(1, NA, 3)))
+    # A list in a packed table: two levels down.
+    deep <- data.frame(n = 4:6)
+    deep$l <- list(wire(NA_real_), 2, 3)
+    env$d$deep <- deep
+    theirs <- c(at(env$d$amt), at(env$d$box[[1L]]), at(env$d$pack$inner), at(env$d$deep$l[[1L]]))
+    reader$theirs <- if (lazy) theirs else character()
+    reader$file <- reader$theirs
+    reader$held <- at(env$d$held)
+    reader$touched <- character()
+    # The script brings `amt` into memory, as arithmetic on it would.
+    env$pl_read <- function() reader$file <- setdiff(reader$file, theirs[[1L]])
+    env
+  }
+  lines <- c(
+    "a <- dplyr::mutate(d, z = id * 2)",
+    "pl_read()",
+    "b <- dplyr::select(d, id, amt)"
+  )
+  audit <- pl_run(lines, env = table(lazy = TRUE))
+  expect_length(audit$notes, 0L)
+  expect_identical(reader$touched, character())
+  # `amt` was on file when `d` and `a` were recorded and in memory when the
+  # pipeline came back to `d`: it is examined then, once, for every step that
+  # carries it.
+  expect_identical(pl_column(audit, "d", "amt")[c("kind", "n_na", "sum")],
+                   list(kind = "num", n_na = 2L, sum = 10))
+  expect_identical(pl_named(audit, "a")$cols[[2L]], pl_named(audit, "d")$cols[[2L]])
+  expect_identical(pl_named(audit, "b")$cols[[2L]], pl_named(audit, "d")$cols[[2L]])
+  # What could hold a column on file is left alone with it: a vector in a form
+  # R made, a list, a packed table.
+  expect_identical(pl_column(audit, "d", "held"),
+                   list(type = "numeric", kind = "unread", why = "held"))
+  expect_identical(pl_column(audit, "d", "box")[c("kind", "why")],
+                   list(kind = "unread", why = "inside"))
+  expect_identical(pl_column(audit, "d", "pack")[c("kind", "why")],
+                   list(kind = "unread", why = "inside"))
+  expect_identical(pl_column(audit, "d", "deep")[c("kind", "why")],
+                   list(kind = "unread", why = "inside"))
+  # A total is known when every count in it is, and is compared with nothing
+  # when it is not.
+  expect_identical(pl_named(audit, "d")$n_na, NA_real_)
+  expect_identical(pl_named(audit, "a")$n_na, NA_real_)
+  expect_identical(pl_named(audit, "b")$n_na, 2)
+  expect_identical(pl_named(audit, "b")$changes$n_na, c(NA_real_, 2))
+  expect_identical(pl_named(audit, "b")$changes$nas, list())
+  expect_false("missing_rose" %in% pl_codes(audit))
+  gaps <- Filter(function(g) identical(g$kind, "unread"), audit$coverage)
+  expect_length(gaps, 1L)
+  listed <- paste(gaps[[1L]]$items, collapse = "\n")
+  expect_match(listed, "`held` (may hold a column on file)", fixed = TRUE)
+  expect_match(listed, "`box` (holds a column on file)", fixed = TRUE)
+  expect_match(listed, "`pack` (holds a column on file)", fixed = TRUE)
+  expect_no_match(listed, "`amt`", fixed = TRUE)
+  skip_if_not_installed("jsonlite")
+  out <- tempfile(fileext = ".html")
+  on.exit(unlink(out), add = TRUE)
+  expect_identical(audit_export(audit, out), normalizePath(out, winslash = "/"))
+  page <- paste(readLines(out, warn = FALSE), collapse = "\n")
+  expect_match(page, '"n_na":null', fixed = TRUE)
+
+  # With nothing of the reader's in the run, every one of them is read as it
+  # always was, the form R made included.
+  plain <- pl_run(lines, env = table(lazy = FALSE))
+  expect_length(plain$notes, 0L)
+  expect_identical(pl_column(plain, "d", "held")[c("kind", "n_na")], list(kind = "num", n_na = 1L))
+  expect_identical(pl_column(plain, "d", "box")$kind, "nested")
+  expect_identical(pl_column(plain, "d", "pack")$kind, "nested")
+  expect_identical(pl_column(plain, "d", "deep")[c("kind", "n_na")], list(kind = "nested", n_na = 1L))
+  expect_false("unread" %in% vapply(plain$coverage, function(g) g$kind %||% "", character(1L)))
+  expect_identical(pl_named(plain, "d")$n_na, 5)
+
+  # At the console a statement is spoken of when it ends. What is found of a
+  # column that comes into memory later is said then, of the table it was
+  # found in, and once.
+  env <- pl_env()
+  env$d <- data.frame(id = 1:3)
+  env$d$gone <- wire(c(NA_real_, NA, NA))
+  reader$theirs <- at(env$d$gone)
+  reader$file <- reader$theirs
+  reader$held <- character()
+  reader$touched <- character()
+  env$pl_read <- function() reader$file <- character()
+  said <- pl_said(c(
+    "a <- dplyr::mutate(d, z = id * 2)",
+    "pl_read()",
+    "b <- dplyr::select(d, gone)"
+  ), env = env)
+  expect_identical(reader$touched, character())
+  expect_identical(sub("^(.) .*\\.R:([0-9]+) +", "\\1 \\2 ", said), "! 1 d: `gone` is entirely missing")
+  expect_identical(pl_flag(audit_last(), "all_missing")$table, "d")
+  expect_length(audit_last()$notes, 0L)
+
+  # The keys of a join are read by the join. They are counted as they are in
+  # memory then, whatever was known of them when their tables were recorded.
+  joined <- function(how) {
+    env <- pl_env()
+    env$x <- data.frame(k = c(1, NA), a = c(10, 20))
+    env$y <- data.frame(k = c(1, NA), b = c(5, 6))
+    reader$theirs <- c(at(env$x$k), at(env$y$k))
+    reader$file <- reader$theirs
+    reader$held <- character()
+    env$pl_read <- function(value) {
+      reader$file <- character()
+      value
+    }
+    pl_run(c(
+      "x2 <- dplyr::mutate(x, a2 = a)",
+      "y2 <- dplyr::mutate(y, b2 = b)",
+      sprintf("j <- dplyr::inner_join(pl_read(x), y, by = 'k', na_matches = %s)", how)
+    ), env = env)
+  }
+  unknown <- joined("getOption('tidyaudit.test.na_matches', 'never')")
+  diag <- pl_named(unknown, "j")$diag
+  expect_identical(pl_named(unknown, "j")$nrow, 1L)
+  expect_identical(vapply(c(diag$keys_x, diag$keys_y), `[[`, integer(1L), "n_na"), c(1L, 1L))
+  expect_null(diag$match_x)
+  expect_null(diag$relation)
+  expect_match(diag$note, "could not be read from the call", fixed = TRUE)
+  written <- joined("'never'")$nodes
+  written <- Filter(function(n) identical(n$op, "inner_join"), written)[[1L]]$diag
+  expect_identical(written[c("na_matches", "match_x", "match_y", "relation")],
+                   list(na_matches = "never", match_x = 50, match_y = 50, relation = "one-to-one"))
+})
+
+test_that("what a lazily read column holds is examined once the script has read it", {
+  skip_if_not_installed("readr")
+  # A table read lazily is recorded before any of it is read. What the script
+  # then brings into memory is the same table, and is examined for the step
+  # that read it. A script that reads every column leaves the audit with what
+  # it has of the same script reading eagerly.
+  script <- function(lazy, used) c(
+    sprintf(paste0("d <- readr::read_csv(I('id,amt,gone,code\\n1,NA,NA,007\\n2,NA,NA,012\\n",
+                   "3,10,NA,012\\n3,10,NA,012\\n'), col_types = 'ddcc', lazy = %s)"), lazy),
+    used,
+    "out <- dplyr::select(d, id, amt)"
+  )
+  all_of_it <- "total <- sum(d$amt + 0, na.rm = TRUE) + sum(d$id + 0) + sum(order(d$gone)) + sum(order(d$code))"
+  findings <- function(audit) {
+    sort(vapply(audit$flags, function(f) paste(f$severity, f$code, f$table %||% ""), character(1L)))
+  }
+  for (how in c("pipeline", "tagged")) {
+    # A key is declared in the call that runs the script.
+    eager <- pl_strict_run(script("FALSE", all_of_it), how, keys = list(d = "id"))$audit
+    expect_true(all(c("all_missing", "duplicate_rows") %in% pl_codes(eager)), label = how)
+    expect_identical("key_invalid" %in% pl_codes(eager), identical(how, "pipeline"), label = how)
+    plain <- pl_strict_run(script("TRUE", all_of_it), "plain")
+    got <- pl_strict_run(script("TRUE", all_of_it), how, keys = list(d = "id"))
+    expect_null(got$failed, label = how)
+    expect_identical(got$total, plain$total, label = how)
+    expect_identical(got$state, plain$state, label = how)
+    lazy <- got$audit
+    expect_length(lazy$notes, 0L)
+    expect_identical(findings(lazy), findings(eager), label = how)
+    for (table in c("d", "out")) {
+      expect_identical(pl_named(lazy, table)$n_na, pl_named(eager, table)$n_na, label = table)
+      expect_identical(pl_named(lazy, table)$changes, pl_named(eager, table)$changes, label = table)
+    }
+    for (column in c("id", "amt", "gone", "code")) {
+      expect_identical(pl_column(lazy, "d", column), pl_column(eager, "d", column), label = column)
+    }
+    expect_identical(pl_named(lazy, "d")$dup_rows, pl_named(eager, "d")$dup_rows)
+    expect_identical(pl_named(lazy, "d")$key, pl_named(eager, "d")$key)
+    expect_identical(pl_named(lazy, "d")$diag$problems, 0L)
+    expect_null(pl_named(lazy, "d")$diag$problems_so_far)
+    expect_false(any(c("unread", "unread_keys") %in%
+                       vapply(lazy$coverage, function(g) g$kind %||% "", character(1L))))
+  }
+
+  # A script that reads one column leaves the others unread, and a table with
+  # an unread column has no known number of missing cells: not the number of
+  # those that were counted, and no change from one step to the next.
+  some <- pl_strict_run(script("TRUE", "total <- sum(d$amt + 0, na.rm = TRUE)"), "pipeline")
+  expect_null(some$failed)
+  some <- some$audit
+  expect_identical(pl_column(some, "d", "amt")[c("kind", "n_na")], list(kind = "num", n_na = 2L))
+  expect_identical(pl_column(some, "d", "id"), list(type = "numeric", kind = "unread", why = "file"))
+  expect_identical(pl_named(some, "d")$n_na, NA_real_)
+  expect_identical(pl_named(some, "out")$n_na, NA_real_)
+  expect_identical(pl_named(some, "out")$changes$n_na, c(NA_real_, NA_real_))
+  expect_identical(pl_named(some, "out")$changes$nas, list())
+  expect_false("missing_rose" %in% pl_codes(some))
+})
+
+test_that("the keys of a join are counted before its rows are said to match", {
+  skip_if_not_installed("readr")
+  # A join reads its keys. A key read lazily was on file when its table was
+  # recorded, with nothing known of its missing values, and is in memory once
+  # the join has run. What is not known is not taken for none: the keys are
+  # counted then, and the audit of a lazy read says of the join what the audit
+  # of an eager one says.
+  script <- function(lazy, how) c(
+    sprintf("x <- readr::read_csv(I('k,a\\n1,10\\nNA,20\\n'), col_types = 'dd', lazy = %s)", lazy),
+    sprintf("y <- readr::read_csv(I('k,b\\n1,5\\nNA,6\\n'), col_types = 'dd', lazy = %s)", lazy),
+    sprintf("j <- dplyr::inner_join(x, y, by = 'k'%s)", how),
+    "total <- nrow(j)"
+  )
+  ways <- c(
+    unknown = ", na_matches = getOption('tidyaudit.test.na_matches', 'never')",
+    never = ", na_matches = 'never'",
+    default = ""
+  )
+  for (name in names(ways)) {
+    eager <- pl_strict_run(script("FALSE", ways[[name]]), "pipeline")$audit
+    for (how in c("pipeline", "tagged")) {
+      label <- paste(name, how)
+      plain <- pl_strict_run(script("TRUE", ways[[name]]), "plain")
+      got <- pl_strict_run(script("TRUE", ways[[name]]), how)
+      expect_null(got$failed, label = label)
+      expect_identical(got$total, plain$total, label = label)
+      expect_length(got$audit$notes, 0L)
+      expect_identical(pl_named(got$audit, "j")$diag, pl_named(eager, "j")$diag, label = label)
+      expect_identical(pl_codes(got$audit), pl_codes(eager), label = label)
+    }
+  }
+  unknown <- pl_named(pl_strict_run(script("TRUE", ways[["unknown"]]), "pipeline")$audit, "j")
+  expect_identical(unknown$nrow, 1L)
+  expect_null(unknown$diag$match_x)
+  expect_match(unknown$diag$note, "could not be read from the call", fixed = TRUE)
+  never <- pl_named(pl_strict_run(script("TRUE", ways[["never"]]), "pipeline")$audit, "j")
+  expect_identical(never$diag$match_x, 50)
+  expect_true("join_na_keys" %in% pl_codes(pl_strict_run(script("TRUE", ""), "pipeline")$audit))
+})
+
+test_that("a table read and used in one expression keeps what its reader could not parse", {
+  skip_if_not_installed("readr")
+  # The table is gone when the statement ends, and the reader met the value it
+  # could not parse only after the reading call had returned. The reader is
+  # asked again once the statement is over, through what it left on the table.
+  inline <- paste0("total <- suppressWarnings(sum(readr::read_csv(I('v\\n12\\nbad\\n23\\n'), ",
+                   "col_types = 'd', lazy = TRUE)$v + 0, na.rm = TRUE))")
+  kept <- c("d <- readr::read_csv(I('v\\n12\\nbad\\n23\\n'), col_types = 'd', lazy = TRUE)",
+            "total <- suppressWarnings(sum(d$v + 0, na.rm = TRUE))")
+  for (how in c("pipeline", "tagged")) {
+    got <- pl_strict_run(inline, how)
+    expect_null(got$failed, label = how)
+    expect_identical(got$total, 35, label = how)
+    expect_length(got$audit$notes, 0L)
+    met <- pl_flag(got$audit, "parse_problems")
+    expect_identical(met$severity, "high", label = how)
+    expect_match(met$title, "reported at least 1 parsing problem", fixed = TRUE, label = how)
+    # A table that is still there, with every column in memory, has no more to
+    # tell: its count is the count.
+    whole <- pl_flag(pl_strict_run(kept, how)$audit, "parse_problems")
+    expect_match(whole$title, "reported 1 parsing problem", fixed = TRUE, label = how)
+    expect_no_match(whole$detail, "read lazily", fixed = TRUE, label = how)
+  }
 })

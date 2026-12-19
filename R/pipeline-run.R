@@ -531,25 +531,30 @@ audit_last <- function() .pl$last
   # the script called quit(), its error option did, or, under Rscript, it
   # simply reached its end.
   if (!interactive()) reg.finalizer(s, .pl_session_exit, onexit = TRUE)
-  # Data frames that already exist are inputs to explain only if used. One
-  # read lazily before the audit began is a lazy read the run has met all the
-  # same, and so is a column of one that is kept in a variable of its own; see
-  # .pl_lazy(). Asking that reads nothing.
   .pl$lazy_met <- FALSE
   .pl$cleared <- NULL
-  ask <- .pl_ask_reader()
-  for (nm in .pl_env_names(env)) {
-    val <- get0(nm, envir = env, inherits = FALSE)
-    if (is.data.frame(val)) {
-      s$seen[[nm]] <- rlang::obj_address(val)
-      tryCatch(.pl_lazy(val), error = function(e) NULL)
-    } else if (!is.null(ask) && is.atomic(val) && !is.null(val)) {
-      said <- tryCatch(ask(val), error = function(e) "")
-      if (startsWith(said, .pl_theirs)) .pl$lazy_met <- TRUE
-    }
-  }
   .pl$session <- s
-  tryCatch(.pl_install_shims(), error = function(e) {
+  tryCatch({
+    # Data frames that already exist are inputs to explain only if used. One
+    # read lazily before the audit began is a lazy read the run has met all
+    # the same, and so is a column of one that is kept in a variable of its
+    # own; see .pl_lazy(). Asking that reads nothing. The session is in place
+    # by now: a table that is there already may have a column in a form that
+    # could hold one, and the variables of this environment are where the
+    # reader's vectors are then looked for.
+    ask <- .pl_ask_reader()
+    for (nm in .pl_env_names(env)) {
+      val <- get0(nm, envir = env, inherits = FALSE)
+      if (is.data.frame(val)) {
+        s$seen[[nm]] <- rlang::obj_address(val)
+        tryCatch(.pl_lazy(val), error = function(e) NULL)
+      } else if (!is.null(ask) && is.atomic(val) && !is.null(val)) {
+        said <- tryCatch(ask(val), error = function(e) "")
+        if (startsWith(said, .pl_theirs)) .pl$lazy_met <- TRUE
+      }
+    }
+    .pl_install_shims()
+  }, error = function(e) {
     .pl$session <- NULL
     .pl_remove_shims()
     cli::cli_abort("Could not start the pipeline audit.", parent = e)

@@ -5563,8 +5563,9 @@ pl_engine <- function() {
 pl_pages <- function(audit, nodes = character()) {
   report <- tempfile(fileext = ".html")
   file <- tempfile(fileext = ".js")
+  drawn <- tempfile(fileext = ".json")
   said <- tempfile(fileext = ".txt")
-  on.exit(unlink(c(report, file, said)), add = TRUE)
+  on.exit(unlink(c(report, file, drawn, said)), add = TRUE)
   audit_export(audit, report)
   page <- paste(readLines(report, warn = FALSE, encoding = "UTF-8"), collapse = "\n")
   cut <- function(open, close) {
@@ -5611,12 +5612,16 @@ pl_pages <- function(audit, nodes = character()) {
     "(typeof print === 'function' ? print : console.log)(__text);"
   )
   writeLines(enc2utf8(driver), file, useBytes = TRUE)
-  # What the engine has to say for itself is kept apart from what the page said.
-  out <- suppressWarnings(system2(pl_engine(), shQuote(file), stdout = TRUE, stderr = said))
-  pages <- tryCatch(jsonlite::fromJSON(paste(out, collapse = "\n"), simplifyVector = FALSE),
-                    error = function(e) NULL)
+  # What the page said goes to a file, and what the engine has to say for
+  # itself to another. Taken from the engine's output directly, a line this
+  # long comes back from Windows cut into pieces of some 8,000 bytes. It is
+  # one line of JSON, with no line break in it but the one that ends it.
+  suppressWarnings(system2(pl_engine(), shQuote(file), stdout = drawn, stderr = said))
+  out <- if (file.exists(drawn)) paste(readLines(drawn, warn = FALSE), collapse = "") else ""
+  pages <- tryCatch(jsonlite::fromJSON(out, simplifyVector = FALSE), error = function(e) NULL)
   if (is.null(pages)) {
-    why <- c(utils::head(out, 3L), if (file.exists(said)) utils::head(readLines(said, warn = FALSE), 5L))
+    why <- c(substr(out, 1L, 200L),
+             if (file.exists(said)) utils::head(readLines(said, warn = FALSE), 5L))
     stop("the report's script failed: ", paste(why, collapse = " "))
   }
   pages

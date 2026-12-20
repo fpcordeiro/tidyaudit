@@ -41,27 +41,6 @@
 #' the audit's `coverage` lists it as not checked. The tables your code
 #' produces are inspected much as printing them would inspect them.
 #'
-#' One kind of column is not inspected. `readr::read_csv(lazy = TRUE)` and
-#' `vroom::vroom()` return columns that are still on file: a value is parsed
-#' when your code asks for it, and a warning about values that cannot be
-#' parsed is given then, once. The audit leaves such a column alone until
-#' your code has read it into memory, so that it neither parses what the
-#' script never uses nor raises that warning in the script's place. Until
-#' then it records the type of the column and nothing else, and counts that
-#' depend on it (the missing cells of the table, the parsing problems of the
-#' file) are given as not known, or as known so far. When the pipeline comes
-#' back to the table with the column in memory, the column is examined then,
-#' for the step that read it and every step that carried it along.
-#' `coverage` lists the columns that were never met in memory. A packed
-#' table or a list with such a column in it is left alone with it. In a run
-#' that reads lazily, so is a column that could hold one without showing it:
-#' text made from numbers by `as.character()`, a vector that was given
-#' attributes or sorted. What was not examined is not reported as fine: the
-#' report gives a count that was not taken as not known, a comparison that
-#' was not made as not checked, and says so next to each area it covers. To
-#' have every column examined, read with `lazy = FALSE` (readr) or
-#' `altrep = FALSE` (vroom).
-#'
 #' Data frames are followed by object identity, so pipes, nested calls, helper
 #' functions and loops are all traced. Changes made outside the tracked
 #' functions (`df$x <- ...`, base R, other packages) are picked up at the end
@@ -531,30 +510,13 @@ audit_last <- function() .pl$last
   # the script called quit(), its error option did, or, under Rscript, it
   # simply reached its end.
   if (!interactive()) reg.finalizer(s, .pl_session_exit, onexit = TRUE)
-  .pl$lazy_met <- FALSE
-  .pl$cleared <- NULL
+  # Data frames that already exist are inputs to explain only if used.
+  for (nm in .pl_env_names(env)) {
+    val <- get0(nm, envir = env, inherits = FALSE)
+    if (is.data.frame(val)) s$seen[[nm]] <- rlang::obj_address(val)
+  }
   .pl$session <- s
-  tryCatch({
-    # Data frames that already exist are inputs to explain only if used. One
-    # read lazily before the audit began is a lazy read the run has met all
-    # the same, and so is a column of one that is kept in a variable of its
-    # own; see .pl_lazy(). Asking that reads nothing. The session is in place
-    # by now: a table that is there already may have a column in a form that
-    # could hold one, and the variables of this environment are where the
-    # reader's vectors are then looked for.
-    ask <- .pl_ask_reader()
-    for (nm in .pl_env_names(env)) {
-      val <- get0(nm, envir = env, inherits = FALSE)
-      if (is.data.frame(val)) {
-        s$seen[[nm]] <- rlang::obj_address(val)
-        tryCatch(.pl_lazy(val), error = function(e) NULL)
-      } else if (!is.null(ask) && is.atomic(val) && !is.null(val)) {
-        said <- tryCatch(ask(val), error = function(e) "")
-        if (startsWith(said, .pl_theirs)) .pl$lazy_met <- TRUE
-      }
-    }
-    .pl_install_shims()
-  }, error = function(e) {
+  tryCatch(.pl_install_shims(), error = function(e) {
     .pl$session <- NULL
     .pl_remove_shims()
     cli::cli_abort("Could not start the pipeline audit.", parent = e)
@@ -573,17 +535,9 @@ audit_last <- function() .pl$last
   invisible(NULL)
 }
 
-# End an audit: close it, deliver its result, and only then hand on what the
-# script is still owed. A warning that was the script's to hear (see
-# .pl_own_code()) may stop it, in a session that turns warnings into errors or
-# under a handler of its own. By then the audit has ended, and nothing of it
-# is lost.
+# End an audit: close it and deliver its result.
 .pl_end <- function(s, report = s$report, open = s$open, quiet = s$quiet) {
-  result <- .pl_deliver(.pl_finish(s), report, open, quiet)
-  owed <- s$owed
-  s$owed <- NULL
-  for (w in owed) warning(w)
-  invisible(result)
+  invisible(.pl_deliver(.pl_finish(s), report, open, quiet))
 }
 
 # Close the session and build the result. Safe to call more than once.
@@ -600,18 +554,7 @@ audit_last <- function() .pl$last
     try(removeTaskCallback("tidyaudit-pipeline"), silent = TRUE)
   }
   .pl_unwatch_errors(s)
-  owed <- list()
-  tryCatch(
-    withCallingHandlers(.pl_close_open(s), warning = function(w) {
-      # One the script is to hear is kept until .pl_end() can hand it on.
-      if (.pl_put_off(w)) {
-        owed[[length(owed) + 1L]] <<- w
-        tryInvokeRestart("muffleWarning")
-      }
-    }),
-    error = function(e) .pl_note(s, "closing the audit failed", e)
-  )
-  s$owed <- owed
+  tryCatch(.pl_close_open(s), error = function(e) .pl_note(s, "closing the audit failed", e))
   try(.pl_let_go(s), silent = TRUE)
   result <- tryCatch(.pl_result(s), error = function(e) {
     cli::cli_warn("Could not assemble the pipeline audit: {conditionMessage(e)}")

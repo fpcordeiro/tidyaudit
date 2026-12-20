@@ -57,112 +57,35 @@
   ids <- unname(known)[found]
   cols <- character(n)
   n_na <- 0
-  known <- TRUE
-  lazy <- FALSE
-  unread <- fp$unread
   for (j in seq_len(n)) {
     id <- ids[[j]]
-    # A profile taken while the column was left alone (see .pl_lazy()) holds
-    # its type and nothing else. The inputs share it with this table, which
-    # carries the very same column.
-    stale <- !is.na(id) && isTRUE(s$unread_seen) &&
-      identical(s$colprof[[id]]$kind, "unread")
-    if (is.na(id) || stale) {
-      col <- .subset2(value, j)
-      why <- if (!is.null(unread) && unread[[j]]) {
-        fp$why[[j]]
-      } else if (is.list(col) && .pl_holds_unread(col)) {
-        # A list, or a packed table with a list in it: every element is asked,
-        # whatever the run has met before.
-        "inside"
-      }
-      prof <- if (is.null(why)) {
-        # In memory: read here. For a column the inputs carried unread, that
-        # completes their profile of it too, which is of the same values.
-        .pl_profile_read(s, col)
-      } else if (!stale) {
-        s$unread_seen <- TRUE
-        list(type = class(col)[[1L]], kind = "unread", why = why)
-      }
-      if (!is.null(prof)) {
-        if (is.na(id)) {
-          s$col_seq <- s$col_seq + 1L
-          id <- paste0("c", s$col_seq)
+    if (is.na(id)) {
+      prof <- tryCatch(
+        .pl_profile_column(.subset2(value, j), s$opts),
+        error = function(e) {
+          # Nothing is known of the values, but the missing ones can usually
+          # still be counted.
+          list(type = class(.subset2(value, j))[[1L]], kind = "other",
+               n_na = tryCatch(as.integer(.column_na_count(.subset2(value, j))),
+                               error = function(e) NA_integer_))
         }
-        assign(id, prof, envir = s$colprof)
-        if (stale) .pl_caught_up(s, addr[[j]], id)
-      }
+      )
+      s$col_seq <- s$col_seq + 1L
+      id <- paste0("c", s$col_seq)
+      assign(id, prof, envir = s$colprof)
     }
     cols[[j]] <- id
-    p <- s$colprof[[id]]
-    if (identical(p$kind, "unread")) lazy <- TRUE
-    # A count that is not known is not a count of none.
-    k <- p$n_na
-    if (is.null(k) || is.na(k)) known <- FALSE else n_na <- n_na + k
+    k <- s$colprof[[id]]$n_na
+    if (!is.null(k) && !is.na(k)) n_na <- n_na + k
   }
 
   groups <- tryCatch(dplyr::group_vars(value), error = function(e) character())
   list(
     cols = cols,
-    # The missing cells of the table, when they are known for every column.
-    n_na = if (known) n_na else NA_real_,
+    n_na = n_na,
     groups = if (length(groups)) groups else NULL,
-    tbl_class = class(value)[[1L]],
-    # TRUE when a column was left alone.
-    lazy = lazy
+    tbl_class = class(value)[[1L]]
   )
-}
-
-# The profile of a column that can be read. When taking it fails, nothing is
-# known of the values, but the missing ones can usually still be counted.
-.pl_profile_read <- function(s, col) {
-  tryCatch(
-    .pl_profile_column(col, s$opts),
-    error = function(e) {
-      list(type = class(col)[[1L]], kind = "other",
-           n_na = tryCatch(as.integer(.column_na_count(col)), error = function(e) NA_integer_))
-    }
-  )
-}
-
-# The missing cells of a table from the profiles of its columns as they are
-# now: NA unless every one of them has a count.
-.pl_missing_cells <- function(s, node) {
-  total <- 0
-  for (id in node$cols) {
-    k <- s$colprof[[id]]$n_na
-    if (is.null(k) || is.na(k)) return(NA_real_)
-    total <- total + k
-  }
-  total
-}
-
-# Profiles are completed after the steps that use them were recorded (see
-# .pl_revisit()). What each step says of its missing cells, and of what
-# changed since its input, is worked out again from the profiles as they
-# ended up, so that the two agree. Only in a run that left a column alone.
-.pl_settle <- function(s) {
-  for (id in names(s$probs)) .pl_recount_problems(s, id)
-  if (!isTRUE(s$unread_seen)) return(invisible(NULL))
-  ids <- .pl_node_id(seq_len(s$node_seq))
-  for (id in ids) {
-    node <- s$nodes[[id]]
-    if (is.null(node)) next
-    node$n_na <- .pl_missing_cells(s, node)
-    node$lazy <- NULL
-    # Repeated rows were to be counted once every column was in memory, and
-    # that never came: said in the report, where a count would stand.
-    if (isTRUE(node$rows_due)) node$rows_unread <- TRUE
-    node$rows_due <- NULL
-    s$nodes[[id]] <- node
-  }
-  for (id in ids) {
-    node <- s$nodes[[id]]
-    if (is.null(node) || !length(node$parents)) next
-    node$changes <- .pl_changes(s, s$nodes[[node$parents[[1L]]]], node)
-    s$nodes[[id]] <- node
-  }
-  invisible(NULL)
 }
 
 # Text the audit can match, cut and write out. A string that is not valid in
@@ -493,15 +416,11 @@
       types[[length(types) + 1L]] <- list(column = common[[k]], from = pa$type,
                                           to = pb$type)
     }
-    # Of a column that was not read on one side there is no count to compare.
-    counted <- !is.null(pa$n_na) && !is.null(pb$n_na) && !is.na(pa$n_na) && !is.na(pb$n_na)
-    if (counted && !identical(pa$n_na, pb$n_na)) {
+    if (!identical(pa$n_na, pb$n_na)) {
       nas[[length(nas) + 1L]] <- list(column = common[[k]], from = pa$n_na,
                                       to = pb$n_na)
     }
-    # Another profile, of another vector.
-    if (!identical(parent$cols[[ia[[k]]]], node$cols[[ib[[k]]]]) &&
-        !identical(unname(parent$col_addr[ia[[k]]]), unname(node$col_addr[ib[[k]]]))) {
+    if (!identical(parent$cols[[ia[[k]]]], node$cols[[ib[[k]]]])) {
       modified <- c(modified, common[[k]])
     }
   }

@@ -45,16 +45,6 @@
 .pl$tables <- NULL
 # The stand-in for source() while the shims are attached (see .pl_source()).
 .pl$source_shim <- NULL
-# How a lazy reader is asked whether a column is in memory, and the namespace
-# that answer was looked up in (see .pl_ask_reader()).
-.pl$reader_ask <- NULL
-.pl$reader_ns <- NULL
-# TRUE once the audit that is running has met a column of a lazy reader's:
-# from then on it reads no vector that could hold one (see .pl_lazy()).
-.pl$lazy_met <- FALSE
-# The vectors that may hold a column on file which that audit has looked into
-# and read as they always were, by address (see .pl_opaque_met()).
-.pl$cleared <- NULL
 
 .pl_shim_name <- "tidyaudit:shims"
 

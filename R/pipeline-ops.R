@@ -119,37 +119,19 @@
   diag$suffixed <- setdiff(names(value), union(names(x), names(y)))
   diag$from_y <- setdiff(intersect(names(value), names(y)), names(x))
 
-  # A key column that is left alone is left to the script to read (see
-  # .pl_lazy()). One that is in memory is read, whatever was known of it when
-  # its table was recorded: its missing values are counted here if they were
-  # not counted then.
-  left_x <- .pl_unread(x)[match(by$x, names(x))]
-  left_y <- .pl_unread(y)[match(by$y, names(y))]
-  key_info <- function(node, df, cols, left) {
-    lapply(seq_along(cols), function(i) {
-      col <- cols[[i]]
+  key_info <- function(node, cols) {
+    lapply(cols, function(col) {
       p <- .pl_col_prof(s, node, col)
-      n_na <- p$n_na %||% NA_integer_
-      if (is.na(n_na) && !left[[i]]) {
-        n_na <- tryCatch(as.integer(.column_na_count(df[[col]])), error = function(e) NA_integer_)
-      }
       list(column = col, type = p$type %||% NA_character_,
-           n_na = n_na,
+           n_na = p$n_na %||% NA_integer_,
            float = identical(p$kind, "num") && identical(p$type, "numeric") &&
              identical(p$whole, FALSE))
     })
   }
-  diag$keys_x <- key_info(px, x, by$x, left_x)
-  diag$keys_y <- key_info(py, y, by$y, left_y)
+  diag$keys_x <- key_info(px, by$x)
+  diag$keys_y <- key_info(py, by$y)
 
   if (!isTRUE(s$opts$join_checks)) return(diag)
-  # Counting matches reads every key.
-  if (any(left_x) || any(left_y)) {
-    diag$note <- "A key column is still on file, read lazily, or may hold a column that is; match rates are not computed."
-    diag$why <- "a key column is still on file, read lazily, or may hold a column that is"
-    diag$on_file <- TRUE
-    return(diag)
-  }
 
   # Whether a missing key matches a missing key. dplyr says so with
   # `na_matches`, merge() with `incomparables`; both match them by default.
@@ -163,12 +145,8 @@
     if (is.character(v) && length(v) && v[[1L]] %in% c("na", "never")) v[[1L]] else "na"
   }
   both_na <- function() {
-    # A side has none only when every key of it was counted and none is
-    # missing. A count that is not known is not a count of none.
-    none <- function(keys) {
-      isTRUE(all(vapply(keys, function(k) isTRUE(k$n_na == 0), logical(1L))))
-    }
-    !none(diag$keys_x) && !none(diag$keys_y)
+    n <- function(keys) sum(vapply(keys, function(k) k$n_na %||% 0, numeric(1L)), na.rm = TRUE)
+    n(diag$keys_x) > 0 && n(diag$keys_y) > 0
   }
   if (is.na(na_matches)) {
     # It only matters when both sides have missing keys to match.
@@ -418,16 +396,10 @@
     diag$sorted <- identical(parent$class, "arrange")
     # Dropping an exact copy loses nothing. Only rows that differ from the
     # one kept make the choice matter.
-    # It takes every value of every column: not while one is still on file,
-    # and then nothing is said of how the rows differ.
     if (diag$keep_all && as.double(nrow(x)) * ncol(x) <= s$opts$dup_cells) {
-      if (any(.pl_unread(x))) {
-        diag$on_file <- TRUE
-      } else {
-        exact <- tryCatch(nrow(x) - nrow(dplyr::distinct(dplyr::ungroup(x))),
-                          error = function(e) NULL)
-        if (!is.null(exact)) diag$conflicting <- max(0L, diag$dropped - exact)
-      }
+      exact <- tryCatch(nrow(x) - nrow(dplyr::distinct(dplyr::ungroup(x))),
+                        error = function(e) NULL)
+      if (!is.null(exact)) diag$conflicting <- max(0L, diag$dropped - exact)
     }
   }
   if (identical(spec$class, "drop_na") && diag$dropped > 0L) {
@@ -474,14 +446,6 @@
     b <- value[[col]]
     out <- list(column = col)
     if (!is.atomic(a) || !is.atomic(b) || length(a) != length(b)) return(out)
-    # A column that was replaced without being read is not read here either,
-    # and neither is one still on file that was only given another name. The
-    # audit cannot tell a column the step read value by value from one it did
-    # not read, so it says that the two were not compared.
-    if (any(.pl_unread(list(a, b)))) {
-      out$not_compared <- TRUE
-      return(out)
-    }
     na_a <- is.na(a)
     na_b <- is.na(b)
     out$na_new <- sum(!na_a & na_b)
@@ -667,28 +631,10 @@
   diag <- list()
   if (identical(spec$pkg, "readr") && !identical(spec$fn, "read_rds")) {
     diag$types_declared <- !is.null(.pl_frame_get(frame, "col_types"))
-    # Counting them all reads every column. With some still on file, only the
-    # problems the reader has met so far are counted, which is usually none
-    # when the reading call returns. The count is brought up to date when the
-    # pipeline comes back to the table; see .pl_recount_problems().
-    so_far <- !is.null(attr(value, "problems")) && any(.pl_unread(value))
     diag$problems <- tryCatch({
       probs <- attr(value, "problems")
-      if (is.null(probs)) {
-        0L
-      } else if (so_far) {
-        nrow(get("problems", asNamespace("vroom"))(value, lazy = TRUE))
-      } else {
-        nrow(get("problems", asNamespace("readr"))(value))
-      }
-      # A reader that could not be asked has not said there are none. (NA, so
-      # that the field is there: `$problems` would find `problems_so_far`.)
-    }, error = function(e) NA_integer_)
-    if (so_far) {
-      diag$problems_so_far <- TRUE
-      # Kept to ask the reader again later; see .pl_recount_problems().
-      s$probs[[node$id]] <- attr(value, "problems")
-    }
+      if (is.null(probs)) 0L else nrow(get("problems", asNamespace("readr"))(value))
+    }, error = function(e) 0L)
   } else if (identical(spec$pkg, "utils")) {
     # read.table() takes `colClasses` itself. read.csv() and its like pass it
     # on in `...`, and one written as an expression is still one that was given.
@@ -815,10 +761,7 @@
   big <- list()
   for (col in intersect(names(raw), node$col_names)) {
     p <- .pl_col_prof(s, node, col)
-    # A column still on file was read as a number if that is its type.
-    as_number <- identical(p$kind, "num") ||
-      (identical(p$kind, "unread") && isTRUE(p$type %in% c("numeric", "integer")))
-    if (!as_number) next
+    if (!identical(p$kind, "num")) next
     txt <- raw[[col]]
     txt <- txt[!is.na(txt)]
     if (!length(txt)) next

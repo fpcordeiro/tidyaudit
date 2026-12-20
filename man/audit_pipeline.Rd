@@ -134,27 +134,6 @@ but a variable that already holds a value (\code{!!f()}), is left alone, and
 the audit's \code{coverage} lists it as not checked. The tables your code
 produces are inspected much as printing them would inspect them.
 
-One kind of column is not inspected. \code{readr::read_csv(lazy = TRUE)} and
-\code{vroom::vroom()} return columns that are still on file: a value is parsed
-when your code asks for it, and a warning about values that cannot be
-parsed is given then, once. The audit leaves such a column alone until
-your code has read it into memory, so that it neither parses what the
-script never uses nor raises that warning in the script's place. Until
-then it records the type of the column and nothing else, and counts that
-depend on it (the missing cells of the table, the parsing problems of the
-file) are given as not known, or as known so far. When the pipeline comes
-back to the table with the column in memory, the column is examined then,
-for the step that read it and every step that carried it along.
-\code{coverage} lists the columns that were never met in memory. A packed
-table or a list with such a column in it is left alone with it. In a run
-that reads lazily, so is a column that could hold one without showing it:
-text made from numbers by \code{as.character()}, a vector that was given
-attributes or sorted. What was not examined is not reported as fine: the
-report gives a count that was not taken as not known, a comparison that
-was not made as not checked, and says so next to each area it covers. To
-have every column examined, read with \code{lazy = FALSE} (readr) or
-\code{altrep = FALSE} (vroom).
-
 Data frames are followed by object identity, so pipes, nested calls, helper
 functions and loops are all traced. Changes made outside the tracked
 functions (\code{df$x <- ...}, base R, other packages) are picked up at the end

@@ -431,18 +431,11 @@
   } else if (identical(node$class, "distinct")) {
     by <- if (length(d$by)) paste0(" by ", paste(d$by, collapse = ", ")) else ""
     differ <- d$conflicting %||% d$dropped
-    kept <- "With `.keep_all = TRUE` the first row of each key survives. Nothing sorted the rows first, so which values are kept depends on the order the data happened to arrive in."
-    if (isTRUE(d$keep_all) && !isTRUE(d$sorted) && isTRUE(d$on_file)) {
-      # The rows were not compared, so they are not said to differ.
-      add(node, "medium", "distinct_arbitrary", "keys",
-          sprintf("distinct%s dropped %s row%s, chosen by position", by, .pl_n(d$dropped),
-                  .pl_s(d$dropped)),
-          paste(kept, "Whether the rows that were dropped differ from the ones that were kept was not checked: a column of the table was left unread."))
-    } else if (isTRUE(d$keep_all) && !isTRUE(d$sorted) && differ > 0) {
+    if (isTRUE(d$keep_all) && !isTRUE(d$sorted) && differ > 0) {
       add(node, "medium", "distinct_arbitrary", "keys",
           sprintf("distinct%s dropped %s row%s that %s from the one it kept, chosen by position",
                   by, .pl_n(differ), .pl_s(differ), if (differ == 1) "differs" else "differ"),
-          kept)
+          "With `.keep_all = TRUE` the first row of each key survives. Nothing sorted the rows first, so which values are kept depends on the order the data happened to arrive in.")
     } else {
       add(node, "info", "distinct", "keys",
           sprintf("distinct%s removed %s repeated row%s (%s)", by, .pl_n(d$dropped),
@@ -690,14 +683,9 @@
         columns = z$column)
   }
   if (isTRUE(d$problems > 0)) {
-    # Of a file read lazily the reader has only met the problems in what the
-    # pipeline has read; see .pl_recount_problems().
-    so_far <- isTRUE(d$problems_so_far)
     add(node, "high", "parse_problems", "types",
-        sprintf("%s reported %s%s parsing problem%s", what, if (so_far) "at least " else "",
-                .pl_n(d$problems), .pl_s(d$problems)),
-        paste0("Some cells did not fit the column type and were set to NA. Inspect them with readr::problems().",
-               if (so_far) " The file was read lazily: these are the problems the reader had met when the pipeline last used the table, and what is still on file may hold more." else ""))
+        sprintf("%s reported %s parsing problem%s", what, .pl_n(d$problems), .pl_s(d$problems)),
+        "Some cells did not fit the column type and were set to NA. Inspect them with readr::problems().")
   }
   if (identical(d$types_declared, FALSE)) {
     flagged <- vapply(d$lost_zeros, `[[`, character(1L), "column")
@@ -1231,69 +1219,6 @@
         sprintf("%d table state%s too large to read every value of. Quartiles, distinct counts and the checks on text values come from an evenly spaced sample of rows, and the counts they give are estimates. Row counts, missing values, ranges and totals are exact.",
                 length(sampled), if (length(sampled) == 1L) " is" else "s are"))
   }
-  # Columns a lazy reader still had on file are left for the pipeline to read,
-  # and so is whatever could hold one; see .pl_lazy(). Listed here are those
-  # the audit never met in memory.
-  on_file <- function(n) {
-    vapply(n$cols, function(id) identical(profiles[[id]]$kind, "unread"), logical(1L))
-  }
-  unread <- if (any(vapply(x$columns, function(p) identical(p$kind, "unread"), logical(1L)))) {
-    Filter(function(n) any(on_file(n)), visible)
-  } else {
-    list()
-  }
-  if (length(unread)) {
-    add("unread",
-        sprintf("%d table state%s columns the audit did not read. A file read lazily stays on file until the pipeline brings a column into memory, and the audit reads a column only then: reading it sooner would parse values the script may never use, and raise the reader's warning in the script's place. Nothing is known of the values of a column that was still on file whenever the audit met it. In a run that reads lazily the same goes for a column that holds one (a packed table, a list) and for one R keeps in a form that may hold one (text made from numbers by as.character(), a vector that was given attributes or sorted). To have every column examined, read the file with `lazy = FALSE` (readr) or `altrep = FALSE` (vroom).",
-                length(unread), if (length(unread) == 1L) " has" else "s have"),
-        vapply(unread, function(n) {
-          left <- on_file(n)
-          cols <- (n$col_names %||% character(length(n$cols)))[left]
-          why <- vapply(n$cols[left], function(id) {
-            switch(profiles[[id]]$why %||% "file",
-                   held = " (may hold a column on file)",
-                   inside = " (holds a column on file)",
-                   "")
-          }, character(1L))
-          named <- paste0("`", .pl_valid_text(cols), "`", why)
-          if (length(named) > 4L) {
-            named <- c(utils::head(named, 4L), paste0("+", length(named) - 4L, " more"))
-          }
-          trimws(sprintf("%s  `%s`: %s", .pl_where(x, n), .pl_node_title(x, n$id),
-                         paste(named, collapse = ", ")))
-        }, character(1L)))
-  }
-  replaced <- unlist(lapply(visible, function(n) {
-    cols <- vapply(Filter(function(m) isTRUE(m$not_compared), n$diag$modified),
-                   `[[`, character(1L), "column")
-    if (!length(cols)) return(NULL)
-    trimws(sprintf("%s  `%s`: %s", .pl_where(x, n), .pl_node_title(x, n$id),
-                   .pl_cols_text(.pl_valid_text(cols))))
-  }))
-  if (length(replaced)) {
-    add("unread_changes",
-        sprintf("%d step%s a column that was left unread, or put one in its place. The two were not compared cell by cell, so values that went missing in a conversion, and cells that changed, are not counted there. A reader that reads lazily leaves a column on file when it is read value by value, as a conversion reads it: the audit cannot tell that from a column nothing read.",
-                length(replaced), if (length(replaced) == 1L) " replaced" else "s replaced"),
-        replaced)
-  }
-  uncounted <- Filter(function(n) isTRUE(n$rows_unread), visible)
-  if (length(uncounted)) {
-    add("unread_rows",
-        sprintf("%d incoming table%s not checked for repeated rows: counting them takes every value of every column, and a column was left unread whenever the audit met the table.",
-                length(uncounted), if (length(uncounted) == 1L) " was" else "s were"),
-        vapply(uncounted, function(n) {
-          trimws(sprintf("%s  `%s`", .pl_where(x, n), .pl_node_title(x, n$id)))
-        }, character(1L)))
-  }
-  unkeyed <- Filter(function(n) length(n$unread_keys) > 0L, visible)
-  if (length(unkeyed)) {
-    add("unread_keys",
-        sprintf("%d declared key%s not checked: a column of the key was left unread whenever the audit met the table, and checking it means reading it.",
-                length(unkeyed), if (length(unkeyed) == 1L) " was" else "s were"),
-        vapply(unkeyed, function(n) {
-          trimws(sprintf("%s  `%s`", .pl_where(x, n), .pl_node_title(x, n$id)))
-        }, character(1L)))
-  }
   if (length(x$foreign)) {
     n <- x$foreign_n %||% length(x$foreign)
     classes <- unique(vapply(x$foreign, function(e) e$class %||% "?", character(1L)))
@@ -1324,32 +1249,6 @@
   }
   if (is.null(x$drift)) {
     add("baseline", "No earlier run was supplied, so nothing is known about what changed since last time.")
-  } else {
-    # One line for each table and reason, at the first point it is compared.
-    apart <- unique(unlist(lapply(x$drift$tables, function(t) {
-      if (!length(t$unchecked)) return(NULL)
-      why <- vapply(t$unchecked, `[[`, character(1L), "why")
-      cols <- vapply(t$unchecked, `[[`, character(1L), "column")
-      vapply(unique(why), function(w) {
-        sprintf("`%s`: %s (%s)", t$name, .pl_cols_text(.pl_valid_text(cols[why == w])), w)
-      }, character(1L))
-    })))
-    left <- x$drift$unconfirmed
-    if (length(left)) {
-      add("unread_findings",
-          sprintf("%d finding%s of the earlier run could not be looked for in this one: what %s about was left unread here. That is not the same as a finding that went away.",
-                  length(left), .pl_s(length(left)), if (length(left) == 1L) "it is" else "they are"),
-          vapply(left, function(f) {
-            trimws(sprintf("`%s`: %s", f$table %||% "", f$title %||% ""))
-          }, character(1L)))
-    }
-    if (length(apart)) {
-      n <- .pl_n_unchecked(x$drift)
-      add("unread_drift",
-          sprintf("%d column%s not compared with the earlier run. A column that was not read in one of the two runs has no missing rate and no categories to compare, so nothing is said of whether they changed.",
-                  n, if (n == 1L) " was" else "s were"),
-          apart)
-    }
   }
   if (length(x$notes)) {
     add("internal", sprintf("%d internal note%s from the tracer.", length(x$notes),
@@ -1425,59 +1324,4 @@
     repro = plural(length(x$statements), "statement"),
     run = plural(length(x$statements), "statement")
   )
-}
-
-# How many columns could not be compared with the earlier run: a column of a
-# table that is compared at two points counts once.
-.pl_n_unchecked <- function(drift) {
-  length(unique(unlist(lapply(drift$tables, function(t) {
-    if (!length(t$unchecked)) return(NULL)
-    paste(t$name, vapply(t$unchecked, `[[`, character(1L), "column"), sep = "\r")
-  }))))
-}
-
-# What an area could not look at because a column was left unread (see
-# .pl_lazy()), by area: said next to its verdict, so that an area with nothing
-# flagged is not taken for one in which everything was examined.
-.pl_partial <- function(x) {
-  visible <- Filter(function(n) is.null(n$nested_in), x$nodes)
-  kinds <- vapply(x$columns, function(p) p$kind %||% "other", character(1L))
-  unread <- names(kinds)[kinds == "unread"]
-  used <- unique(unlist(lapply(visible, `[[`, "cols"), use.names = FALSE))
-  n_unread <- length(intersect(unread, used))
-  count <- function(f) sum(vapply(visible, f, numeric(1L)))
-  joins <- function(n) identical(n$class, "join")
-  n_joins <- count(function(n) joins(n) && isTRUE(n$diag$on_file))
-  n_distinct <- count(function(n) !joins(n) && isTRUE(n$diag$on_file))
-  n_keys <- count(function(n) length(n$unread_keys))
-  n_rows <- count(function(n) isTRUE(n$rows_unread))
-  n_edits <- count(function(n) {
-    sum(vapply(n$diag$modified, function(m) isTRUE(m$not_compared), logical(1L)))
-  })
-  n_reads <- count(function(n) isTRUE(n$diag$problems_so_far))
-  n_drift <- .pl_n_unchecked(x$drift)
-  say <- function(n, one, many = paste0(one, "s")) {
-    if (n) sprintf("%s %s", .pl_n(n), if (n == 1L) one else many)
-  }
-  join <- function(...) {
-    parts <- c(...)
-    if (length(parts)) paste(parts, collapse = ", ")
-  }
-  cols <- say(n_unread, "column not read", "columns not read")
-  out <- list(
-    joins = say(n_joins, "join not checked for matches", "joins not checked for matches"),
-    keys = join(say(n_keys, "declared key not checked", "declared keys not checked"),
-                say(n_rows, "table not checked for repeated rows",
-                    "tables not checked for repeated rows"),
-                say(n_distinct, "distinct() not checked for rows that differ",
-                    "distinct() steps not checked for rows that differ")),
-    missing = cols,
-    types = join(say(n_edits, "changed column not compared", "changed columns not compared"),
-                 say(n_reads, "file not parsed in full", "files not parsed in full")),
-    values = cols,
-    drift = join(say(n_drift, "column not compared", "columns not compared"),
-                 say(length(x$drift$unconfirmed), "earlier finding not checked",
-                     "earlier findings not checked"))
-  )
-  out[!vapply(out, is.null, logical(1L))]
 }

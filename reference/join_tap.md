@@ -185,7 +185,7 @@ result <- orders |>
 print(trail)
 #> 
 #> ── Audit Trail: "join_example" ─────────────────────────────────────────────────
-#> Created: 2026-12-18 20:49:20
+#> Created: 2026-12-20 02:51:39
 #> Snapshots: 2
 #> 
 #>   #  Label   Rows  Cols  NAs  Type                               

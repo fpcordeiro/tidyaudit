@@ -41,6 +41,24 @@
 #' the audit's `coverage` lists it as not checked. The tables your code
 #' produces are inspected much as printing them would inspect them.
 #'
+#' One kind of data is not inspected: values that are not in memory.
+#' `readr::read_csv(lazy = TRUE)` and `vroom::vroom()` return columns that
+#' are parsed when your code first reads them, and warn then, once, about
+#' values that do not parse. arrow converts its columns in the same way. The
+#' audit reads a column only once it is in memory, so that it neither does
+#' work your script may never do nor raises a reader's warning in the
+#' script's place. Of a column that is not in memory it records the type and
+#' nothing else. Whatever needs such a column (the missing cells and the
+#' repeated rows of its table, a declared key, a join's match rates, the
+#' cells a step changed, the comparison with an earlier run) is reported as
+#' not examined, never as a number, as none or as fine. A step is recorded as
+#' it was when it ran: a column that comes into memory later is examined in
+#' the steps that follow, and the earlier ones are left as they were. The
+#' audit's `coverage` lists what was not examined, and `unchecked` holds one
+#' record for each check that was not made. To have everything examined, read
+#' into memory: `lazy = FALSE` (readr's default), `altrep = FALSE` (vroom),
+#' `options(arrow.use_altrep = FALSE)` (arrow).
+#'
 #' Data frames are followed by object identity, so pipes, nested calls, helper
 #' functions and loops are all traced. Changes made outside the tracked
 #' functions (`df$x <- ...`, base R, other packages) are picked up at the end
@@ -106,7 +124,10 @@
 #' @returns A `pipeline_audit` object, invisibly. Print it for a summary, or
 #'   pass it to [audit_export()] to write the HTML report again. Its `flags`
 #'   say what deserves a look; its `coverage` says what could not be checked,
-#'   so an audit without flags is not proof that nothing is wrong. When the
+#'   so an audit without flags is not proof that nothing is wrong. A value
+#'   that was not taken because the data was not in memory is held as a
+#'   marker of class `pl_unexamined` that says why, and that is an error to
+#'   reckon with: it is never `0`, `NA` or `NULL`. When the
 #'   run stops with an error, the error surfaces as usual and the audit of
 #'   everything up to that point is kept: [audit_last()] returns it, with
 #'   `failed` set to `TRUE` and `error` saying where it stopped.

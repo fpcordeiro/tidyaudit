@@ -135,6 +135,22 @@
       e$op, e$class
     ))
   }
+  # A table that came in with columns that are not in memory: said once, where
+  # it came in (pipeline-gate.R). What that leaves unexamined in the steps
+  # after it is in the report.
+  for (id in stmt$nodes) {
+    node <- s$nodes[[id]]
+    if (is.null(node) || !is.null(node$nested_in) || isTRUE(node$abandoned) ||
+        !node$class %in% c("read", "source", "collect")) next
+    left <- sum(vapply(node$cols, function(cid) .pl_is_unexamined(s$colprof[[cid]]), logical(1L)))
+    if (left > 0L) {
+      put("info", sprintf(
+        "%s: %s of %s column%s %s not in memory, and %s not examined. A column is examined once the script has read it.",
+        .pl_say_table(s, id, node$op), .pl_n(left), .pl_n(node$ncol), .pl_s(node$ncol),
+        if (left == 1L) "is" else "are", if (left == 1L) "was" else "were"
+      ), node)
+    }
+  }
   for (e in s$displaced) {
     if (!identical(e$stmt, sid)) next
     put("info", sprintf(

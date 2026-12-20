@@ -28,6 +28,32 @@
   s$colprof[[node$cols[[k]]]]
 }
 
+# What is known of a column of a step's input once the step has run. `node`
+# holds what was found when its table `df` was first looked at, and stays as
+# it was recorded. A column that was not in memory then may be by now, the
+# step itself having read it: it is examined here, once, for every step that
+# takes the table in (pipeline-gate.R). Otherwise this is .pl_col_prof().
+.pl_col_now <- function(s, node, df, column) {
+  k <- match(column, node$col_names)
+  if (is.na(k)) return(NULL)
+  id <- node$cols[[k]]
+  p <- s$colprof[[id]]
+  if (!.pl_is_unexamined(p)) return(p)
+  late <- get0(id, envir = s$late, inherits = FALSE)
+  if (!is.null(late)) return(s$colprof[[late]])
+  at <- if (identical(names(df)[k], column)) k else match(column, names(df))
+  if (is.na(at)) return(p)
+  col <- .subset2(df, at)
+  if (!.pl_in_memory(col)) return(p)
+  fresh <- tryCatch(.pl_profile_column(col, s$opts), error = function(e) NULL)
+  if (is.null(fresh)) return(p)
+  s$col_seq <- s$col_seq + 1L
+  new <- paste0("c", s$col_seq)
+  assign(new, fresh, envir = s$colprof)
+  assign(id, new, envir = s$late)
+  fresh
+}
+
 .pl_key_values <- function(df, cols, n = 5L) {
   if (is.null(df) || !nrow(df)) return(NULL)
   df <- utils::head(df[cols], n)
@@ -61,6 +87,8 @@
     return(list(x = by_x, y = by_y, implicit = implicit))
   }
   by <- .pl_frame_get(frame, "by")
+  # Keys given by a value that is not in memory are not read, and not guessed.
+  if (!.pl_in_memory(by)) return(NULL)
   if (is.null(by)) {
     common <- intersect(names(x), names(y))
     if (!length(common)) return(NULL)
@@ -119,19 +147,38 @@
   diag$suffixed <- setdiff(names(value), union(names(x), names(y)))
   diag$from_y <- setdiff(intersect(names(value), names(y)), names(x))
 
-  key_info <- function(node, cols) {
+  # A key column that was not in memory when its table was recorded has a
+  # profile that says so and nothing else. The join itself usually brings its
+  # keys into memory, and they are examined here then, as the gate allows
+  # (pipeline-gate.R). One that is still not in memory is left alone: its
+  # type is known, and nothing else.
+  ok_x <- .pl_cols_ok(x, by$x)
+  ok_y <- .pl_cols_ok(y, by$y)
+  key_info <- function(node, df, cols) {
     lapply(cols, function(col) {
-      p <- .pl_col_prof(s, node, col)
+      p <- .pl_col_now(s, node, df, col)
+      if (is.null(p) || .pl_is_unexamined(p)) {
+        return(list(column = col, type = p$type %||% NA_character_, n_na = NA_integer_,
+                    float = FALSE))
+      }
       list(column = col, type = p$type %||% NA_character_,
            n_na = p$n_na %||% NA_integer_,
            float = identical(p$kind, "num") && identical(p$type, "numeric") &&
              identical(p$whole, FALSE))
     })
   }
-  diag$keys_x <- key_info(px, by$x)
-  diag$keys_y <- key_info(py, by$y)
+  diag$keys_x <- key_info(px, x, by$x)
+  diag$keys_y <- key_info(py, y, by$y)
 
   if (!isTRUE(s$opts$join_checks)) return(diag)
+  # Counting matches reads every key of both tables.
+  if (!all(ok_x) || !all(ok_y)) {
+    left <- unique(c(by$x[!ok_x], by$y[!ok_y]))
+    diag$why <- "a key column was not in memory when the audit looked"
+    diag$note <- "A key column was not in memory when the audit looked; match rates are not computed."
+    diag$unexamined <- left
+    return(diag)
+  }
 
   # Whether a missing key matches a missing key. dplyr says so with
   # `na_matches`, merge() with `incomparables`; both match them by default.
@@ -159,8 +206,8 @@
   }
   diag$na_matches <- na_matches
   vj <- tryCatch(
-    suppressWarnings(validate_join(x, y, by = stats::setNames(by$y, by$x),
-                                   na_matches = na_matches)),
+    .pl_hush(validate_join(x, y, by = stats::setNames(by$y, by$x),
+                           na_matches = na_matches)),
     error = function(e) NULL
   )
   if (is.null(vj)) return(diag)
@@ -320,6 +367,21 @@
   }
   quos <- ran$quos
   if (!length(quos)) return(diag)
+  # Working the conditions out again reads the columns they name, and the
+  # columns the table is grouped by: only when those are in memory
+  # (pipeline-gate.R). A filter that read a column value by value has left it
+  # where it was.
+  named <- unique(c(
+    unlist(lapply(quos, function(q) all.vars(rlang::quo_get_expr(q)))),
+    tryCatch(dplyr::group_vars(x), error = function(e) character())
+  ))
+  named <- intersect(named, names(x))
+  left <- named[!.pl_cols_ok(x, named)]
+  if (length(left)) {
+    diag$na_unchecked <- .pl_why_cols(left)
+    diag$unexamined <- left
+    return(diag)
+  }
   # Judged as they will run: after injection, each in its own environment.
   why <- .pl_pure(quos, rec$caller, .pl_pure_fns, data = x)
   if (!isTRUE(why)) {
@@ -328,7 +390,7 @@
   }
   names(quos) <- paste0(".pl_p", seq_along(quos))
   res <- tryCatch(
-    suppressWarnings(suppressMessages(dplyr::transmute(x, !!!quos))),
+    .pl_hush(suppressMessages(dplyr::transmute(x, !!!quos))),
     error = function(e) NULL
   )
   if (is.null(res)) return(diag)
@@ -366,7 +428,7 @@
     })))
     vars <- intersect(vars, px$col_names)
     diag$na_columns <- Filter(Negate(is.null), lapply(vars, function(v) {
-      n <- .pl_col_prof(s, px, v)$n_na
+      n <- .pl_na_of(.pl_col_now(s, px, x, v))
       if (isTRUE(n > 0)) list(column = v, n_na = n) else NULL
     }))
   }
@@ -391,26 +453,42 @@
     # position; unless the rows were sorted first, that choice is arbitrary.
     cols <- .pl_dots_exprs(frame)
     diag$by <- vapply(cols, .pl_deparse, character(1L), max = 60L)
-    diag$keep_all <- isTRUE(.pl_frame_get(frame, ".keep_all")) && length(cols) > 0L
+    diag$keep_all <- .pl_frame_flag(frame, ".keep_all") && length(cols) > 0L
     parent <- s$nodes[[node$parents[[1L]]]]
     diag$sorted <- identical(parent$class, "arrange")
     # Dropping an exact copy loses nothing. Only rows that differ from the
     # one kept make the choice matter.
+    # It takes every value of every column of the input: only when all of
+    # them are in memory (pipeline-gate.R).
     if (diag$keep_all && as.double(nrow(x)) * ncol(x) <= s$opts$dup_cells) {
-      exact <- tryCatch(nrow(x) - nrow(dplyr::distinct(dplyr::ungroup(x))),
-                        error = function(e) NULL)
-      if (!is.null(exact)) diag$conflicting <- max(0L, diag$dropped - exact)
+      left <- names(x)[!.pl_cols_ok(x)]
+      if (length(left)) {
+        diag$conflicting <- .pl_unexamined(.pl_why_cols(left))
+      } else {
+        exact <- tryCatch(nrow(x) - nrow(dplyr::distinct(dplyr::ungroup(x))),
+                          error = function(e) NULL)
+        if (!is.null(exact)) diag$conflicting <- max(0L, diag$dropped - exact)
+      }
     }
   }
   if (identical(spec$class, "drop_na") && diag$dropped > 0L) {
     px <- s$nodes[[node$parents[[1L]]]]
-    nas <- lapply(px$col_names, function(col) {
-      n <- .pl_col_prof(s, px, col)$n_na
-      if (isTRUE(n > 0)) list(column = col, n_na = n) else NULL
-    })
-    nas <- Filter(Negate(is.null), nas)
-    ord <- order(-vapply(nas, `[[`, numeric(1L), "n_na"))
-    diag$na_columns <- nas[utils::head(ord, 6L)]
+    profiles <- lapply(px$col_names, function(col) .pl_col_now(s, px, x, col))
+    left <- px$col_names[vapply(profiles, .pl_is_unexamined, logical(1L))]
+    if (length(left)) {
+      # Which columns the missing values were in is said of all of them or of
+      # none: a list of the ones that happened to be counted would be read as
+      # the whole of it.
+      diag$na_unexamined <- left
+    } else {
+      nas <- lapply(seq_along(profiles), function(i) {
+        n <- profiles[[i]]$n_na
+        if (isTRUE(n > 0)) list(column = px$col_names[[i]], n_na = n) else NULL
+      })
+      nas <- Filter(Negate(is.null), nas)
+      ord <- order(-vapply(nas, `[[`, numeric(1L), "n_na"))
+      diag$na_columns <- nas[utils::head(ord, 6L)]
+    }
   }
   diag
 }
@@ -441,10 +519,20 @@
     return(if (length(diag)) diag else NULL)
   }
 
-  diag$modified <- lapply(ch$modified, function(col) {
+  ok_x <- .pl_cols_ok(x, ch$modified)
+  ok_value <- .pl_cols_ok(value, ch$modified)
+  diag$modified <- lapply(seq_along(ch$modified), function(i) {
+    col <- ch$modified[[i]]
+    out <- list(column = col)
+    # The two columns are compared cell by cell, which reads both: only when
+    # both are in memory (pipeline-gate.R). A conversion reads the old column
+    # value by value, and may well leave it where it was.
+    if (!ok_x[[i]] || !ok_value[[i]]) {
+      out$na_new <- out$na_filled <- out$n_changed <- .pl_unexamined(.pl_why_cols(col))
+      return(out)
+    }
     a <- x[[col]]
     b <- value[[col]]
-    out <- list(column = col)
     if (!is.atomic(a) || !is.atomic(b) || length(a) != length(b)) return(out)
     na_a <- is.na(a)
     na_b <- is.na(b)
@@ -462,7 +550,7 @@
         a <- as.character(a)
         b <- as.character(b)
       }
-      eq <- suppressWarnings(a == b)
+      eq <- .pl_hush(a == b)
       # A cell changed unless the two values are equal or both are missing.
       both <- na_a & na_b
       out$n_changed <- if (.pl_bare_lgl(eq) && .pl_bare_lgl(both) && !anyNA(both) &&
@@ -552,9 +640,17 @@
     list()
   }
   hidden <- list()
+  unknown <- character()
   for (e in exprs) {
     for (hit in .pl_na_rm_calls(e, px$col_names)) {
-      n <- .pl_col_prof(s, px, hit$column)$n_na
+      p <- .pl_col_now(s, px, x, hit$column)
+      # How many missing values `na.rm = TRUE` skipped is not known of a
+      # column that was not examined.
+      if (.pl_is_unexamined(p)) {
+        unknown <- union(unknown, hit$column)
+        next
+      }
+      n <- p$n_na
       if (isTRUE(n > 0)) {
         hit$n_na <- n
         hidden[[paste(hit$column, hit$fn)]] <- hit
@@ -562,6 +658,9 @@
     }
   }
   if (length(hidden)) diag$na_rm <- unname(hidden)
+  # Not a name that begins with `na_rm`: `$` matches a list's names by their
+  # beginning, and `diag$na_rm` would find this one where there is no other.
+  if (length(unknown)) diag$rm_unexamined <- unknown
 
   # Without knowing which columns are groups, a missing value cannot be put
   # down to a group or to a result.
@@ -569,7 +668,7 @@
   na_keys <- list()
   na_results <- list()
   for (col in names(value)) {
-    n <- .pl_col_prof(s, node, col)$n_na
+    n <- .pl_na_of(.pl_col_prof(s, node, col))
     if (!isTRUE(n > 0)) next
     item <- list(column = col, n_na = n)
     if (col %in% keys) na_keys[[length(na_keys) + 1L]] <- item
@@ -631,10 +730,24 @@
   diag <- list()
   if (identical(spec$pkg, "readr") && !identical(spec$fn, "read_rds")) {
     diag$types_declared <- !is.null(.pl_frame_get(frame, "col_types"))
-    diag$problems <- tryCatch({
-      probs <- attr(value, "problems")
-      if (is.null(probs)) 0L else nrow(get("problems", asNamespace("readr"))(value))
-    }, error = function(e) 0L)
+    # Asking the reader for all of its parsing problems makes it parse the
+    # whole file. That is done only for a table whose columns are all in
+    # memory, where there is nothing left to parse: the count is the count.
+    # Of a table read lazily the count is not taken. What the reader left on
+    # it to be asked through is kept, and the reader is asked later what it
+    # has met so far, which reads nothing; see .pl_met_problems().
+    probs <- attr(value, "problems")
+    left <- names(value)[!.pl_cols_ok(value)]
+    if (!is.null(probs) && length(left)) {
+      diag$problems <- .pl_unexamined(
+        "the file was read lazily, and what nothing has read has not been parsed"
+      )
+      s$probs[[node$id]] <- probs
+    } else {
+      diag$problems <- tryCatch({
+        if (is.null(probs)) 0L else nrow(get("problems", asNamespace("readr"))(value))
+      }, error = function(e) 0L)
+    }
   } else if (identical(spec$pkg, "utils")) {
     # read.table() takes `colClasses` itself. read.csv() and its like pass it
     # on in `...`, and one written as an expression is still one that was given.
@@ -730,6 +843,8 @@
 # NULL, a vector without a class, or a plain list of such.
 .pl_inert <- function(value) {
   if (is.null(value)) return(TRUE)
+  # Nor is a value used, by the audit, while it is not in memory.
+  if (!.pl_in_memory(value)) return(FALSE)
   if (isS4(value) || !is.null(oldClass(value))) return(FALSE)
   if (is.atomic(value)) return(TRUE)
   is.list(value) && all(vapply(value, .pl_inert, logical(1L)))
@@ -755,13 +870,53 @@
   out
 }
 
+# TRUE for the profile of a column of numbers, examined or not: the type of a
+# column is known without reading it.
+.pl_numeric_column <- function(p) {
+  identical(p$kind, "num") ||
+    (.pl_is_unexamined(p) && isTRUE(p$type %in% c("numeric", "integer")))
+}
+
+# A reader that parses lazily has met only some of the values it cannot parse
+# when the call that read the file returns: usually none, since nothing has
+# been read. It can be asked what it has met so far without reading anything,
+# through what it left on the table for the purpose, which outlives the table:
+# a file read and used inside one expression is gone when the statement ends.
+# The audit asks at the end of the statement that read the file, and when it
+# ends. What it learns is one-sided: `n` problems met are at least `n`, and
+# none met says nothing of what nobody read. So only a count above zero is
+# kept (`met_problems`), next to the count that was not taken (`problems`).
+.pl_met_problems <- function(s, id) {
+  node <- s$nodes[[id]]
+  if (is.null(node) || !.pl_is_unexamined(node$diag$problems)) return(invisible(NULL))
+  n <- .pl_reader_problems(s$probs[[id]])
+  if (is.null(n) || !isTRUE(n > 0L) || identical(node$diag$met_problems, n)) {
+    return(invisible(NULL))
+  }
+  node$diag$met_problems <- n
+  s$nodes[[id]] <- node
+  invisible(NULL)
+}
+
+# How many values the reader has met so far that it could not parse, asked of
+# what it left on a table for the purpose. NULL when it cannot be asked.
+.pl_reader_problems <- function(left) {
+  if (is.null(left) || !isNamespaceLoaded("vroom")) return(NULL)
+  # problems() takes a table of the reader's and looks at nothing else of it.
+  table <- structure(list(), class = c("tbl_df", "tbl", "data.frame"),
+                     row.names = integer(), problems = left)
+  tryCatch(as.integer(nrow(get("problems", asNamespace("vroom"))(table, lazy = TRUE))),
+           error = function(e) NULL)
+}
+
 # What type guessing cost: leading zeros and digits beyond double precision.
 .pl_compare_raw <- function(s, node, raw) {
   zeros <- list()
   big <- list()
   for (col in intersect(names(raw), node$col_names)) {
     p <- .pl_col_prof(s, node, col)
-    if (!identical(p$kind, "num")) next
+    # A column that was not read was made a number if that is its type.
+    if (!.pl_numeric_column(p)) next
     txt <- raw[[col]]
     txt <- txt[!is.na(txt)]
     if (!length(txt)) next

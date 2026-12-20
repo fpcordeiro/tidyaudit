@@ -59,11 +59,13 @@
   "matrix", "array"
 )
 
-# An ordinary vector: nothing that could have a method of the user's. With
-# `bare`, nothing that has a class at all.
+# An ordinary vector: nothing that could have a method of the user's, and
+# nothing whose values are not in memory, since what is judged here is whether
+# an expression can be worked out a second time, and that reads what it names
+# (pipeline-gate.R). With `bare`, nothing that has a class at all.
 .pl_plain <- function(v, bare = FALSE) {
   if (is.null(v)) return(TRUE)
-  if (!is.atomic(v) || isS4(v)) return(FALSE)
+  if (!is.atomic(v) || isS4(v) || !.pl_in_memory(v)) return(FALSE)
   cls <- oldClass(v)
   if (is.null(cls)) return(TRUE)
   if (bare) return(FALSE)
@@ -672,6 +674,8 @@
     if (exists(name, envir = env, inherits = FALSE)) {
       if (!.pl_readable(env, name)) return(FALSE)
       v <- get(name, envir = env, inherits = FALSE)
+      # Injecting a value takes it apart or puts it where it will be read.
+      if (!.pl_in_memory(v)) return(FALSE)
       bare_list <- is.list(v) && (is.null(oldClass(v)) || inherits(v, "quosures"))
       if (splice) return(bare_list || .pl_plain(v, bare = TRUE))
       return(is.symbol(v) || is.call(v) || rlang::is_quosure(v) || .pl_plain(v) || bare_list)

@@ -106,11 +106,31 @@
   categories <- list()
   missing <- list()
   shifted <- list()
+  unchecked <- list()
   for (col in common) {
     a <- prof(baseline, old, col)
     b <- prof(x, new, col)
+    # The type of a column is known whether or not it was read.
     if (!identical(a$type, b$type)) {
       retyped[[length(retyped) + 1L]] <- list(column = col, from = a$type, to = b$type)
+      next
+    }
+    # A column that was not examined in one of the two runs has no missing
+    # rate, no categories and no mean to compare (pipeline-gate.R). It is not
+    # the same as before: it was not compared.
+    then <- .pl_is_unexamined(a)
+    now <- .pl_is_unexamined(b)
+    if (then || now) {
+      unchecked[[length(unchecked) + 1L]] <- list(
+        column = col,
+        why = if (then && now) {
+          "not examined in either run"
+        } else if (now) {
+          "not examined in this run"
+        } else {
+          "not examined in the earlier run"
+        }
+      )
       next
     }
     if (!is.null(a$levels) && !is.null(b$levels)) {
@@ -148,7 +168,10 @@
     added = added, removed = removed, retyped = retyped,
     reordered = !length(added) && !length(removed) &&
       !identical(old$col_names, new$col_names),
-    categories = categories, missing = missing, shifted = shifted
+    categories = categories, missing = missing, shifted = shifted,
+    # The columns the two runs share, and those of them that were not
+    # compared, each with why.
+    n_common = length(common), unchecked = unchecked
   )
 }
 
@@ -230,14 +253,32 @@
   paste(f$code, table, paste(sort(unlist(f$columns)), collapse = ","), sep = "|")
 }
 
-.pl_mark_new <- function(flags, baseline) {
+#
+# A flag one run has and the other lacks is new, or gone, only if the run
+# that lacks it looked. Each run keeps a record of the checks it did not make
+# because what they are about was not in memory (see .pl_unchecked()). A flag
+# of this run whose check the earlier run did not make was "not checked
+# before", and is not called new. A flag of the earlier run whose check this
+# run did not make "could not be looked for" (`unconfirmed`), and is not
+# counted among those that no longer appear (`resolved`).
+.pl_mark_new <- function(x, baseline) {
+  flags <- x$flags
   old <- vapply(baseline$flags, .pl_flag_key, character(1L))
   keys <- vapply(flags, .pl_flag_key, character(1L))
+  covered <- function(f, records) {
+    any(vapply(records, .pl_covers, logical(1L), f = f))
+  }
   for (i in seq_along(flags)) {
-    flags[[i]]$new <- !identical(flags[[i]]$area, "drift") && !(keys[[i]] %in% old)
+    fresh <- !identical(flags[[i]]$area, "drift") && !(keys[[i]] %in% old)
+    if (fresh && covered(flags[[i]], baseline$unchecked)) {
+      fresh <- FALSE
+      flags[[i]]$not_checked_before <- TRUE
+    }
+    flags[[i]]$new <- fresh
   }
   gone <- baseline$flags[!(old %in% keys)]
   gone <- Filter(function(f) !identical(f$area, "drift") && !identical(f$severity, "info"), gone)
-  list(flags = flags,
-       resolved = lapply(gone, function(f) f[c("severity", "title", "where", "table")]))
+  looked <- !vapply(gone, covered, logical(1L), records = x$unchecked)
+  brief <- function(fs) lapply(fs, function(f) f[c("severity", "title", "where", "table")])
+  list(flags = flags, resolved = brief(gone[looked]), unconfirmed = brief(gone[!looked]))
 }

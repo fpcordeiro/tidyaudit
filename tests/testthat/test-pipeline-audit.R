@@ -4222,9 +4222,11 @@ test_that("a table without column names is spoken of like any other", {
 
 test_that("a warning a reader puts off until the data is read still reaches the script", {
   # A reader that parses a column only when it is first read gives its warning
-  # about values it could not parse then, once, to whoever reads first. Under
-  # the audit that is the audit, which reads every column of a table it
-  # records. The warning is not one of the audit's own: it is let through.
+  # about values it could not parse then, once, to whoever reads first. The
+  # audit reads nothing that is not in memory, so it is never that reader.
+  # Should it be all the same (here its look at a column is made to raise the
+  # warning), the warning is not one of the audit's own: it is let through,
+  # and the audit notes that it read what it should not have.
   issue <- structure(class = c("vroom_parse_issue", "warning", "condition"),
                      list(message = "One or more parsing issues", call = NULL))
   told <- FALSE
@@ -4257,11 +4259,12 @@ test_that("a warning a reader puts off until the data is read still reaches the 
   expect_identical(got$kept, "rejected")
   expect_identical(got$again, 1L)
   expect_identical(got$raised, character())
-  # It is not a note of the audit's. It travels on from where it is raised, as
+  # It is not kept from the script. It travels on from where it is raised, as
   # it did before the audit kept its own warnings to itself, so the handler
   # leaves through the record of that call. The audit is none the worse for
-  # it: the next call is recorded.
-  expect_length(got$audit$notes, 0L)
+  # it: the next call is recorded. What it notes is its own fault, once.
+  read_too_much <- tidyaudit:::.pl_read_too_much
+  expect_identical(got$audit$notes, read_too_much)
   filters <- Filter(function(n) identical(n$op, "filter"), got$audit$nodes)
   expect_gte(length(filters), 1L)
   expect_equal(filters[[length(filters)]]$diag$n_out, 1L)
@@ -4273,13 +4276,13 @@ test_that("a warning a reader puts off until the data is read still reaches the 
   expect_identical(got$raised, "One or more parsing issues")
   expect_identical(got$kept, 1L)
   expect_identical(unname(got$audit$statements)[[1L]]$warnings, "One or more parsing issues")
-  expect_length(got$audit$notes, 0L)
+  expect_identical(got$audit$notes, read_too_much)
   # Read first when a statement is gone over at its end, it reaches whoever
   # runs the script.
   lines <- c("e <- d[1:2, , drop = FALSE]", "n <- nrow(e)")
   got <- run()
   expect_identical(got$raised, "One or more parsing issues")
-  expect_length(got$audit$notes, 0L)
+  expect_identical(got$audit$notes, read_too_much)
   expect_true(pl_clean())
 })
 
@@ -4697,4 +4700,833 @@ test_that("a column whose name is not valid text is still found by its name", {
   on.exit(unlink(out), add = TRUE)
   expect_identical(audit_export(audit_last(), out), normalizePath(out, winslash = "/"))
   expect_true(all(validUTF8(readLines(out, warn = FALSE))))
+})
+
+
+# -- Data the audit has not been given to read --------------------------------
+#
+# A reader that parses lazily (readr with `lazy = TRUE`, vroom) hands back
+# columns whose values do not exist until something asks for one, and gives
+# its warning about what it cannot parse then, once. arrow puts off converting
+# its columns in the same way. Reading is the script's business. The audit
+# reads a value only when it is in memory, and says of everything else that
+# it was not examined.
+
+# TRUE for what stands where a value was not taken.
+pl_ne <- function(x) inherits(x, "pl_unexamined")
+
+# The profile the audit holds of one column of the table that goes by `table`.
+pl_column <- function(audit, table, column, version = NULL) {
+  node <- pl_named(audit, table, version)
+  audit$columns[[node$cols[[match(column, node$col_names)]]]]
+}
+
+# A file of 100 rows read lazily. `id` parses everywhere, `amt` is missing in
+# two rows, the first value of `bad` does not parse, and each `txt` occurs
+# twice.
+pl_lazy_wide <- function(lazy = TRUE) {
+  paste0(
+    "readr::read_csv(I(paste0('id,amt,bad,txt\\n', paste(1:100, c(NA, NA, 3:100), ",
+    "c('oops', 2:100), sprintf('t%d', rep(1:50, 2)), sep = ',', collapse = '\\n'), '\\n')), ",
+    "col_types = 'dddc', lazy = ", lazy, ")"
+  )
+}
+pl_lazy_two <- "readr::read_csv(I('good,bad\\n12,4\\n23,oops\\n'), col_types = 'dd', lazy = TRUE)"
+pl_lazy_one <- "readr::read_csv(I('v\\n12\\nbad\\n23\\n'), col_types = 'd', lazy = TRUE)"
+
+# Run a script plain ("plain"), under audit_pipeline() ("pipeline"), or between
+# audit_on() and audit_off() ("tagged"), in a session that turns warnings into
+# errors. Returns whether it stopped and with what, what it left in `total`,
+# and what the reader says of `d` afterwards: which columns are in memory.
+pl_strict_run <- function(lines, how, ..., before = NULL, warn = 2) {
+  env <- pl_env()
+  lines <- c(lines, "state <- if (exists('d')) utils::capture.output(vroom::vroom_str(d)) else NULL")
+  if (identical(how, "tagged")) {
+    lines <- c("tidyaudit::audit_on(open = FALSE, quiet = TRUE)", lines, "tidyaudit::audit_off()")
+  }
+  path <- pl_script(lines)
+  old <- options(warn = warn)
+  on.exit({
+    options(old)
+    unlink(path)
+    pl_end()
+  }, add = TRUE)
+  if (length(before)) eval(parse(text = before), env)
+  heard <- character()
+  failed <- tryCatch(withCallingHandlers({
+    if (identical(how, "pipeline")) {
+      audit_pipeline(path, env = env, open = FALSE, quiet = TRUE, ...)
+    } else {
+      source(path, local = env)
+    }
+    NULL
+  }, warning = function(w) {
+    heard <<- c(heard, class(w)[[1L]])
+    if (warn < 2) invokeRestart("muffleWarning")
+  }), error = function(e) conditionMessage(e))
+  list(failed = failed, total = env$total, state = env$state, heard = heard,
+       audit = if (identical(how, "plain")) NULL else audit_last())
+}
+
+# Every case under both ways of auditing, against its plain run.
+expect_as_plain <- function(cases, ..., before = NULL, warn = 2) {
+  for (name in names(cases)) {
+    plain <- pl_strict_run(cases[[name]], "plain", before = before, warn = warn)
+    for (how in c("pipeline", "tagged")) {
+      label <- paste(name, how)
+      got <- pl_strict_run(cases[[name]], how, ..., before = before, warn = warn)
+      expect_identical(got$failed, plain$failed, label = label)
+      expect_identical(got$total, plain$total, label = label)
+      expect_identical(got$heard, plain$heard, label = label)
+      # The audit read nothing the script did not: the same columns are in
+      # memory, and the same are not.
+      expect_identical(got$state, plain$state, label = label)
+      expect_length(got$audit$notes, 0L)
+      expect_true(pl_clean(), label = label)
+    }
+  }
+  invisible(NULL)
+}
+
+test_that("an audited script reads what a plain one reads, and ends as it ends", {
+  skip_if_not_installed("readr")
+  skip_if_not_installed("vroom")
+  wide <- pl_lazy_wide()
+  cases <- list(
+    # Only the column that parses is ever read.
+    unused = sprintf("total <- sum(%s$good)", pl_lazy_two),
+    # Read in one statement, used in another that is ready for the warning.
+    later = c(sprintf("d <- %s", pl_lazy_one),
+              "total <- tryCatch(sum(d$v, na.rm = TRUE), warning = function(w) 'rejected')"),
+    # Read and used in one expression, with the warning silenced by the script.
+    inline = sprintf("total <- suppressWarnings(sum(%s$v + 0, na.rm = TRUE))", pl_lazy_one),
+    # Verbs that carry the unread column along, change it, or sit next to it.
+    carried = c(
+      sprintf("d <- %s", wide),
+      "kept <- dplyr::filter(d, id > 50)",
+      "over <- dplyr::mutate(d, bad = 0)",
+      "twice <- dplyr::mutate(d, id = id * 2)",
+      "first <- dplyr::distinct(d, txt, .keep_all = TRUE)",
+      "sorted <- dplyr::arrange(d, id)",
+      "joined <- dplyr::left_join(d, data.frame(id = 12, z = 1), by = 'id')",
+      "picked <- dplyr::select(d, bad, id)",
+      "alias <- d",
+      "total <- c(nrow(kept), sum(over$bad), sum(twice$id), nrow(first), nrow(sorted), nrow(joined), ncol(picked))"
+    ),
+    # What R makes of such a column without reading it: text, and a copy put off.
+    text = c(sprintf("d <- %s", wide),
+             "result <- dplyr::mutate(d, bad = as.character(bad))",
+             "total <- sum(result$id)"),
+    wrapped = c(sprintf("d <- %s", wide),
+                "d$bad <- structure(d$bad, unit = 'kg')",
+                "kept <- dplyr::select(d, id, bad)",
+                "total <- sum(d$id)"),
+    # A join whose keys hold a missing value.
+    join = c("d <- readr::read_csv(I('k\\n1\\nNA\\n'), col_types = 'd', lazy = TRUE)",
+             "j <- dplyr::inner_join(d, d, by = 'k', na_matches = getOption('join_policy', 'never'))",
+             "total <- nrow(j)"),
+    # A conversion the script knows will lose a value.
+    convert = c("d <- readr::read_csv(I('amount\\n10\\noops\\n20\\n'), col_types = 'c', lazy = TRUE)",
+                "parsed <- suppressWarnings(dplyr::mutate(d, amount = as.numeric(amount)))",
+                "total <- sum(parsed$amount, na.rm = TRUE)"),
+    # A table that is read and never used.
+    idle = c(sprintf("d <- %s", pl_lazy_one), "total <- nrow(d)"),
+    # vroom reads lazily unless told otherwise.
+    vroom = c("d <- vroom::vroom(I('good,bad\\n12,4\\n23,oops\\n'), col_types = 'dd')",
+              "total <- sum(d$good)")
+  )
+  expect_as_plain(cases)
+  expect_as_plain(cases[c("later", "inline", "convert")], warn = 1)
+  expect_identical(pl_strict_run(cases$unused, "plain")$total, 35)
+  expect_identical(pl_strict_run(cases$later, "plain")$total, "rejected")
+})
+
+test_that("a vector read lazily before the audit began is left alone wherever the script puts it", {
+  skip_if_not_installed("readr")
+  skip_if_not_installed("vroom")
+  # The one value of `bad` does not parse. It is made before the audit starts,
+  # so the audit meets it only inside what the script builds with it.
+  before <- "bad <- readr::read_csv(I('v\\noops\\n'), col_types = 'd', lazy = TRUE)$v"
+  cases <- list(
+    # In a list column: the first deferred vector the run meets.
+    listed = c("b <- data.frame(id = 1)", "b$payload <- list(bad)", "total <- nrow(b)"),
+    # As the names of a table.
+    named = c("b <- data.frame(id = 1)", "names(b) <- as.character(bad)", "total <- nrow(b)"),
+    # In a table inside a table, and in a list inside a list.
+    nested = c("b <- data.frame(id = 1)", "b$inner <- data.frame(v = 0)",
+               "b$inner$deep <- list(list(bad))", "total <- ncol(b)"),
+    # Kept in a variable the script never reads.
+    kept = c("keep <- list(bad, 1)", "b <- data.frame(id = 1:3)",
+             "b <- dplyr::mutate(b, twice = id * 2)", "total <- sum(b$twice)")
+  )
+  expect_as_plain(cases, before = before)
+})
+
+test_that("a table packed around an unread column is left alone", {
+  skip_if_not_installed("readr")
+  skip_if_not_installed("vroom")
+  skip_if_not_installed("tidyr")
+  expect_as_plain(list(
+    pack = c(sprintf("d <- %s", pl_lazy_two), "result <- tidyr::pack(d, extra = bad)",
+             "total <- sum(result$good)")
+  ))
+})
+
+test_that("a column that is not in memory is recorded as not examined, and one that is, is examined", {
+  skip_if_not_installed("readr")
+  audit <- pl_run(c(
+    sprintf("d <- %s", pl_lazy_wide()),
+    "total <- sum(d$amt + 0, na.rm = TRUE)",
+    "picked <- dplyr::select(d, id, amt)",
+    "twice <- dplyr::mutate(d, id = id * 2)",
+    "fresh <- data.frame(n = 1:100, code = as.character(1:100), v = sort(runif(100)))"
+  ), keys = list(d = "bad"))
+  expect_length(audit$notes, 0L)
+
+  # Nothing of `d` was in memory when it was read: each column has its type
+  # and the reason, and nothing else.
+  for (column in c("id", "amt", "bad", "txt")) {
+    p <- pl_column(audit, "d", column)
+    expect_true(pl_ne(p), label = column)
+    expect_identical(p$kind, "unexamined", label = column)
+    expect_match(p$why, "not in memory", fixed = TRUE, label = column)
+  }
+  expect_identical(pl_column(audit, "d", "amt")$type, "numeric")
+  expect_identical(pl_column(audit, "d", "txt")$type, "character")
+  # What was not taken is no number: asking for it, or reckoning with it, stops.
+  expect_error(pl_column(audit, "d", "amt")$n_na, "not examined")
+  d <- pl_named(audit, "d")
+  expect_true(pl_ne(d$n_na))
+  expect_error(d$n_na + 1, "not examined")
+  expect_error(d$n_na > 0, "not examined")
+  expect_error(sum(d$n_na), "not examined")
+  expect_match(format(d$n_na), "not examined", fixed = TRUE)
+  # The reason names the columns that were left.
+  expect_identical(d$n_na$why,
+                   "`id`, `amt`, `bad`, `txt` were not in memory when the audit looked")
+  # Rows and columns cost no read.
+  expect_identical(c(d$nrow, d$ncol), c(100L, 4L))
+  expect_identical(d$col_names, c("id", "amt", "bad", "txt"))
+  # Neither repeated rows nor the declared key could be looked for.
+  expect_true(pl_ne(d$dup_rows))
+  expect_true(pl_ne(d$key$valid))
+  expect_identical(d$key$columns, "bad")
+
+  # `amt` was brought into memory by the sum. The step after it examines it,
+  # and the step that read the file stays as it was recorded.
+  amt <- pl_column(audit, "picked", "amt")
+  expect_identical(amt[c("kind", "n_na")], list(kind = "num", n_na = 2L))
+  expect_true(pl_ne(pl_column(audit, "d", "amt")))
+  # A table is the sum of its columns only when every one of them was counted.
+  picked <- pl_named(audit, "picked")
+  expect_true(pl_ne(picked$n_na))
+  expect_identical(picked$n_na$why, "`id` was not in memory when the audit looked")
+  expect_true(pl_ne(pl_column(audit, "picked", "id")))
+  # The very same vector under a new table is not a changed column, examined
+  # or not, and no count of missing values is set against one not taken.
+  expect_identical(picked$changes$modified, character())
+  expect_length(picked$changes$nas, 0L)
+  # A column the step made is in memory, and examined. One carried along is not.
+  twice <- pl_named(audit, "twice")
+  expect_identical(pl_column(audit, "twice", "id")$kind, "num")
+  expect_identical(twice$changes$modified, "id")
+  expect_true(pl_ne(pl_column(audit, "twice", "bad")))
+  expect_true(pl_ne(pl_column(audit, "twice", "txt")))
+
+  # R's own deferred forms are read as they always were.
+  fresh <- pl_named(audit, "fresh")
+  expect_identical(fresh$n_na, 0)
+  expect_identical(pl_column(audit, "fresh", "n")$kind, "num")
+  expect_identical(pl_column(audit, "fresh", "code")[c("kind", "n_distinct")],
+                   list(kind = "chr", n_distinct = 100L))
+  expect_identical(pl_column(audit, "fresh", "v")$kind, "num")
+  expect_identical(fresh$dup_rows, 0L)
+})
+
+test_that("a table whose names are not in memory is recorded as there, and nothing of it is read", {
+  skip_if_not_installed("readr")
+  env <- pl_env()
+  env$bad <- readr::read_csv(I("v\noops\n"), col_types = "d", lazy = TRUE)$v
+  path <- pl_script(c("b <- data.frame(id = 1)", "names(b) <- as.character(bad)",
+                      "b2 <- dplyr::mutate(data.frame(k = 1:3), z = k + 1)"))
+  on.exit(unlink(path), add = TRUE)
+  old <- options(warn = 2)
+  on.exit(options(old), add = TRUE)
+  audit <- audit_pipeline(path, env = env, open = FALSE, quiet = TRUE)
+  expect_length(audit$notes, 0L)
+  # `b` as it was first made is a step like any other. With names that are
+  # not in memory it is a table the audit could not look at.
+  expect_identical(pl_named(audit, "b")$col_names, "id")
+  gap <- Filter(function(g) identical(g$kind, "unreadable"), audit$coverage)
+  expect_length(gap, 1L)
+  expect_match(gap[[1L]]$text, "names", fixed = TRUE)
+  expect_true(any(grepl("`b`", gap[[1L]]$items, fixed = TRUE)))
+  expect_true(any(grepl("1 column", gap[[1L]]$items, fixed = TRUE)))
+  # The rest of the run is audited as ever.
+  expect_identical(pl_named(audit, "b2")$n_na, 0)
+})
+
+test_that("what a step did is worked out only from columns that are in memory", {
+  skip_if_not_installed("readr")
+  wide <- pl_lazy_wide()
+  audit <- pl_run(c(
+    sprintf("d <- %s", wide),
+    "first <- dplyr::distinct(d, txt, .keep_all = TRUE)",
+    "other <- data.frame(id = c(1, 2, 999), z = 1:3)",
+    "joined <- dplyr::left_join(other, d, by = 'id')",
+    "cut <- dplyr::filter(d, !is.na(amt))",
+    "text <- readr::read_csv(I('amount\\n10\\noops\\n20\\n'), col_types = 'c', lazy = TRUE)",
+    "parsed <- suppressWarnings(dplyr::mutate(text, amount = as.numeric(amount)))",
+    "sums <- dplyr::summarise(d, total = sum(amt, na.rm = TRUE))"
+  ))
+  expect_length(audit$notes, 0L)
+  codes <- pl_codes(audit)
+
+  # distinct() read `txt` and nothing else: whether the rows it dropped differ
+  # from the ones it kept was not looked at, and nothing is said of it.
+  first <- pl_named(audit, "first")
+  expect_identical(first$diag$dropped, 50L)
+  expect_true(pl_ne(first$diag$conflicting))
+  # That rows were dropped by position is known and said. That they differ
+  # from the ones kept is not.
+  flag <- pl_flag(audit, "distinct_arbitrary")
+  expect_identical(flag$node, first$id)
+  expect_match(flag$title, "dropped 50 rows, chosen by position", fixed = TRUE)
+  expect_false(grepl("differ", flag$title, fixed = TRUE))
+  expect_match(flag$detail, "was not examined", fixed = TRUE)
+
+  # The join brought its key into memory, so its matches are counted.
+  joined <- pl_named(audit, "joined")
+  expect_identical(joined$diag$n_only_x, 1L)
+  expect_identical(pl_flag(audit, "join_unmatched")$node, joined$id)
+
+  # The filter read `amt` value by value, which leaves it where it was. Its
+  # condition is not worked out a second time on a column that is not in
+  # memory, so nothing is said of rows lost to a missing condition.
+  cut <- pl_named(audit, "cut")
+  expect_identical(cut$diag$dropped, 2L)
+  expect_null(cut$diag$na_dropped)
+  expect_match(cut$diag$na_unchecked, "not in memory", fixed = TRUE)
+  expect_false("filter_na" %in% codes)
+
+  # A conversion reads the old column value by value, which leaves it where
+  # it was. The two were not compared: no count of values lost, and no claim
+  # that none were.
+  parsed <- pl_named(audit, "parsed")
+  changed <- parsed$diag$modified[[1L]]
+  expect_identical(changed$column, "amount")
+  expect_true(pl_ne(changed$na_new))
+  expect_true(pl_ne(changed$na_filled))
+  expect_true(pl_ne(changed$n_changed))
+  expect_false("coercion_na" %in% codes)
+  # That the type changed is known without reading a value.
+  expect_identical(pl_flag(audit, "type_changed")$node, parsed$id)
+  # The new column is in memory, and its missing value is counted.
+  expect_identical(pl_column(audit, "parsed", "amount")$n_na, 1L)
+
+  # sum() reads `amt` value by value too. How many missing values its
+  # `na.rm = TRUE` skipped was not counted: no number, and no flag.
+  sums <- pl_named(audit, "sums")
+  expect_null(sums$diag$na_rm)
+  expect_identical(sums$diag$rm_unexamined, "amt")
+  expect_false("na_rm" %in% codes)
+
+  # Every check that was not made is on record, with its table and columns.
+  not_checked <- function(table, what) {
+    Filter(function(u) identical(u$table, table) && grepl(what, u$what, fixed = TRUE),
+           audit$unchecked)
+  }
+  expect_length(not_checked("first", "rows that differ"), 1L)
+  expect_length(not_checked("parsed", "values changed or lost"), 1L)
+  expect_identical(not_checked("parsed", "values changed or lost")[[1L]]$columns, "amount")
+  expect_length(not_checked("d", "repeated rows"), 1L)
+  expect_identical(not_checked("sums", "missing values skipped")[[1L]]$columns, "amt")
+  cols <- not_checked("d", "values of the column")
+  expect_setequal(unlist(lapply(cols, `[[`, "columns")), c("id", "amt", "bad", "txt"))
+  expect_true(all(vapply(audit$unchecked, function(u) nzchar(u$why), logical(1L))))
+})
+
+test_that("a step examines a column the pipeline has brought into memory since its table was read", {
+  skip_if_not_installed("readr")
+  skip_if_not_installed("tidyr")
+  audit <- pl_run(c(
+    sprintf("d <- %s", pl_lazy_wide()),
+    "total <- sum(d$amt + 0, na.rm = TRUE)",
+    "sums <- dplyr::summarise(d, total = sum(amt, na.rm = TRUE))",
+    "kept <- tidyr::drop_na(d, amt)",
+    "cut <- dplyr::filter(d, amt > 50)",
+    "picked <- dplyr::select(d, id, amt)"
+  ))
+  expect_length(audit$notes, 0L)
+  # The arithmetic brought `amt` into memory. The table as it was read stays
+  # as it was recorded.
+  expect_true(pl_ne(pl_column(audit, "d", "amt")))
+
+  # The steps that take the table in afterwards count what they need of it.
+  sums <- pl_named(audit, "sums")
+  expect_null(sums$diag$rm_unexamined)
+  expect_identical(sums$diag$na_rm[[1L]][c("column", "n_na")], list(column = "amt", n_na = 2L))
+  expect_identical(pl_flag(audit, "na_rm")$node, sums$id)
+  cut <- pl_named(audit, "cut")
+  expect_identical(cut$diag$na_dropped, 2L)
+  expect_identical(cut$diag$na_columns, list(list(column = "amt", n_na = 2L)))
+  expect_identical(pl_flag(audit, "filter_na")$node, cut$id)
+
+  # Which columns held the missing values drop_na() went by is said of all
+  # the columns or of none, and the others are still not in memory. `amt` is
+  # not among the ones it names.
+  kept <- pl_named(audit, "kept")
+  expect_identical(kept$diag$dropped, 2L)
+  expect_null(kept$diag$na_columns)
+  expect_identical(kept$diag$na_unexamined, c("id", "bad", "txt"))
+
+  # The column is examined once, whoever asks: a later table that carries it
+  # on holds the profile the first step to ask took.
+  expect_identical(pl_column(audit, "picked", "amt")$n_na, 2L)
+  examined <- Filter(function(p) identical(p$kind, "num") && identical(p$n_na, 2L), audit$columns)
+  expect_length(examined, 1L)
+})
+
+test_that("a join on keys that are not in memory says nothing of its matches", {
+  skip_if_not_installed("readr")
+  # merge() on a text key reads the keys value by value, which leaves them
+  # where they were. One of the two rows of `x` finds no match.
+  lines <- c(
+    "x <- readr::read_csv(I('t,v\\na,1\\nb,2\\n'), col_types = 'cd', lazy = TRUE)",
+    "y <- readr::read_csv(I('t,w\\na,1\\nzz,2\\n'), col_types = 'cd', lazy = TRUE)",
+    "j <- merge(x, y, by = 't')"
+  )
+  audit <- pl_run(lines)
+  expect_length(audit$notes, 0L)
+  j <- pl_named(audit, "j")
+  expect_identical(j$nrow, 1L)
+  d <- j$diag
+  expect_identical(d$unexamined, "t")
+  expect_match(d$why, "not in memory", fixed = TRUE)
+  expect_null(d$relation)
+  expect_null(d$match_x)
+  expect_null(d$n_only_x)
+  expect_false(any(c("join_no_match", "join_rows_lost", "join_unmatched") %in% pl_codes(audit)))
+  expect_true(any(vapply(audit$unchecked, function(u) {
+    identical(u$table, "j") && identical(u$area, "joins") && identical(u$columns, "t")
+  }, logical(1L))))
+  expect_match(audit$unexamined$joins, "1 join", fixed = TRUE)
+  # Read into memory, the same join is checked, and the lost row is found.
+  eager <- pl_run(gsub("lazy = TRUE", "lazy = FALSE", lines, fixed = TRUE))
+  expect_identical(pl_named(eager, "j")$diag$n_only_x, 1L)
+  expect_null(eager$unexamined$joins)
+})
+
+test_that("how missing keys match is taken from the keys as they are in memory", {
+  skip_if_not_installed("readr")
+  # The reviewer's case: a lazy key of 1 and NA joined to itself, with how
+  # missing keys match written as an expression. One row matches. The audit
+  # may say that it could not tell, and may not say that every row matched.
+  audit <- pl_run(c(
+    "d <- readr::read_csv(I('k\\n1\\nNA\\n'), col_types = 'd', lazy = TRUE)",
+    "j <- dplyr::inner_join(d, d, by = 'k', na_matches = getOption('join_policy', 'never'))"
+  ))
+  expect_length(audit$notes, 0L)
+  j <- pl_named(audit, "j")
+  expect_identical(j$nrow, 1L)
+  expect_null(j$diag$match_x)
+  expect_null(j$diag$relation)
+  expect_true(nzchar(j$diag$why %||% ""))
+})
+
+test_that("a reader's parsing problems are exact for a file read into memory, and one-sided otherwise", {
+  skip_if_not_installed("readr")
+  skip_if_not_installed("vroom")
+  one <- "readr::read_csv(I('v\\n12\\nbad\\n23\\n'), col_types = 'd', lazy = %s)"
+  # Read into memory: the count is the count, as it always was.
+  eager <- pl_run(sprintf("d <- suppressWarnings(%s)", sprintf(one, "FALSE")))
+  expect_identical(pl_named(eager, "d")$diag$problems, 1L)
+  expect_match(pl_flag(eager, "parse_problems")$title, "reported 1 parsing problem", fixed = TRUE)
+
+  # Read lazily and used in the same expression: the reader has met one, and
+  # may hold more in what nobody read.
+  for (how in c("pipeline", "tagged")) {
+    got <- pl_strict_run(
+      sprintf("total <- suppressWarnings(sum(%s$v + 0, na.rm = TRUE))", sprintf(one, "TRUE")),
+      how, warn = 1
+    )
+    flag <- pl_flag(got$audit, "parse_problems")
+    expect_match(flag$title, "at least 1 parsing problem", fixed = TRUE, label = how)
+    expect_identical(flag$severity, "high", label = how)
+    read <- Filter(function(n) identical(n$class, "read"), got$audit$nodes)[[1L]]
+    expect_true(pl_ne(read$diag$problems), label = how)
+    expect_identical(read$diag$met_problems, 1L, label = how)
+  }
+
+  # Read lazily and never read: none met is not none, and is not said to be.
+  idle <- pl_run(c(sprintf("d <- %s", sprintf(one, "TRUE")), "n <- nrow(d)"))
+  expect_false("parse_problems" %in% pl_codes(idle))
+  read <- pl_named(idle, "d")
+  expect_true(pl_ne(read$diag$problems))
+  expect_null(read$diag$met_problems)
+  expect_true(any(vapply(idle$unchecked, function(u) {
+    identical(u$table, "d") && grepl("parsing problems", u$what, fixed = TRUE)
+  }, logical(1L))))
+
+  # What a reader made of a column is set against the text of the file from
+  # the column's type, without reading the column: an identifier with more
+  # digits than a number holds, read as a number.
+  path <- tempfile(fileext = ".csv")
+  on.exit(unlink(path), add = TRUE)
+  writeLines(c("account,v", "12345678901234567890,1", "12345678901234567891,2"), path)
+  long <- pl_run(sprintf("d <- readr::read_csv('%s', lazy = TRUE, show_col_types = FALSE)",
+                         gsub("\\\\", "/", path)))
+  expect_length(long$notes, 0L)
+  expect_true(pl_ne(pl_column(long, "d", "account")))
+  expect_identical(pl_column(long, "d", "account")$type, "numeric")
+  expect_identical(pl_flag(long, "big_int")$columns, "account")
+})
+
+test_that("an area in which something was not examined is not given as checked", {
+  skip_if_not_installed("readr")
+  lazy <- pl_run(c(sprintf("d <- %s", pl_lazy_wide()),
+                   "kept <- dplyr::filter(d, id > 50)"), keys = list(d = "id"))
+  eager <- pl_run(c(sprintf("d <- suppressWarnings(%s)", pl_lazy_wide(FALSE)),
+                    "kept <- dplyr::filter(d, id > 50)"), keys = list(d = "id"))
+  expect_length(lazy$notes, 0L)
+  # Read into memory, everything is examined and nothing is on record.
+  expect_length(eager$unchecked, 0L)
+  expect_length(eager$unexamined, 0L)
+  expect_false(any(vapply(eager$coverage, function(g) identical(g$kind, "not_examined"),
+                          logical(1L))))
+  # Read lazily, each area says how much it did not look at.
+  expect_true(all(c("keys", "missing", "types", "values") %in% names(lazy$unexamined)))
+  expect_match(lazy$unexamined$missing, "not examined", fixed = TRUE)
+  expect_match(lazy$unexamined$keys, "key", fixed = TRUE)
+  # And coverage lists the tables and columns, and how to have them examined.
+  gap <- Filter(function(g) identical(g$kind, "not_examined"), lazy$coverage)
+  expect_length(gap, 1L)
+  expect_match(gap[[1L]]$text, "lazy = FALSE", fixed = TRUE)
+  expect_true(any(grepl("`d`", gap[[1L]]$items, fixed = TRUE)))
+  expect_true(any(grepl("`bad`", gap[[1L]]$items, fixed = TRUE)))
+  # The printed summary counts it among what could not be checked.
+  printed <- capture.output(print(lazy), type = "message")
+  expect_true(any(grepl("Not everything could be checked", printed, fixed = TRUE)))
+  expect_true(any(grepl("checks were not made", printed, fixed = TRUE)))
+
+  # A run that raises no flag is given no tick for it when checks were left
+  # unmade, and is given one when none were.
+  quiet <- function(lazy) {
+    audit <- pl_run(sprintf("d <- readr::read_csv(I('v\\n1\\n2\\n'), col_types = 'd', lazy = %s)", lazy))
+    expect_length(audit$flags, 0L)
+    capture.output(print(audit), type = "message")
+  }
+  tick <- "^(v|\u2714) "
+  expect_true(any(grepl("No flags raised in what was examined", quiet(TRUE), fixed = TRUE)))
+  expect_false(any(grepl(tick, quiet(TRUE))))
+  expect_true(any(grepl(paste0(tick, "No flags raised"), quiet(FALSE))))
+  expect_false(any(grepl("in what was examined|not made", quiet(FALSE))))
+})
+
+test_that("a comparison with an earlier run says what it could not compare", {
+  skip_if_not_installed("readr")
+  run <- function(txt, baseline = NULL, lazy = TRUE, extra = NULL) {
+    pl_run(c(
+      sprintf("accounts <- readr::read_csv(I('%s'), col_types = 'dc', lazy = %s)", txt, lazy),
+      "total <- sum(accounts$balance, na.rm = TRUE)", extra
+    ), baseline = baseline)
+  }
+  full <- "balance,kind\\n12,n/a\\n23,b\\n"
+  gone <- "balance,kind\\nNA,a\\nNA,b\\n"
+  # Summing reads value by value: the column is not in memory in either run.
+  before <- run(full)
+  after <- run(gone, before)
+  expect_length(after$notes, 0L)
+  table <- Filter(function(t) identical(t$name, "accounts"), after$drift$tables)[[1L]]
+  expect_length(table$missing, 0L)
+  not_compared <- vapply(table$unchecked, `[[`, character(1L), "column")
+  expect_setequal(not_compared, c("balance", "kind"))
+  expect_match(table$unchecked[[1L]]$why, "either run", fixed = TRUE)
+  expect_false("missing_rate_changed" %in% pl_codes(after))
+
+  # Read into memory in both runs, the change is found, as it always was.
+  before_all <- run(full, lazy = FALSE)
+  after_all <- run(gone, before_all, lazy = FALSE)
+  table <- Filter(function(t) identical(t$name, "accounts"), after_all$drift$tables)[[1L]]
+  expect_identical(vapply(table$missing, `[[`, character(1L), "column"), "balance")
+  expect_length(table$unchecked, 0L)
+
+  # A finding of the earlier run about a column that is not in memory now was
+  # not looked for: that is not the same as a finding that went away.
+  expect_true("na_words" %in% pl_codes(before_all))
+  later <- run(full, before_all)
+  lost <- vapply(later$drift$unconfirmed, function(f) f$title, character(1L))
+  expect_true(any(grepl("kind", lost, fixed = TRUE)))
+  expect_false(any(grepl("kind", vapply(later$drift$resolved, function(f) f$title, character(1L)),
+                         fixed = TRUE)))
+  expect_match(later$unexamined$drift, "could not be looked for", fixed = TRUE)
+  # And a finding now about a column the earlier run did not examine is not
+  # new: it was not checked before.
+  now <- run(full, before, lazy = FALSE)
+  flag <- pl_flag(now, "na_words")
+  expect_false(isTRUE(flag$new))
+  expect_true(isTRUE(flag$not_checked_before))
+})
+
+test_that("should the audit read what it should not, the reader's warning still reaches the script", {
+  skip_if_not_installed("readr")
+  # With the gate saying that everything is in memory, the audit reads the
+  # column, as it did before there was a gate. The warning that raises is the
+  # script's: it is passed on, and the audit notes what it did.
+  testthat::local_mocked_bindings(.pl_look = function(x, deep = TRUE) NULL,
+                                  .pl_in_memory = function(x) TRUE, .package = "tidyaudit")
+  got <- pl_strict_run(c(sprintf("d <- %s", pl_lazy_one), "total <- nrow(d)"), "pipeline", warn = 1)
+  expect_identical(got$heard, "vroom_parse_issue")
+  expect_true(any(grepl("read a value that was not in memory", got$audit$notes, fixed = TRUE)))
+  expect_true(pl_clean())
+})
+
+test_that("a vector written into a call is shown only if it is in memory", {
+  skip_if_not_installed("readr")
+  old <- options(warn = 2)
+  on.exit(options(old), add = TRUE)
+  bad <- readr::read_csv(I("v\noops\n"), col_types = "d", lazy = TRUE)$v
+  shown <- tidyaudit:::.pl_deparse(as.call(list(quote(f), bad, c(1, 2))))
+  expect_identical(shown, "f(`<value>`, c(1, 2))")
+  # Nor is a condition, or a path, worked out again from one that is not.
+  expect_false(tidyaudit:::.pl_plain(bad))
+  expect_true(tidyaudit:::.pl_plain(c(1, 2)))
+  expect_identical(tidyaudit:::.pl_path_info(as.character(bad))$kind, "other")
+})
+
+# The report is a page that draws itself: what a reader sees is made by the
+# script in it, from the audit it carries. These run that script without a
+# browser, so that what the page says can be tested and not only what the
+# audit holds.
+
+# The JavaScript engine to run it with: node where there is one, or the one
+# macOS comes with. "" when there is neither.
+pl_engine <- function() {
+  node <- unname(Sys.which("node"))
+  if (nzchar(node)) return(node)
+  jsc <- "/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc"
+  if (file.exists(jsc)) jsc else ""
+}
+
+# The parts of the report of `audit` as the page draws them: the overview, the
+# list of tables, and for each of `nodes` what is shown when that step, and
+# the table it belongs to, is selected. The page is given the little of a
+# browser it asks for, and its script is run as it is, with one line added
+# that hands out the function that selects.
+pl_pages <- function(audit, nodes = character()) {
+  report <- tempfile(fileext = ".html")
+  file <- tempfile(fileext = ".js")
+  drawn <- tempfile(fileext = ".json")
+  said <- tempfile(fileext = ".txt")
+  on.exit(unlink(c(report, file, drawn, said)), add = TRUE)
+  audit_export(audit, report)
+  page <- paste(readLines(report, warn = FALSE, encoding = "UTF-8"), collapse = "\n")
+  cut <- function(open, close) {
+    rest <- substring(page, regexpr(open, page, fixed = TRUE) + nchar(open))
+    substring(rest, 1L, regexpr(close, rest, fixed = TRUE) - 1L)
+  }
+  data <- cut('<script type="application/json" id="pipeline-data">', "</script>")
+  code <- cut("<script>\n", "</script>\n</body>")
+  end <- "init();\n})();"
+  if (!grepl(end, code, fixed = TRUE)) stop("the report's script does not end as expected")
+  code <- sub(end, "init();\n__api = { select: select, G: G };\n})();", code, fixed = TRUE)
+  driver <- c(
+    "var __els = {}, __api = null;",
+    paste0(
+      "function __el(id) { if (!__els[id]) __els[id] = { id: id, innerHTML: '', textContent: '', ",
+      "value: '', checked: true, style: {}, dataset: {}, clientWidth: 0, clientHeight: 0, ",
+      "scrollTop: 0, parentNode: { style: {}, insertBefore: function () {} }, ",
+      "classList: { add: function () {}, remove: function () {}, toggle: function () {}, ",
+      "contains: function () { return false; } }, addEventListener: function () {}, ",
+      "setAttribute: function () {}, getBoundingClientRect: function () { return { left: 0, top: 0 }; } }; ",
+      "return __els[id]; }"
+    ),
+    paste0(
+      "var document = { getElementById: __el, querySelectorAll: function () { return []; }, ",
+      "addEventListener: function () {}, documentElement: { dataset: {} }, ",
+      "createElement: function () { return __el('__new'); } };"
+    ),
+    paste0("var window = { matchMedia: function () { return { matches: false }; }, ",
+           "addEventListener: function () {} };"),
+    # The page scrolls a selection into view a moment later: nothing to do here.
+    "var setTimeout = function () {};",
+    paste0("__el('pipeline-data').textContent = ", jsonlite::toJSON(data, auto_unbox = TRUE), ";"),
+    code,
+    paste0("var __out = { overview: __el('page-overview').innerHTML, ",
+           "tables: __el('page-tables').innerHTML, steps: {}, boxes: {} };"),
+    paste0("var __ids = ", jsonlite::toJSON(as.character(nodes)), ";"),
+    "__ids.forEach(function (id) {",
+    "  __api.select('node', id, false); __out.steps[id] = __el('a-body').innerHTML;",
+    "  __api.select('box', __api.G.boxOf[id], false); __out.boxes[id] = __el('a-body').innerHTML;",
+    "});",
+    # Written out in ASCII, whatever the console of the machine makes of the rest.
+    paste0("var __text = JSON.stringify(__out).replace(/[\\u0080-\\uffff]/g, function (c) { ",
+           "return '\\\\u' + ('0000' + c.charCodeAt(0).toString(16)).slice(-4); });"),
+    "(typeof print === 'function' ? print : console.log)(__text);"
+  )
+  writeLines(enc2utf8(driver), file, useBytes = TRUE)
+  # What the page said goes to a file, and what the engine has to say for
+  # itself to another. Taken from the engine's output directly, a line this
+  # long comes back from Windows cut into pieces of some 8,000 bytes. It is
+  # one line of JSON, with no line break in it but the one that ends it.
+  suppressWarnings(system2(pl_engine(), shQuote(file), stdout = drawn, stderr = said))
+  out <- if (file.exists(drawn)) paste(readLines(drawn, warn = FALSE), collapse = "") else ""
+  pages <- tryCatch(jsonlite::fromJSON(out, simplifyVector = FALSE), error = function(e) NULL)
+  if (is.null(pages)) {
+    why <- c(substr(out, 1L, 200L),
+             if (file.exists(said)) utils::head(readLines(said, warn = FALSE), 5L))
+    stop("the report's script failed: ", paste(why, collapse = " "))
+  }
+  pages
+}
+
+# What a part of the page reads as: its text, without the markup.
+pl_text <- function(html) {
+  x <- gsub("<[^>]+>", " ", html)
+  for (entity in list(c("&nbsp;", " "), c("&lt;", "<"), c("&gt;", ">"), c("&quot;", "\""),
+                      c("&#39;", "'"), c("&amp;", "&"))) {
+    x <- gsub(entity[[1L]], entity[[2L]], x, fixed = TRUE)
+  }
+  # A mark set apart from a word only by the markup between them belongs to it.
+  gsub(" ([,;])", "\\1", trimws(gsub("[[:space:]]+", " ", x)))
+}
+
+skip_if_no_page <- function() {
+  skip_if_not_installed("jsonlite")
+  skip_if(!nzchar(pl_engine()), "no JavaScript engine to run the report's script with")
+}
+
+test_that("the page draws what an ordinary audit holds as it did", {
+  skip_if_no_page()
+  audit <- pl_run(c(
+    "d <- data.frame(id = c(1, 2, 2, 4), v = c(1, NA, NA, 4))",
+    "kept <- dplyr::filter(d, id > 1)"
+  ), keys = list(d = "id"))
+  d <- pl_named(audit, "d")
+  kept <- pl_named(audit, "kept")
+  pages <- pl_pages(audit, c(d$id, kept$id))
+  step <- pl_text(pages$steps[[d$id]])
+  expect_match(step, "Missing cells 2", fixed = TRUE)
+  expect_match(step, "Repeated rows 1", fixed = TRUE)
+  expect_match(pl_text(pages$steps[[kept$id]]), "Missing cells 2 unchanged", fixed = TRUE)
+  whole <- paste(pl_text(pages$overview), pl_text(pages$tables), step)
+  expect_false(grepl("not examined", whole, fixed = TRUE))
+  expect_false(grepl("NaN|undefined|\\[object", whole))
+})
+
+test_that("the page gives what was not examined as that, and never as a number, none, same or a tick", {
+  skip_if_not_installed("readr")
+  skip_if_no_page()
+  wide <- pl_lazy_wide()
+  audit <- pl_run(c(
+    sprintf("d <- %s", wide),
+    "total <- sum(d$amt + 0, na.rm = TRUE)",
+    "picked <- dplyr::select(d, id, amt)",
+    "first <- dplyr::distinct(d, txt, .keep_all = TRUE)",
+    "text <- readr::read_csv(I('amount\\n10\\noops\\n20\\n'), col_types = 'c', lazy = TRUE)",
+    "parsed <- suppressWarnings(dplyr::mutate(text, amount = as.numeric(amount)))"
+  ), keys = list(d = "id"))
+  expect_length(audit$notes, 0L)
+  ids <- vapply(c("d", "picked", "first", "parsed"), function(nm) pl_named(audit, nm)$id, "")
+  pages <- pl_pages(audit, ids)
+  step <- function(nm) pl_text(pages$steps[[ids[[nm]]]])
+  box <- function(nm) pl_text(pages$boxes[[ids[[nm]]]])
+
+  # The table that was read: no count of missing cells, of repeated rows, of
+  # parsing problems, and no verdict on its key.
+  expect_match(step("d"), "Missing cells not examined", fixed = TRUE)
+  expect_match(box("d"), "Missing cells not examined", fixed = TRUE)
+  expect_match(box("d"), "Repeated rows not examined", fixed = TRUE)
+  expect_match(box("d"), "Declared key `?id`? . not examined", perl = TRUE)
+  expect_false(grepl("identifies every row", box("d"), fixed = TRUE))
+  expect_false(grepl("Repeated rows none", box("d"), fixed = TRUE))
+  expect_match(step("d"), "Parsing problems not examined", fixed = TRUE)
+  expect_false(grepl("Parsing problems 0", step("d"), fixed = TRUE))
+  # Each of its columns says that it was not examined, and why.
+  expect_match(step("d"), "not examined: not in memory", fixed = TRUE)
+
+  # A later step: the column that is in memory by then has its count, the
+  # table has none, and no change is reckoned from a count that was not taken.
+  expect_match(step("picked"), "Missing cells not examined", fixed = TRUE)
+  expect_false(grepl("from 0", step("picked"), fixed = TRUE))
+  expect_false(grepl("Missing cells (not examined )?(unchanged|[0-9])", step("picked")))
+  expect_match(step("picked"), "amt numeric 2 (2%)", fixed = TRUE)
+
+  # A conversion that was not compared has no counts, where zeros stood.
+  expect_match(step("parsed"), "amount not examined", fixed = TRUE)
+  expect_false(grepl("amount [0-9\u2013] 0 0", step("parsed")))
+  # distinct(): the rows were not compared.
+  expect_match(step("first"), "not examined", fixed = TRUE)
+
+  # The list of tables gives no count either.
+  tables <- pl_text(pages$tables)
+  expect_match(tables, "not examined", fixed = TRUE)
+  # No area with something left unexamined has a tick, and each says so.
+  overview <- pages$overview
+  area <- function(title) {
+    cards <- strsplit(overview, "<button class=\"card area", fixed = TRUE)[[1L]]
+    pl_text(cards[grepl(paste0(">", title, "<"), cards, fixed = TRUE)][[1L]])
+  }
+  for (title in c("Keys and duplicates", "Missing values", "Types and parsing",
+                  "Values and categories")) {
+    expect_false(grepl("\u2713", area(title), fixed = TRUE), label = title)
+    expect_match(area(title), "not examined", fixed = TRUE, label = title)
+  }
+  # An area nothing was left out of keeps its tick.
+  expect_match(area("Reproducibility"), "\u2713", fixed = TRUE)
+
+  # What leaves the pipeline: checks were left unmade upstream of each of
+  # these tables, so none of them is said to have no finding upstream.
+  left <- vapply(audit$outputs, function(o) o$unchecked, integer(1L))
+  expect_true(all(left > 0L))
+  outputs <- strsplit(pl_text(overview), "What leaves the pipeline", fixed = TRUE)[[1L]][[2L]]
+  outputs <- sub("What the audit could not see.*", "", outputs)
+  expect_match(outputs, "none in what was examined . [0-9]+ checks? not made")
+  expect_false(grepl("none(?! in what was examined)", outputs, perl = TRUE))
+
+  whole <- paste(c(pl_text(overview), tables, vapply(names(ids), step, ""),
+                   vapply(names(ids), box, "")), collapse = " ")
+  expect_false(grepl("NaN|undefined|\\[object", whole))
+})
+
+test_that("the page tells a column that was not compared with an earlier run from one that is the same", {
+  skip_if_not_installed("readr")
+  skip_if_no_page()
+  run <- function(txt, baseline = NULL, lazy = TRUE) {
+    pl_run(c(
+      sprintf("accounts <- readr::read_csv(I('%s'), col_types = 'dc', lazy = %s)", txt, lazy),
+      "total <- sum(accounts$balance, na.rm = TRUE)"
+    ), baseline = baseline)
+  }
+  before <- run("balance,kind\\n12,n/a\\n23,b\\n")
+  after <- run("balance,kind\\nNA,a\\nNA,b\\n", before)
+  overview <- pl_text(pl_pages(after)$overview)
+  expect_match(overview, "not compared", fixed = TRUE)
+  expect_false(grepl("same rows, columns, categories and missing rates", overview, fixed = TRUE))
+  # An earlier finding that could not be looked for is not one that went away.
+  eager <- run("balance,kind\\n12,n/a\\n23,b\\n", lazy = FALSE)
+  later <- run("balance,kind\\n12,n/a\\n23,b\\n", eager)
+  overview <- pl_text(pl_pages(later)$overview)
+  expect_match(overview, "could not be looked for", fixed = TRUE)
+  expect_false(grepl("no longer appear", overview, fixed = TRUE))
+})
+
+test_that("columns arrow has not converted yet are left as they are", {
+  skip_if_not_installed("arrow")
+  env <- pl_env()
+  # Fetched by name: arrow is not among the packages the tests declare.
+  arrow_table <- getExportedValue("arrow", "arrow_table")
+  env$source <- arrow_table(a = c(1.5, NA, 3), b = c("x", "y", NA), i = 1:3)
+  path <- pl_script(c("d <- as.data.frame(source)", "kept <- dplyr::select(d, a, i)",
+                      "used <- dplyr::filter(d, i > 1)"))
+  on.exit(unlink(path), add = TRUE)
+  audit <- suppressWarnings(audit_pipeline(path, env = env, open = FALSE, quiet = TRUE))
+  expect_length(audit$notes, 0L)
+  expect_true(pl_ne(pl_column(audit, "d", "a")))
+  expect_true(pl_ne(pl_column(audit, "d", "b")))
+  expect_identical(pl_column(audit, "d", "i")$kind, "num")
+  # The audit converted nothing: what was put off still is.
+  expect_identical(tidyaudit:::.pl_look(env$d)$ok, c(FALSE, FALSE, TRUE))
+  # What a step made new is in memory, and examined.
+  expect_identical(pl_column(audit, "used", "a")$n_na, 1L)
 })

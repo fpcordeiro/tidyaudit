@@ -57,35 +57,74 @@
   ids <- unname(known)[found]
   cols <- character(n)
   n_na <- 0
+  # What the gate said of each column when this table was looked at: NULL
+  # when every one of them can be read (pipeline-gate.R).
+  look <- fp$look
+  left <- integer()
   for (j in seq_len(n)) {
     id <- ids[[j]]
+    ok <- is.null(look) || look$ok[[j]]
+    # A column the inputs carried while it was not in memory has a profile
+    # that says so and nothing else. It is the very same vector, and may be
+    # in memory by now: it is then examined here, once, for this step and the
+    # ones after it. The steps before it stay as they were recorded.
+    was <- NA_character_
+    if (!is.na(id) && ok && .pl_is_unexamined(s$colprof[[id]])) {
+      was <- id
+      id <- get0(id, envir = s$late, inherits = FALSE) %||% NA_character_
+    }
     if (is.na(id)) {
-      prof <- tryCatch(
-        .pl_profile_column(.subset2(value, j), s$opts),
-        error = function(e) {
-          # Nothing is known of the values, but the missing ones can usually
-          # still be counted.
-          list(type = class(.subset2(value, j))[[1L]], kind = "other",
-               n_na = tryCatch(as.integer(.column_na_count(.subset2(value, j))),
-                               error = function(e) NA_integer_))
-        }
-      )
+      col <- .subset2(value, j)
+      prof <- if (ok) {
+        tryCatch(
+          .pl_profile_column(col, s$opts),
+          error = function(e) {
+            # Nothing is known of the values, but the missing ones can usually
+            # still be counted.
+            list(type = class(col)[[1L]], kind = "other",
+                 n_na = tryCatch(as.integer(.column_na_count(col)),
+                                 error = function(e) NA_integer_))
+          }
+        )
+      } else {
+        # Not read. Its type is known from what kind of vector it is.
+        .pl_unexamined(look$why[[j]],
+                       type = tryCatch(class(col)[[1L]], error = function(e) typeof(col)),
+                       form = look$form[[j]])
+      }
       s$col_seq <- s$col_seq + 1L
       id <- paste0("c", s$col_seq)
       assign(id, prof, envir = s$colprof)
+      if (!is.na(was) && !.pl_is_unexamined(prof)) assign(was, id, envir = s$late)
     }
     cols[[j]] <- id
-    k <- s$colprof[[id]]$n_na
-    if (!is.null(k) && !is.na(k)) n_na <- n_na + k
+    p <- s$colprof[[id]]
+    if (.pl_is_unexamined(p)) {
+      left <- c(left, j)
+    } else {
+      k <- p$n_na
+      if (!is.null(k) && !is.na(k)) n_na <- n_na + k
+    }
   }
 
   groups <- tryCatch(dplyr::group_vars(value), error = function(e) character())
   list(
     cols = cols,
-    n_na = n_na,
+    # The missing cells of the table are the sum over its columns only when
+    # every column was counted.
+    n_na = if (length(left)) .pl_unexamined(.pl_why_cols(.pl_col_called(fp, left))) else n_na,
     groups = if (length(groups)) groups else NULL,
     tbl_class = class(value)[[1L]]
   )
+}
+
+# What the columns at places `at` of a table are called, or their places
+# where they have no name.
+.pl_col_called <- function(fp, at) {
+  nms <- names(fp$col_addr) %||% character(length(fp$col_addr))
+  nameless <- is.na(nms) | !nzchar(nms)
+  nms[nameless] <- paste("column", which(nameless))
+  nms[at]
 }
 
 # Text the audit can match, cut and write out. A string that is not valid in
@@ -377,6 +416,15 @@
   p
 }
 
+# TRUE when column `i` of table `a` and column `j` of table `b` are the very
+# same vector: the same place in memory, and the same guard.
+.pl_same_vector <- function(a, i, b, j) {
+  at_a <- a$col_addr[[i]]
+  at_b <- b$col_addr[[j]]
+  !is.null(at_a) && !is.null(at_b) && identical(unname(at_a), unname(at_b)) &&
+    identical(a$col_guard[[i]], b$col_guard[[j]])
+}
+
 # What changed between a step's primary input and its output, from profiles
 # alone. Value-level detail (how many cells changed) is added by the operation
 # diagnostics, which still have the data.
@@ -412,15 +460,22 @@
   for (k in seq_along(common)) {
     pa <- s$colprof[[parent$cols[[ia[[k]]]]]]
     pb <- s$colprof[[node$cols[[ib[[k]]]]]]
+    # The type of a column is known whether or not it was read.
     if (!identical(pa$type, pb$type)) {
       types[[length(types) + 1L]] <- list(column = common[[k]], from = pa$type,
                                           to = pb$type)
     }
-    if (!identical(pa$n_na, pb$n_na)) {
+    # A count that was not taken on one side is set against nothing.
+    counted <- !.pl_is_unexamined(pa) && !.pl_is_unexamined(pb)
+    if (counted && !identical(pa$n_na, pb$n_na)) {
       nas[[length(nas) + 1L]] <- list(column = common[[k]], from = pa$n_na,
                                       to = pb$n_na)
     }
-    if (!identical(parent$cols[[ia[[k]]]], node$cols[[ib[[k]]]])) {
+    # Another profile is another vector, but for a column that was examined
+    # only once it had come into memory: that is the vector the input held,
+    # known by where it lives and by its guard, without reading it.
+    if (!identical(parent$cols[[ia[[k]]]], node$cols[[ib[[k]]]]) &&
+        !.pl_same_vector(parent, ia[[k]], node, ib[[k]])) {
       modified <- c(modified, common[[k]])
     }
   }
@@ -428,7 +483,11 @@
   list(
     rows = c(parent$nrow, node$nrow),
     cols = c(parent$ncol, node$ncol),
-    n_na = c(parent$n_na, node$n_na),
+    n_na = if (.pl_is_unexamined(parent$n_na) || .pl_is_unexamined(node$n_na)) {
+      NULL
+    } else {
+      c(parent$n_na, node$n_na)
+    },
     added = added,
     removed = removed,
     renamed = renamed,

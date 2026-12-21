@@ -88,8 +88,13 @@
         )
       } else {
         # Not read. Its type is known from what kind of vector it is.
+        # The class is read only if it is in memory too.
         .pl_unexamined(look$why[[j]],
-                       type = tryCatch(class(col)[[1L]], error = function(e) typeof(col)),
+                       type = if (.pl_class_in_memory(col)) {
+                         tryCatch(class(col)[[1L]], error = function(e) typeof(col))
+                       } else {
+                         typeof(col)
+                       },
                        form = look$form[[j]])
       }
       s$col_seq <- s$col_seq + 1L
@@ -456,6 +461,7 @@
   ib <- match(common, b_names)
   types <- list()
   nas <- list()
+  nas_left <- character()
   modified <- character()
   for (k in seq_along(common)) {
     pa <- s$colprof[[parent$cols[[ia[[k]]]]]]
@@ -477,6 +483,9 @@
     if (!identical(parent$cols[[ia[[k]]]], node$cols[[ib[[k]]]]) &&
         !.pl_same_vector(parent, ia[[k]], node, ib[[k]])) {
       modified <- c(modified, common[[k]])
+      # Another vector, and no count on one side: whether the step added
+      # missing values to the column was not looked at.
+      if (!counted) nas_left <- c(nas_left, common[[k]])
     }
   }
 
@@ -493,6 +502,7 @@
     renamed = renamed,
     types = types,
     nas = nas,
+    nas_left = nas_left,
     # Only meaningful when rows line up; a filter replaces every vector.
     modified = if (identical(parent$nrow, node$nrow)) modified else NULL
   )

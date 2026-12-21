@@ -150,6 +150,11 @@ cells a step changed, the comparison with an earlier run) is reported as
 not examined, never as a number, as none or as fine. A step is recorded as
 it was when it ran: a column that comes into memory later is examined in
 the steps that follow, and the earlier ones are left as they were. The
+same goes for anything else a step is given: the keys of a join or an
+option handed over as a vector that is not in memory, or a variable a
+condition names, are not read, and what the step did is reported as not
+checked as far as it depends on them. A table whose names or other
+attributes are not in memory is not followed at all. The
 audit's \code{coverage} lists what was not examined, and \code{unchecked} holds one
 record for each check that was not made. To have everything examined, read
 into memory: \code{lazy = FALSE} (readr's default), \code{altrep = FALSE} (vroom),

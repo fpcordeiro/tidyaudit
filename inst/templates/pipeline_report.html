@@ -988,7 +988,9 @@ function renderOverview() {
       var unchecked = A(t.unchecked);
       if (t.status === 'compared' && r0 === r1 && !A(t.added).length && !A(t.removed).length && !A(t.retyped).length && !t.reordered && !A(t.categories).length && !A(t.missing).length && !unchecked.length) { unchanged++; return; }
       if (t.status !== 'compared') {
-        h += '<tr><td><b>' + esc(t.name) + '</b></td><td colspan="5" class="muted">' + (t.status === 'new' ? 'new in this run' : 'no longer produced') + '</td></tr>';
+        // A table of which nothing could be read is there, and was not compared.
+        var said = t.status === 'new' ? 'new in this run' : (t.status === 'unexamined' ? 'not compared: ' + esc(t.why || 'it could not be read') : 'no longer produced');
+        h += '<tr><td><b>' + esc(t.name) + '</b></td><td colspan="5" class="muted">' + said + '</td></tr>';
         return;
       }
       var cols = [];

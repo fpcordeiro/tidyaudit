@@ -19,12 +19,77 @@
 # is an error.
 
 # TRUE when everything in `x` can be read from memory: `x` itself, what it
-# holds at any depth if it is a list or a table, and every attribute.
+# holds at any depth if it is a list or a table, every attribute, and what is
+# written into a call, a formula or a function among them. That is all R goes
+# through when it copies a value, compares two or takes a part of one, and
+# the audit does nothing else with a value of the script's: in particular it
+# never serialises one, which would go into the environments it holds, and
+# the gate does not.
 .pl_in_memory <- function(x) .Call(C_pl_in_memory, x)
+
+# What stands for a value of the script's that the audit found in a variable
+# or was handed as an argument, and did not take because it is not in memory.
+# It counts as a value that cannot be had (`tidyaudit_missing`), so that
+# nothing is worked out from it, and it is not NULL, so that an argument that
+# was given is not taken for one that was not.
+.pl_not_taken <- function(value) {
+  structure(list(type = typeof(value)), class = c("tidyaudit_away", "tidyaudit_missing"))
+}
+
+# A value of the script's that is not one of the tables the audit follows, as
+# far as the audit may have it: the value when all of it is in memory, and
+# .pl_not_taken() otherwise. Every such value comes through here, at the
+# place where it is fetched (.pl_safe_value(), .pl_frame_get(),
+# .pl_dots_values()), and not at each of the places that use one.
+#
+# A table is the one thing handed on with columns that are not in memory: its
+# columns are asked about one by one wherever they are read (.pl_look()). Its
+# names, its class and its other attributes are in memory, or it is not
+# handed on either.
+#
+# `what` names the value for the record of what a step was given and could
+# not be read (.pl_away()).
+.pl_taken <- function(value, what = NULL) {
+  if (.pl_is_df(value)) {
+    if (.pl_attributes_in_memory(value)) return(value)
+  } else if (.pl_in_memory(value)) {
+    return(value)
+  }
+  .pl_away(what)
+  .pl_not_taken(value)
+}
+
+# Puts on record that the step being recorded was given `what`, or names it,
+# and that it was not in memory: whatever the audit would have worked out
+# from it was not worked out. The record is the step's (`away` on its node),
+# and is what says so in the report and when two runs are compared
+# (.pl_unchecked()). Outside the recording of a step there is nothing to put
+# it on.
+.pl_away <- function(what) {
+  s <- .pl$session
+  if (is.null(s) || is.null(s$away) || !length(what)) return(invisible(NULL))
+  s$away <- c(s$away, what)
+  invisible(NULL)
+}
 
 # TRUE when the attributes of `x` can be read from memory: the names, the row
 # names and the class of a table, whatever its columns are.
 .pl_attributes_in_memory <- function(x) .Call(C_pl_attributes_in_memory, x)
+
+# TRUE when the class of `x` can be read from memory. A class is text like any
+# other, and can be kept in a vector that is not.
+.pl_class_in_memory <- function(x) .Call(C_pl_class_in_memory, x)
+
+# TRUE for a data frame, asked of a value of the script's of which nothing
+# is known yet: is.data.frame() reads the class, so the class is asked about
+# first. A value whose class is not in memory is no table the audit knows of
+# (.pl_followable() puts a list of that kind on record).
+.pl_is_df <- function(x) .pl_class_in_memory(x) && is.data.frame(x)
+
+# TRUE when `x` is a list whose elements can be taken one by one without any
+# work being done: an ordinary list, or one R keeps in a wrapper of its own.
+# Taking an element reads nothing of it, and nothing of the list's names.
+.pl_plain_list <- function(x) .Call(C_pl_plain_list, x)
 
 # What the gate says of each column of the table `x` (or element of the list
 # `x`). NULL when there is nothing to say, which is nearly always: every
@@ -56,7 +121,7 @@
   odd <- status == 2L
   why[odd] <- ifelse(nzchar(form[odd]),
                      paste0("kept in a form the audit does not know (", form[odd], ")"),
-                     "nested too deep to look through")
+                     "holds something the audit does not look into, or is nested too deep")
   list(ok = status == 0L, why = why, form = form, attrs = out[[3L]] == 0L,
        top = out[[4L]] == 0L & !nzchar(out[[5L]]), top_form = out[[5L]])
 }

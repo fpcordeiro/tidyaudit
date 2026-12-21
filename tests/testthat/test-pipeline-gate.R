@@ -313,6 +313,25 @@ test_that("the gate's work grows with what there is, not with how often it is sh
   expect_null(tidyaudit:::.pl_look(d))
   expect_null(tidyaudit:::.pl_look(d, deep = FALSE))
   expect_lt(proc.time()[["elapsed"]] - t0, 1)
+  # The same through attributes alone: a vector that carries two such vectors.
+  a <- 1
+  for (i in 1:24) a <- structure(1, p = a, q = a)
+  carrying <- data.frame(id = 1)
+  attr(carrying, "info") <- a
+  carrying$x <- structure(2, more = a)
+  # And one long list, held many times over: as much to walk each time.
+  leaf <- vector("list", 1e4)
+  held <- rep(list(leaf), 2e4)
+  keeping <- data.frame(id = 1)
+  attr(keeping, "info") <- held
+  t0 <- proc.time()[["elapsed"]]
+  expect_true(gate_ok(a))
+  expect_null(tidyaudit:::.pl_look(carrying))
+  expect_null(tidyaudit:::.pl_look(carrying, deep = FALSE))
+  expect_true(gate_ok(held))
+  expect_true(tidyaudit:::.pl_attributes_in_memory(keeping))
+  expect_null(tidyaudit:::.pl_look(keeping, deep = FALSE))
+  expect_lt(proc.time()[["elapsed"]] - t0, 1)
 })
 
 test_that("what two columns share is counted for each of them", {
@@ -327,10 +346,74 @@ test_that("what two columns share is counted for each of them", {
   b$f <- list(fine)
   b$q <- list(shared)
   b$g <- list(fine)
+  # And once more with more ways through the lists than the gate walks before
+  # it starts to remember where it has been (2^18), and the deferred vector
+  # behind all of them: what one column's look remembers is not what the next
+  # column's look has seen.
+  many <- list(list(1))
+  for (i in 1:18) many <- list(many, many)
+  late <- list(many, list(bad))
+  b2 <- data.frame(i = 1)
+  b2$p <- list(late)
+  b2$q <- list(late)
+  b2$f <- list(many)
   gate_strict({
     look <- tidyaudit:::.pl_look(b)
     expect_identical(look$ok, c(TRUE, FALSE, TRUE, FALSE, TRUE))
     expect_false(gate_ok(list(shared, shared)))
     expect_true(gate_ok(list(fine, fine)))
+    expect_identical(tidyaudit:::.pl_look(b2)$ok, c(TRUE, FALSE, FALSE, TRUE))
+    expect_false(gate_ok(list(late, late)))
+    expect_true(gate_ok(list(many, many)))
   })
+})
+
+test_that("a table R keeps in a wrapper is looked at like any other", {
+  skip_if_not_installed("readr")
+  # R wraps a list of 64 elements or more whose names are changed while
+  # something else holds it. A table is such a list.
+  wide <- function(lazy) {
+    csv <- paste0(paste0("c", 1:70, collapse = ","), "\n", paste(rep("oops", 70), collapse = ","), "\n")
+    readr::read_csv(I(csv), col_types = strrep("c", 70), lazy = lazy)
+  }
+  d <- wide(TRUE)
+  e <- d
+  names(e) <- toupper(names(e))
+  gate_strict({
+    expect_false(gate_ok(e))
+    look <- tidyaudit:::.pl_look(e)
+    expect_false(any(look$ok))
+    expect_true(look$attrs)
+    expect_false(any(tidyaudit:::.pl_look(e, deep = FALSE)$top))
+    expect_identical(tidyaudit:::.pl_cols_ok(e, c("C1", "C70")), c(FALSE, FALSE))
+  })
+  # In memory, a wrapped table is as readable as the one it wraps.
+  full <- wide(FALSE)
+  again <- full
+  names(again) <- toupper(names(again))
+  expect_true(gate_ok(again))
+  expect_null(tidyaudit:::.pl_look(again))
+  # What is no list at all has no element that is said to be readable.
+  expect_false(any(tidyaudit:::.pl_look(quote(f(x, y)))$ok))
+  expect_null(tidyaudit:::.pl_look(NULL))
+})
+
+test_that("the class of a value is asked about before it is read", {
+  skip_if_not_installed("readr")
+  # A class is text, and text can be kept in a vector that is not in memory.
+  cls <- readr::read_csv(I("c\ndata.frame\n"), col_types = "c", lazy = TRUE)$c
+  odd <- structure(list(a = 1), class = cls)
+  expect_false(tidyaudit:::.pl_class_in_memory(odd))
+  expect_false(tidyaudit:::.pl_is_df(odd))
+  expect_true(tidyaudit:::.pl_maybe_table(odd))
+  expect_true(tidyaudit:::.pl_class_in_memory(data.frame(a = 1)))
+  expect_true(tidyaudit:::.pl_is_df(data.frame(a = 1)))
+  expect_false(tidyaudit:::.pl_is_df(list(a = 1)))
+  expect_false(tidyaudit:::.pl_maybe_table(structure(1, class = cls)))
+  expect_true(tidyaudit:::.pl_class_in_memory(NULL))
+  # A list whose elements are handed out as they are, and one that is none.
+  expect_true(tidyaudit:::.pl_plain_list(list(1, 2)))
+  expect_true(tidyaudit:::.pl_plain_list(data.frame(a = 1)))
+  expect_false(tidyaudit:::.pl_plain_list(1:3))
+  expect_false(tidyaudit:::.pl_plain_list(pairlist(a = 1)))
 })

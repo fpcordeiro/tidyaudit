@@ -208,3 +208,129 @@ test_that("columns another package defers are treated like a lazy reader's", {
   expect_identical(look$ok, c(FALSE, FALSE, TRUE))
   expect_true(all(startsWith(look$form, "arrow::")))
 })
+
+test_that("a deferred vector is found wherever R keeps code, and in what an object carries", {
+  skip_if_not_installed("readr")
+  bad <- gate_lazy()$num
+  # Whatever the audit does with a value it may read (copy it, compare it,
+  # take a part of it) goes through calls, pair lists, expressions and the
+  # arguments and body of a function as it goes through a list.
+  holder <- function(x) NULL
+  defaulted <- holder
+  formals(defaulted)$x <- bad
+  bodied <- holder
+  body(bodied) <- call("sum", bad)
+  model <- y ~ x
+  model[[3L]] <- bad
+  written <- expression(1, x)
+  written[[2L]] <- bad
+  gate_strict({
+    expect_false(gate_ok(call("f", bad)))
+    expect_false(gate_ok(call("f", call("g", 1, bad))))
+    expect_false(gate_ok(structure(1, note = call("f", bad))))
+    expect_false(gate_ok(as.call(list(as.name("f"), list(1, bad)))))
+    expect_false(gate_ok(written))
+    expect_false(gate_ok(as.pairlist(list(a = 1, b = bad))))
+    expect_false(gate_ok(defaulted))
+    expect_false(gate_ok(bodied))
+    expect_false(gate_ok(model))
+    expect_false(gate_ok(list(1, list(quote(x), call("f", list(bad))))))
+    # What hangs on an object that is not data is still what it carries.
+    expect_false(gate_ok(structure(function() 1, note = bad)))
+    expect_false(gate_ok(structure(new.env(), note = bad)))
+    expect_false(gate_ok(structure(quote(f(x)), note = bad)))
+    expect_false(gate_ok(structure(as.pairlist(list(a = 1)), note = bad)))
+    # A column that carries one, in a table.
+    b <- data.frame(i = 1)
+    b$x <- structure(1, note = call("f", bad))
+    expect_false(gate_ok(b$x))
+    expect_identical(tidyaudit:::.pl_look(b)$ok, c(TRUE, FALSE))
+    expect_identical(tidyaudit:::.pl_look(b, deep = FALSE)$top, c(TRUE, FALSE))
+    held <- data.frame(i = 1)
+    attr(held, "made_by") <- call("f", bad)
+    expect_false(tidyaudit:::.pl_attributes_in_memory(held))
+  })
+  expect_false(gate_ok(bad))
+  # A function R has compiled keeps the code it was written as.
+  quiet <- holder
+  body(quiet) <- call("if", FALSE, call("sum", bad))
+  compiled <- compiler::cmpfun(quiet)
+  if (!gate_ok(bad)) gate_strict(expect_false(gate_ok(compiled)))
+})
+
+test_that("code and objects that hold nothing deferred are readable", {
+  fit <- stats::lm(mpg ~ wt, data = datasets::mtcars)
+  expect_true(gate_ok(fit))
+  expect_true(gate_ok(list(fit, summary(fit))))
+  expect_true(gate_ok(quote(f(1, "a", g(2:3)))))
+  expect_true(gate_ok(y ~ x + log(z)))
+  expect_true(gate_ok(function(x = c(1, 2), ...) x + 1))
+  expect_true(gate_ok(compiler::cmpfun(function(x = 1) x + 1)))
+  expect_true(gate_ok(as.pairlist(list(a = 1, b = letters))))
+  expect_true(gate_ok(expression(a + 1, 2)))
+  expect_true(gate_ok(structure(1:3, note = quote(f(x)), made = Sys.time())))
+  held <- data.frame(id = 1:3)
+  held$model <- list(fit, fit, fit)
+  held$fn <- list(mean, function(x) x, sum)
+  expect_null(tidyaudit:::.pl_look(held))
+  # A form the gate has no rule for is not said to be readable.
+  expect_false(gate_ok(compiler::compile(quote(1 + 1))))
+  expect_false(gate_ok(list(1, compiler::compile(quote(1 + 1)))))
+})
+
+test_that("an environment is not entered, and neither is what a pointer keeps", {
+  skip_if_not_installed("readr")
+  # Nothing the audit does with a value goes into an environment: one is the
+  # same as another only when it is that very environment. So what is kept in
+  # one says nothing of whether the value that holds it can be read.
+  bad <- gate_lazy()$num
+  gate_strict({
+    e <- new.env()
+    e$v <- bad
+    expect_true(gate_ok(e))
+    expect_true(gate_ok(list(1, e)))
+    keeper <- local({
+      v <- bad
+      function() v
+    })
+    expect_true(gate_ok(keeper))
+    expect_true(gate_ok(structure(1, where = e)))
+  })
+  expect_false(gate_ok(bad))
+})
+
+test_that("the gate's work grows with what there is, not with how often it is shared", {
+  # A list that holds itself twice over, 24 times: 25 lists, and 2^24 ways
+  # through them.
+  x <- list(1)
+  for (i in 1:24) x <- list(x, x)
+  d <- data.frame(id = 1)
+  attr(d, "info") <- x
+  d$held <- list(x)
+  t0 <- proc.time()[["elapsed"]]
+  expect_true(gate_ok(x))
+  expect_true(tidyaudit:::.pl_attributes_in_memory(d))
+  expect_null(tidyaudit:::.pl_look(d))
+  expect_null(tidyaudit:::.pl_look(d, deep = FALSE))
+  expect_lt(proc.time()[["elapsed"]] - t0, 1)
+})
+
+test_that("what two columns share is counted for each of them", {
+  skip_if_not_installed("readr")
+  bad <- gate_lazy()$num
+  shared <- list(list(bad))
+  for (i in 1:12) shared <- list(shared, shared)
+  fine <- list(list(1))
+  for (i in 1:12) fine <- list(fine, fine)
+  b <- data.frame(i = 1)
+  b$p <- list(shared)
+  b$f <- list(fine)
+  b$q <- list(shared)
+  b$g <- list(fine)
+  gate_strict({
+    look <- tidyaudit:::.pl_look(b)
+    expect_identical(look$ok, c(TRUE, FALSE, TRUE, FALSE, TRUE))
+    expect_false(gate_ok(list(shared, shared)))
+    expect_true(gate_ok(list(fine, fine)))
+  })
+})

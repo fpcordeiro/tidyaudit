@@ -6,6 +6,10 @@
 # pipeline-flags.R decide later what deserves a flag.
 
 .pl_diagnose <- function(s, spec, node, inputs, value, frame, rec, orig) {
+  # A step whose input was not followed (a table of which nothing could be
+  # read, or something that is no data frame) has nothing to be set against.
+  alone <- c("filter", "slice", "distinct", "drop_na", "mutate", "fill", "summarise")
+  if (spec$class %in% alone && !length(inputs)) return(NULL)
   switch(
     spec$class,
     join      = .pl_diag_join(s, spec, node, inputs, value, frame, rec),
@@ -71,9 +75,14 @@
 
 # `dots` are the arguments read from `...`, looked up with `[[` throughout:
 # `$` would take `all.x` for `all` and `by.x` for `by`.
-.pl_join_by <- function(spec, x, y, frame, dots, unread = character()) {
+#
+# NULL when the keys are not plain equalities, or cannot be read back from the
+# call. FALSE when they were given by a value that is not in memory: the join
+# has keys, and the audit does not know them.
+.pl_join_by <- function(spec, x, y, frame, dots, unread = character(), away = character()) {
   implicit <- FALSE
   if (identical(spec$fn, "merge")) {
+    if (any(c("by", "by.x", "by.y") %in% away)) return(FALSE)
     # Keys given as an expression cannot be read, and are not guessed.
     if (any(c("by", "by.x", "by.y") %in% unread)) return(NULL)
     by_x <- dots[["by.x"]] %||% dots[["by"]]
@@ -88,7 +97,7 @@
   }
   by <- .pl_frame_get(frame, "by")
   # Keys given by a value that is not in memory are not read, and not guessed.
-  if (!.pl_in_memory(by)) return(NULL)
+  if (inherits(by, "tidyaudit_missing")) return(FALSE)
   if (is.null(by)) {
     common <- intersect(names(x), names(y))
     if (!length(common)) return(NULL)
@@ -132,7 +141,14 @@
   }
   if (identical(spec$fn, "cross_join")) return(diag)
 
-  by <- .pl_join_by(spec, x, y, frame, dots, unread)
+  by <- .pl_join_by(spec, x, y, frame, dots, unread, read$away)
+  if (isFALSE(by)) {
+    # Not a join without keys to match: one whose keys were not read. The
+    # step's record says which value that was (.pl_away()).
+    diag$why <- "the keys of the join were given by a value that was not in memory when the audit looked"
+    diag$note <- "The keys of the join were given by a value that was not in memory when the audit looked; match rates are not computed."
+    return(diag)
+  }
   if (is.null(by)) {
     diag$note <- "Join condition is not a plain equality; match rates are not computed."
     diag$why <- "the join condition is not a plain equality"
@@ -385,7 +401,16 @@
   # Judged as they will run: after injection, each in its own environment.
   why <- .pl_pure(quos, rec$caller, .pl_pure_fns, data = x)
   if (!isTRUE(why)) {
-    diag$na_unchecked <- why
+    # A column the condition reads without naming it where all.vars() looks
+    # (`.data[["v"]]`) is found by the walk through the condition, and is one
+    # more column that was not in memory.
+    left <- attr(why, "column")
+    if (is.null(left)) {
+      diag$na_unchecked <- as.vector(why)
+    } else {
+      diag$na_unchecked <- .pl_why_cols(left)
+      diag$unexamined <- left
+    }
     return(diag)
   }
   names(quos) <- paste0(".pl_p", seq_along(quos))
@@ -720,7 +745,9 @@
     val <- tryCatch(get(nm, envir = frame, inherits = FALSE),
                     error = function(e) .pl_missing)
     if (inherits(val, "tidyaudit_missing")) next
-    out[nm] <- list(val)
+    # One that is not in memory is handed back as the marker for that, which
+    # is not plain data (.pl_inert()): the call is then not repeated.
+    out[nm] <- list(.pl_taken(val, nm))
   }
   out
 }
@@ -728,7 +755,8 @@
 .pl_diag_read <- function(s, spec, node, value, frame, rec, orig) {
   path <- if (is.list(rec$path)) rec$path[[1L]] else .pl_io_path(rec, spec, frame, orig)
   diag <- list()
-  if (identical(spec$pkg, "readr") && !identical(spec$fn, "read_rds")) {
+  if ((identical(spec$pkg, "readr") && !identical(spec$fn, "read_rds")) ||
+      identical(spec$key, "vroom::vroom")) {
     diag$types_declared <- !is.null(.pl_frame_get(frame, "col_types"))
     # Asking the reader for all of its parsing problems makes it parse the
     # whole file. That is done only for a table whose columns are all in
@@ -745,7 +773,7 @@
       s$probs[[node$id]] <- probs
     } else {
       diag$problems <- tryCatch({
-        if (is.null(probs)) 0L else nrow(get("problems", asNamespace("readr"))(value))
+        if (is.null(probs)) 0L else nrow(get("problems", asNamespace(spec$pkg))(value))
       }, error = function(e) 0L)
     }
   } else if (identical(spec$pkg, "utils")) {

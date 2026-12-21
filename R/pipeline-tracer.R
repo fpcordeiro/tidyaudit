@@ -185,7 +185,9 @@
   rec <- s$stack[[i]]
   # Anything above the matched record exited without its hook; drop it.
   s$stack <- s$stack[seq_len(i - 1L)]
-  if (inherits(value, "tidyaudit_missing")) {
+  # What a call returned is asked for its class only if the class is in
+  # memory, here and below (.pl_is_df()).
+  if (.pl_class_in_memory(value) && inherits(value, "tidyaudit_missing")) {
     .pl_abandon(s, rec$seq0)
     return(invisible(NULL))
   }
@@ -194,7 +196,7 @@
   # operation on two vectors, a reader handing back a model. One that returned
   # some other kind of table (a database query, an arrow or dtplyr object) is
   # counted, so the report can say those steps were not examined.
-  if (!is.data.frame(value)) {
+  if (!.pl_is_df(value)) {
     kind <- .pl_specs[[key]]$class
     if (!identical(kind, "write")) {
       if (!identical(kind, "read") && is.object(value) && !is.atomic(value)) {
@@ -249,20 +251,34 @@
 .pl_foreign_classes <- c("tbl_lazy", "dtplyr_step", "arrow_dplyr_query",
                          "ArrowTabular", "Dataset")
 
+# TRUE for a list whose class is not in memory: it may be a table.
+.pl_maybe_table <- function(value) is.list(value) && !.pl_class_in_memory(value)
+
 # TRUE for a table the audit can follow: a data frame whose own attributes
 # are in memory. The names of a table can be a vector that is not (text made
 # of a column that is still on file, say), and then the table cannot so much
 # as be asked what its columns are called. Such a table is put on record as
 # one that was there, with the number of its columns, and nothing of it is
 # read. `what` says where it was met.
-.pl_followable <- function(s, value, what) {
-  if (!is.data.frame(value)) return(FALSE)
-  if (.pl_attributes_in_memory(value)) return(TRUE)
+#
+# `name` is the variable that holds it, where it was met in one: a table the
+# earlier run knew by that name is then not one that is gone.
+.pl_followable <- function(s, value, what, name = NULL) {
+  # A list whose class is not in memory cannot be asked whether it is a
+  # table. It is put on record like a table of which nothing can be read:
+  # that it is none is not known.
+  if (.pl_class_in_memory(value)) {
+    if (!is.data.frame(value)) return(FALSE)
+    if (.pl_attributes_in_memory(value)) return(TRUE)
+  } else if (!is.list(value)) {
+    return(FALSE)
+  }
   at <- paste(rlang::obj_address(value), what)
   if (!at %in% s$unreadable_at && length(s$unreadable) < 200L) {
     s$unreadable_at <- c(s$unreadable_at, at)
+    # How many columns, without asking the class for a method of its own.
     s$unreadable[[length(s$unreadable) + 1L]] <- list(
-      stmt = s$stmt, what = what, ncol = length(value)
+      stmt = s$stmt, what = what, ncol = length(unclass(value)), name = name
     )
   }
   FALSE
@@ -271,7 +287,7 @@
 .pl_note_foreign <- function(s, key, value) {
   s$foreign_n <- s$foreign_n + 1L
   if (length(s$foreign) < 200L) {
-    cls <- class(value)
+    cls <- if (.pl_class_in_memory(value)) class(value) else "an object whose class was not in memory"
     hit <- .pl_foreign_classes[.pl_foreign_classes %in% cls]
     s$foreign[[length(s$foreign) + 1L]] <- list(
       stmt = s$stmt, op = .pl_specs[[key]]$fn,
@@ -317,7 +333,7 @@
     }
     if (is.symbol(e)) return(e)
     if (is.function(e)) return(quote(`<function>`))
-    if (is.data.frame(e)) return(quote(`<data>`))
+    if (.pl_is_df(e)) return(quote(`<data>`))
     # A value put into the call is shown only if it is in memory: showing one
     # that is not would read it (pipeline-gate.R).
     if (is.atomic(e) && .pl_in_memory(e) && is.null(attributes(e))) {
@@ -455,24 +471,33 @@
 }
 
 # Value of a formal in a finished call's frame, or NULL if it was never used.
-.pl_frame_get <- function(frame, name) {
+# One that is not in memory comes back as the marker for that (.pl_taken()).
+#
+# With `raw` the value comes back as the frame holds it. That is for the
+# places that look for a table among the arguments, and nothing else: what
+# they get is asked whether it is a data frame, and handed to
+# .pl_followable().
+.pl_frame_get <- function(frame, name, raw = FALSE) {
   if (is.null(frame) || is.null(name)) return(NULL)
   if (!exists(name, envir = frame, inherits = FALSE)) return(NULL)
   if (!.pl_readable(frame, name)) return(NULL)
-  tryCatch(get(name, envir = frame, inherits = FALSE), error = function(e) NULL)
+  value <- tryCatch(get(name, envir = frame, inherits = FALSE), error = function(e) NULL)
+  if (raw) value else .pl_taken(value, name)
 }
 
 # TRUE when the formal `name` of a finished call was given as TRUE, by a value
 # that is in memory.
-.pl_frame_flag <- function(frame, name) {
-  value <- .pl_frame_get(frame, name)
-  .pl_in_memory(value) && isTRUE(value)
-}
+.pl_frame_flag <- function(frame, name) isTRUE(.pl_frame_get(frame, name))
 
 # Value of an argument expression when it can be had for free: a constant, a
 # variable that is already evaluated, or literals combined with c()/list().
-# Anything else returns the `tidyaudit_missing` marker.
-.pl_safe_value <- function(expr, env) {
+# Anything else returns the `tidyaudit_missing` marker, and so does a value
+# that is not in memory (.pl_taken()).
+#
+# With `raw` what a variable holds comes back as it is. That is for the places
+# that look for a table, and nothing else: what they get is asked whether it
+# is a data frame, and handed to .pl_followable().
+.pl_safe_value <- function(expr, env, raw = FALSE) {
   if (missing(expr)) return(.pl_missing)
   if (is.symbol(expr)) {
     name <- as.character(expr)
@@ -482,7 +507,8 @@
     while (!identical(env, emptyenv())) {
       if (exists(name, envir = env, inherits = FALSE)) {
         if (!.pl_readable(env, name)) return(.pl_missing)
-        return(get(name, envir = env, inherits = FALSE))
+        value <- get(name, envir = env, inherits = FALSE)
+        return(if (raw) value else .pl_taken(value, name))
       }
       env <- parent.env(env)
     }
@@ -494,7 +520,8 @@
     }
     return(.pl_missing)
   }
-  expr
+  # A value put into the call where a constant would be written.
+  if (raw) expr else .pl_taken(expr, "a value placed in the call")
 }
 
 # TRUE for constants as the parser writes them, combined with c(), list(), `-`
@@ -548,6 +575,9 @@
   } else {
     NULL
   }
+  # A path given by a value that is not in memory stays one that was not
+  # read, whatever the reader has made of its argument since.
+  if (inherits(val, "tidyaudit_away")) return(val)
   val <- .pl_bare_path(val)
   if (is.character(val) && length(val) == 1L) val else path
 }
@@ -619,10 +649,10 @@
       } else {
         inner <- rlang::quo_get_expr(quo)
         if (splice && .pl_is_splice(inner)) inner <- inner[[2L]][[2L]][[2L]]
-        value <- .pl_safe_value(inner, env)
+        value <- .pl_safe_value(inner, env, raw = TRUE)
       }
     } else if (!is.symbol(expr)) {
-      value <- .pl_safe_value(expr, emptyenv())
+      value <- .pl_safe_value(expr, emptyenv(), raw = TRUE)
     }
     out[[length(out) + 1L]] <- list(name = labels[[i]], expr = expr, value = value)
   }
@@ -637,15 +667,23 @@
 
 # Values of `...` that can be read safely. `complete` says whether all could,
 # and `unread` names the arguments that could not ("" for one without a name),
-# so that a caller never takes "not readable" for "not given".
+# so that a caller never takes "not readable" for "not given". `away` names
+# those of them that were given by a value that is not in memory.
 .pl_dots_values <- function(rec) {
   values <- list()
   complete <- TRUE
   unread <- character()
+  away <- character()
   for (arg in .pl_dots_read(rec)) {
     # A value that is not in memory is one that cannot be read back, like an
-    # argument written as an expression (pipeline-gate.R).
-    if (inherits(arg$value, "tidyaudit_missing") || !.pl_in_memory(arg$value)) {
+    # argument written as an expression (pipeline-gate.R). A table among the
+    # arguments is an input, and is read as one (.pl_dots_slots()).
+    gone <- !inherits(arg$value, "tidyaudit_missing") && !.pl_in_memory(arg$value)
+    if (gone && !.pl_is_df(arg$value)) {
+      .pl_away(if (nzchar(arg$name)) arg$name else "an argument")
+      away <- c(away, arg$name)
+    }
+    if (inherits(arg$value, "tidyaudit_missing") || gone) {
       complete <- FALSE
       unread <- c(unread, arg$name)
       next
@@ -654,7 +692,7 @@
     values[length(values) + 1L] <- list(arg$value)
     names(values)[length(values)] <- arg$name
   }
-  list(values = values, complete = complete, unread = unread)
+  list(values = values, complete = complete, unread = unread, away = away)
 }
 
 # The tables passed through `...`, in the order they were written: each data
@@ -668,15 +706,30 @@
     val <- arg$value
     if (inherits(val, "tidyaudit_missing")) {
       out[length(out) + 1L] <- list(NULL)
-    } else if (is.data.frame(val)) {
+    } else if (.pl_is_df(val)) {
       # One of which nothing can be read is an input that cannot be read back.
       if (.pl_followable(s, val, what)) {
         out[[length(out) + 1L]] <- val
       } else {
+        .pl_away("one of the tables it was given")
         out[length(out) + 1L] <- list(NULL)
       }
-    } else if (is.list(val) && .pl_attributes_in_memory(val)) {
-      for (el in val) if (.pl_followable(s, el, what)) out[[length(out) + 1L]] <- el
+    } else if (.pl_plain_list(val)) {
+      # A list of tables. Its elements are taken one by one, which reads
+      # neither them nor the names of the list: those may be a vector that
+      # is not in memory, and the tables in it are inputs all the same.
+      for (k in seq_along(val)) {
+        el <- .subset2(val, k)
+        if (.pl_followable(s, el, what)) {
+          out[[length(out) + 1L]] <- el
+        } else if (.pl_is_df(el)) {
+          .pl_away("one of the tables it was given")
+        }
+      }
+    } else if (is.list(val)) {
+      # A list in a form the audit does not take elements of.
+      .pl_away("a list among its arguments")
+      out[length(out) + 1L] <- list(NULL)
     }
   }
   out
@@ -690,6 +743,10 @@
   frame <- rec$frame
   orig  <- .pl$shims[[rec$key]]$orig
   if (is.null(s$stmt) || is.null(orig)) return(invisible(NULL))
+  # What the step was given that is not in memory is put on record while the
+  # step is: see .pl_away().
+  s$away <- character()
+  on.exit(s$away <- NULL, add = TRUE)
   # Without `values`, labels and conditions show no constant that is not
   # written in the statement itself.
   if (!isTRUE(s$opts$values)) {
@@ -721,7 +778,7 @@
   if (identical(spec$class, "write")) {
     return(.pl_record_write(s, rec, spec, frame, orig))
   }
-  if (!is.data.frame(value)) return(invisible(NULL))
+  if (!.pl_is_df(value)) return(invisible(NULL))
 
   # Inputs: named formals, or every data frame in `...`.
   inputs <- list()
@@ -738,10 +795,14 @@
     if (!identical(spec$class, "read")) {
       args <- spec$data %||% names(formals(orig))[[1L]]
       for (arg in args) {
-        val <- .pl_frame_get(frame, arg)
+        val <- .pl_frame_get(frame, arg, raw = TRUE)
         if (.pl_followable(s, val, paste0("an input of ", spec$fn, "()"))) {
           inputs[[arg]] <- val
           exprs[[arg]] <- .pl_arg_expr(rec, orig, arg)
+        } else if (.pl_is_df(val)) {
+          # The step ran on a table of which nothing could be read: what it
+          # did was not worked out, and its record says so.
+          .pl_away(arg)
         }
       }
     }
@@ -782,6 +843,9 @@
     s$files[[f$key]] <- f
     node <- s$nodes[[id]]
     node$file <- f$id
+    # Read from a file the audit cannot name: what is said of the files of
+    # a run was not looked at for this one.
+    if (inherits(path, "tidyaudit_away")) node$path_away <- TRUE
     s$nodes[[id]] <- node
     s$io[[length(s$io) + 1L]] <- list(
       type = "read", op = spec$fn, node = id, file = f$id, stmt = s$stmt,
@@ -798,6 +862,7 @@
   )
   node <- s$nodes[[id]]
   if (!is.null(diag)) node$diag <- diag
+  if (length(s$away)) node$away <- unique(s$away)
   if (length(rec$warnings)) node$warnings <- unique(rec$warnings)
   if (n_inputs > length(parents)) node$inputs_omitted <- n_inputs - length(parents)
   s$nodes[[id]] <- node
@@ -957,11 +1022,35 @@
         # reads what it holds: a dozen vectors, which are asked about first.
         .pl_unread_guard
       } else {
-        rlang::hash(list(length(col), col[idx]))
+        # Hashing serialises, and serialising goes into every environment a
+        # value carries, which the gate does not (pipeline-gate.R). So only
+        # the two values are hashed, bare of what the column carries.
+        part <- col[idx]
+        if (!is.null(attributes(part))) part <- .pl_bare(part)
+        rlang::hash(list(length(col), part))
       }
     }, error = function(e) "?")
   }
   out
+}
+
+# The values of a short vector and nothing else: no class, no names, no other
+# attribute. A factor is its codes and the levels they stand for, a date-time
+# kept as a list is its parts.
+.pl_bare <- function(v) {
+  strip <- function(a) {
+    attributes(a) <- NULL
+    a
+  }
+  if (is.factor(v)) {
+    codes <- strip(v)
+    return(list(codes, strip(attr(v, "levels"))[codes]))
+  }
+  if (is.atomic(v)) return(strip(v))
+  if (is.list(v)) {
+    return(lapply(unclass(v), function(part) if (is.atomic(part)) strip(part) else typeof(part)))
+  }
+  typeof(v)
 }
 
 # What a guard that read nothing begins with: no hash and no class does.
@@ -1043,7 +1132,7 @@
   env <- s$env
   for (nm in .pl_env_names(env)) {
     val <- get0(nm, envir = env, inherits = FALSE)
-    if (is.data.frame(val) && identical(rlang::obj_address(val), addr)) return(nm)
+    if (identical(rlang::obj_address(val), addr) && .pl_is_df(val)) return(nm)
   }
   NULL
 }
@@ -1178,8 +1267,10 @@
   if (!is.environment(env)) return(character())
   out <- character()
   for (sym in syms) {
-    value <- .pl_safe_value(as.name(sym), env)
-    if (!is.data.frame(value) || !.pl_attributes_in_memory(value)) next
+    # Looked up for the tables among them, at every statement: nothing but a
+    # table is taken, and of a table only what knowing it again needs.
+    value <- .pl_safe_value(as.name(sym), env, raw = TRUE)
+    if (!.pl_is_df(value) || !.pl_attributes_in_memory(value)) next
     id <- .pl_find(s, .pl_fp(value, deep = FALSE))
     if (!is.null(id)) out <- c(out, id)
   }
@@ -1201,7 +1292,7 @@
   # (`y <- x`), each with a key of its own to check.
   keys <- s$opts$keys[[name]]
   checked <- c(node$key$name, names(node$more_keys))
-  if (!is.null(keys) && is.data.frame(value) && !name %in% checked) {
+  if (!is.null(keys) && .pl_is_df(value) && !name %in% checked) {
     check <- tryCatch(.pl_check_key(value, keys), error = function(e) NULL)
     if (!is.null(check)) {
       check$name <- name
@@ -1408,10 +1499,16 @@
   live <- character()
   for (nm in .pl_env_names(env)) {
     value <- get0(nm, envir = env, inherits = FALSE)
-    if (!is.data.frame(value)) next
+    # A table, or a list whose class is not in memory, which may be one
+    # (.pl_followable()). Asked of every variable after every statement.
+    if (.pl_class_in_memory(value)) {
+      if (!is.data.frame(value)) next
+    } else if (!is.list(value)) {
+      next
+    }
     # A table of which nothing can be read is put on record and not followed:
     # the name no longer holds a table the audit knows.
-    if (!.pl_followable(s, value, paste0("`", nm, "`"))) next
+    if (!.pl_followable(s, value, paste0("`", nm, "`"), name = nm)) next
     live <- c(live, nm)
     addr <- rlang::obj_address(value)
     cur <- s$bound[[nm]]
@@ -1547,6 +1644,7 @@
                  path$kind))
   }
   # What a reader was pointed at is asked nothing unless it is in memory.
+  if (inherits(path, "tidyaudit_away")) return(other(paste0("<", path$type, ">")))
   if (!.pl_in_memory(path)) return(other(paste0("<", typeof(path), ">")))
   # readr and its relatives read `I()`, raw bytes and any text holding a line
   # break as the data itself; no file is named by text with a line break in it.
@@ -1595,11 +1693,11 @@
 # the call wraps a tracked verb, in the result that verb has just left waiting.
 .pl_written <- function(s, rec, spec, frame, orig) {
   expr <- .pl_arg_expr(rec, orig, spec$data)
-  value <- .pl_frame_get(frame, spec$data)
-  if (!is.data.frame(value) && is.symbol(expr) && is.environment(rec$caller)) {
-    value <- .pl_safe_value(expr, rec$caller)
+  value <- .pl_frame_get(frame, spec$data, raw = TRUE)
+  if (!.pl_is_df(value) && is.symbol(expr) && is.environment(rec$caller)) {
+    value <- .pl_safe_value(expr, rec$caller, raw = TRUE)
   }
-  if (is.data.frame(value)) {
+  if (.pl_is_df(value) || .pl_maybe_table(value)) {
     # A table of which nothing can be read is not followed into the file.
     if (!.pl_followable(s, value, paste0("what ", spec$fn, "() wrote"))) return(NULL)
     id <- .pl_resolve(s, value, rec = rec, hint = expr)
@@ -1631,6 +1729,14 @@
   overwrote <- !is.null(known) && length(known$read_by) > 0L
 
   id <- written$id
+  # A path given by a value that is not in memory is not read: the table went
+  # to a file the audit cannot name, and what is said of files (one written
+  # twice, an input overwritten) was not looked at for it.
+  if (inherits(path, "tidyaudit_away")) {
+    node <- s$nodes[[id]]
+    node$wrote_away <- unique(c(node$wrote_away, spec$fn))
+    s$nodes[[id]] <- node
+  }
   f <- .pl_file(s, path)
   f$written_by <- union(f$written_by, id)
   s$files[[f$key]] <- f

@@ -336,10 +336,20 @@
   cols <- names(data)
   envs <- list(env)
 
-  value <- function(v, what) if (.pl_plain(v, bare)) NULL else what
+  # A value that is not in memory stands in the way like any other, and is
+  # put on record: as a column of the data that the condition reads, or as
+  # something else the step was given (.pl_away()).
+  value <- function(v, what, column = NULL) {
+    if (.pl_plain(v, bare)) return(NULL)
+    if (!.pl_in_memory(v)) {
+      if (!is.null(column)) return(structure(what, column = column))
+      .pl_away(what)
+    }
+    what
+  }
   column <- function(name) {
     if (!name %in% cols) return(sprintf("`%s`", name))
-    value(.subset2(data, name), sprintf("column `%s`", name))
+    value(.subset2(data, name), sprintf("column `%s`", name), column = name)
   }
   variable <- function(sym, env) {
     v <- .pl_safe_value(sym, env)
@@ -604,8 +614,10 @@
         # Reading an active binding runs its function.
         if (state[[1L]]) return(stop_at("{{"))
         if (!state[[2L]]) {
-          # A value, or an argument that was evaluated.
-          value <- get(name, envir = env, inherits = FALSE)
+          # A value, or an argument that was evaluated: asked nothing unless
+          # it is in memory.
+          value <- .pl_taken(get(name, envir = env, inherits = FALSE), name)
+          if (inherits(value, "tidyaudit_missing")) return(stop_at("{{"))
           if (rlang::is_quosure(value)) return(value)
           if (constant(value)) return(rlang::new_quosure(value, emptyenv()))
           return(stop_at("{{"))
@@ -675,7 +687,10 @@
       if (!.pl_readable(env, name)) return(FALSE)
       v <- get(name, envir = env, inherits = FALSE)
       # Injecting a value takes it apart or puts it where it will be read.
-      if (!.pl_in_memory(v)) return(FALSE)
+      if (!.pl_in_memory(v)) {
+        .pl_away(name)
+        return(FALSE)
+      }
       bare_list <- is.list(v) && (is.null(oldClass(v)) || inherits(v, "quosures"))
       if (splice) return(bare_list || .pl_plain(v, bare = TRUE))
       return(is.symbol(v) || is.call(v) || rlang::is_quosure(v) || .pl_plain(v) || bare_list)

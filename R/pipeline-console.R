@@ -52,7 +52,7 @@
 
   found <- list()
   add <- function(node, severity, code, area, title, detail = NULL,
-                  columns = NULL, where = NULL) {
+                  columns = NULL, where = NULL, basis = NULL) {
     # A finding quotes names and values of the data, which are written out
     # here if they are not valid text; see .pl_valid_text().
     found[[length(found) + 1L]] <<- list(

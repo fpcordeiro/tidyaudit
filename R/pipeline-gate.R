@@ -91,6 +91,24 @@
 # Taking an element reads nothing of it, and nothing of the list's names.
 .pl_plain_list <- function(x) .Call(C_pl_plain_list, x)
 
+# What tells one deferred column from another without reading either
+# (.pl_stamp()): the handle on its values that its package keeps in it.
+# .pl_handle_ref() gives a weak reference to it, which keeps nothing alive,
+# and .pl_handle_is() says whether the handle in `x` is the one such a
+# reference was made to, NA when there is none in `x`.
+.pl_handle_ref <- function(x) .Call(C_pl_handle_ref, x)
+.pl_handle_is <- function(x, ref) .Call(C_pl_handle_is, x, ref)
+
+# The form R itself keeps the column `x` in, by name, and "" when it is none of
+# R's own; and TRUE when that is text made from numbers that has let go of them.
+.pl_own_form <- function(x) .Call(C_pl_own_form, x)
+.pl_text_alone <- function(x) .Call(C_pl_text_alone, x)
+
+# TRUE when the values of the column `x` can be read from memory one by one,
+# whatever its attributes are: `.subset2()` takes a value and reads no
+# attribute. A factor can have its codes in memory and not its levels.
+.pl_values_in_memory <- function(x) .Call(C_pl_values_in_memory, x)
+
 # What the gate says of each column of the table `x` (or element of the list
 # `x`). NULL when there is nothing to say, which is nearly always: every
 # column is readable, none is or holds a vector some package deferred, and
@@ -107,8 +125,8 @@
 # elements of a list column are not entered, and `ok` and `form` speak of the
 # column as far as that goes. Either way `top` and `top_form` say so too:
 # `top` is TRUE for a column whose guard may be taken by reading it (see
-# .pl_col_guard()), and `top_form` is the form that stands in for the guard
-# of one that may not. They are the same in both kinds of look, so a table
+# .pl_col_guard()), and `top_form` is the form that goes into the guard of
+# one that may not. They are the same in both kinds of look, so a table
 # looked at one way is known again when looked at the other.
 .pl_look <- function(x, deep = TRUE) {
   out <- .Call(C_pl_look, x, deep)

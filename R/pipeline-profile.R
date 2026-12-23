@@ -2,10 +2,10 @@
 #
 # PROTOTYPE. Every node carries a profile of its table: one summary per column.
 # Column summaries live in a pool and are shared between nodes. A verb that
-# leaves a column untouched returns the very same vector, so a column whose
-# address matches one of the input's columns reuses the input's summary rather
-# than being recomputed. That makes the common verbs (mutate, select, rename,
-# group_by) nearly free to profile, and keeps the report small.
+# leaves a column untouched returns the very same vector, so a column that is
+# one of the input's columns, by its address and its guard, reuses the input's
+# summary rather than being recomputed. That makes the common verbs (mutate,
+# select, rename, group_by) nearly free to profile, and keeps the report small.
 
 .pl_default_opts <- function() {
   list(
@@ -35,14 +35,19 @@
   )
 }
 
+# What the columns of a table are known by: where each one lives, and its
+# guard. Where it lives is not enough. An input may be gone by the time a step
+# is recorded, and another vector live where one of its columns did.
+.pl_vector_key <- function(fp) paste(fp$col_addr, fp$col_guard, sep = "\r")
+
 .pl_profile <- function(s, value, fp, parents) {
-  # Address -> pooled profile id, from the inputs of this step.
+  # Vector -> pooled profile id, from the inputs of this step.
   known <- character()
   for (pid in parents) {
     p <- s$nodes[[pid]]
     if (is.null(p) || !identical(p$nrow, fp$nrow)) next
     ids <- p$cols
-    names(ids) <- p$col_addr
+    names(ids) <- .pl_vector_key(p)
     known <- c(known, ids)
   }
 
@@ -51,7 +56,7 @@
   # holds the same vector. Looked up for all columns at once, because a name
   # is found in a vector by reading the vector from its start.
   addr <- unname(fp$col_addr)
-  found <- match(addr, names(known))
+  found <- match(.pl_vector_key(fp), names(known))
   # `[` finds neither a missing name nor an empty one, whatever the names are.
   found[is.na(addr) | !nzchar(addr)] <- NA
   ids <- unname(known)[found]
@@ -443,9 +448,10 @@
   # A column that vanished and one that appeared holding the same vector.
   renamed <- list()
   if (length(added) && length(removed) && identical(parent$nrow, node$nrow)) {
+    held <- .pl_vector_key(parent)[match(removed, a_names)]
+    holds <- .pl_vector_key(node)
     for (to in added) {
-      a <- node$col_addr[[match(to, b_names)]]
-      from <- removed[match(a, parent$col_addr[match(removed, a_names)])]
+      from <- removed[match(holds[[match(to, b_names)]], held)]
       if (length(from) && !is.na(from[[1L]])) {
         renamed[[length(renamed) + 1L]] <- list(from = from[[1L]], to = to)
       }

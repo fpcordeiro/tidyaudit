@@ -388,6 +388,90 @@ static void pl_look_top(SEXP el, pl_seen *seen) {
   }
 }
 
+/* The vector that has the values of the column `x`: `x` itself, or the one a
+   form of R's own holds, a copy what it is a copy of and the text of numbers
+   the numbers. Attributes are no part of it: any number of factors can carry
+   the very same levels. */
+static SEXP pl_values_of(SEXP x) {
+  for (int depth = 0; depth < PL_MAX_DEPTH && ALTREP(x); depth++) {
+    if (!pl_own_form(pl_class_package(x), pl_class_name(x))) break;
+    SEXP held = R_altrep_data1(x);
+    if (TYPEOF(held) == LISTSXP) held = CAR(held);
+    if (held == R_NilValue) break;
+    x = held;
+  }
+  return x;
+}
+
+/* The handle on its values that a package keeps in the column `x`: an
+   external pointer in the first slot of the vector that has them, which
+   readr, vroom and arrow make for each vector. NULL when there is none: none
+   was made, or it was let go of. arrow lets go of it once a column has been
+   read. */
+static SEXP pl_handle(SEXP x) {
+  x = pl_values_of(x);
+  if (!ALTREP(x)) return NULL;
+  SEXP slot = R_altrep_data1(x);
+  return TYPEOF(slot) == EXTPTRSXP ? slot : NULL;
+}
+
+/* A weak reference to the handle in the column `x`, or NULL when it has none.
+   A weak reference keeps nothing alive, and is empty once what it refers to
+   is gone: no later handle can be taken for the one that was there. */
+SEXP tidyaudit_handle_ref(SEXP x) {
+  SEXP handle = pl_handle(x);
+  if (handle == NULL) return R_NilValue;
+  return R_MakeWeakRef(handle, R_NilValue, R_NilValue, FALSE);
+}
+
+/* TRUE when the handle in the column `x` is the one `ref` refers to, FALSE
+   when it is another one, NA when `x` has none. */
+SEXP tidyaudit_handle_is(SEXP x, SEXP ref) {
+  SEXP handle = pl_handle(x);
+  if (handle == NULL) return ScalarLogical(NA_LOGICAL);
+  return ScalarLogical(TYPEOF(ref) == WEAKREFSXP && R_WeakRefKey(ref) == handle);
+}
+
+/* The form R itself keeps the column `x` in ("wrap_real", "deferred_string"),
+   or "" when that is none of its own. Such a vector holds another one, and
+   can let go of it: text made from numbers does, once all of it was read. */
+SEXP tidyaudit_own_form(SEXP x) {
+  const char *name = "";
+  if (ALTREP(x) && pl_own_form(pl_class_package(x), pl_class_name(x))) {
+    name = pl_class_name(x);
+  }
+  return mkString(name);
+}
+
+/* TRUE when the values of the column `x` can be read from memory, one by one,
+   whatever its attributes are: taking one reads none of them. */
+SEXP tidyaudit_values_in_memory(SEXP x) {
+  switch (TYPEOF(x)) {
+  case LGLSXP:
+  case INTSXP:
+  case REALSXP:
+  case CPLXSXP:
+  case STRSXP:
+  case RAWSXP:
+    break;
+  default:
+    return ScalarLogical(0);
+  }
+  x = pl_values_of(x);
+  if (!ALTREP(x)) return ScalarLogical(1);
+  const char *package = pl_class_package(x);
+  if (pl_own_form(package, pl_class_name(x))) return ScalarLogical(1);
+  return ScalarLogical(strcmp(package, "base") != 0 && DATAPTR_OR_NULL(x) != NULL);
+}
+
+/* TRUE when the values of the column `x` are text that was made from numbers
+   and has let go of them, as it does once all of it was read. */
+SEXP tidyaudit_text_alone(SEXP x) {
+  x = pl_values_of(x);
+  return ScalarLogical(ALTREP(x) && TYPEOF(x) == STRSXP &&
+                       pl_own_form(pl_class_package(x), pl_class_name(x)));
+}
+
 /* What is to be said of each element of the list `x`, and of its attributes.
  *
  * With `deep` every element is looked through to its end. Without it the
@@ -502,6 +586,11 @@ static const R_CallMethodDef pl_routines[] = {
   {"pl_in_memory", (DL_FUNC) &tidyaudit_in_memory, 1},
   {"pl_attributes_in_memory", (DL_FUNC) &tidyaudit_attributes_in_memory, 1},
   {"pl_look", (DL_FUNC) &tidyaudit_look, 2},
+  {"pl_handle_ref", (DL_FUNC) &tidyaudit_handle_ref, 1},
+  {"pl_handle_is", (DL_FUNC) &tidyaudit_handle_is, 2},
+  {"pl_own_form", (DL_FUNC) &tidyaudit_own_form, 1},
+  {"pl_values_in_memory", (DL_FUNC) &tidyaudit_values_in_memory, 1},
+  {"pl_text_alone", (DL_FUNC) &tidyaudit_text_alone, 1},
   {"pl_plain_list", (DL_FUNC) &tidyaudit_plain_list, 1},
   {"pl_class_in_memory", (DL_FUNC) &tidyaudit_class_in_memory, 1},
   {NULL, NULL, 0}

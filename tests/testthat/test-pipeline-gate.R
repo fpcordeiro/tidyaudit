@@ -417,3 +417,130 @@ test_that("the class of a value is asked about before it is read", {
   expect_false(tidyaudit:::.pl_plain_list(1:3))
   expect_false(tidyaudit:::.pl_plain_list(pairlist(a = 1)))
 })
+
+test_that("a deferred column is told from another by what its package keeps in it", {
+  skip_if_not_installed("readr")
+  ref_to <- function(x) tidyaudit:::.pl_handle_ref(x)
+  is_it <- function(x, ref) tidyaudit:::.pl_handle_is(x, ref)
+  gate_strict({
+    d <- gate_lazy()
+    e <- gate_lazy()
+    ref <- ref_to(d$num)
+    # A reference that keeps nothing alive.
+    expect_identical(typeof(ref), "weakref")
+    expect_true(is_it(d$num, ref))
+    # Another column of the same table, and the same column of another one.
+    expect_false(is_it(d$txt, ref))
+    expect_false(is_it(e$num, ref))
+    # Under an attribute, and in the text R would make of it.
+    expect_true(is_it(structure(d$num, unit = "kg"), ref))
+    expect_true(is_it(as.character(d$num), ref))
+    # A vector no package deferred has no handle, and neither has a list,
+    # whatever it holds.
+    for (x in list(c(1, 2), as.character(runif(100)), 1:100, list(d$num), NULL)) {
+      expect_null(ref_to(x))
+      expect_identical(is_it(x, ref), NA)
+    }
+    # Nothing to compare with is no match.
+    expect_false(is_it(d$num, NULL))
+    # And nothing was read.
+    expect_false(gate_ok(d$num))
+    expect_false(gate_ok(d$txt))
+  })
+  # Read in full, it is still the column it was.
+  csv <- paste0("num,txt\n", paste(1:100, sprintf("t%d", 1:100), sep = ",", collapse = "\n"), "\n")
+  full <- readr::read_csv(I(csv), col_types = "dc", lazy = TRUE)
+  num <- ref_to(full$num)
+  txt <- ref_to(full$txt)
+  invisible(order(full$num))
+  invisible(order(full$txt))
+  expect_true(gate_ok(full))
+  expect_true(is_it(full$num, num))
+  expect_true(is_it(full$txt, txt))
+})
+
+test_that("what a column carries does not say which column it is", {
+  skip_if_not_installed("readr")
+  values_ok <- function(x) tidyaudit:::.pl_values_in_memory(x)
+  gate_strict({
+    d <- gate_lazy()
+    shops <- structure(c(2L, 1L, 2L), levels = d$txt, class = "factor")
+    # Any number of factors can have the very same levels.
+    expect_null(tidyaudit:::.pl_handle_ref(shops))
+    expect_identical(tidyaudit:::.pl_handle_is(shops, tidyaudit:::.pl_handle_ref(d$txt)), NA)
+    # Its codes can be taken, and its levels were not read.
+    expect_false(gate_ok(shops))
+    expect_true(values_ok(shops))
+    expect_identical(.subset2(shops, 3L), 2L)
+    expect_false(gate_ok(d$txt))
+    # A column that is not in memory, as it is and in forms of R's own.
+    for (x in list(d$num, d$txt, structure(d$num, unit = "kg"), as.character(d$num))) {
+      expect_false(values_ok(x))
+    }
+    expect_true(all(vapply(list(1:3, letters, as.character(runif(3)), sort(runif(100))),
+                           values_ok, logical(1L))))
+    # Of a list no value is taken at all.
+    expect_false(values_ok(list(1, 2)))
+    expect_false(values_ok(NULL))
+  })
+  full <- readr::read_csv(I("num\n1\n2\n3\n"), col_types = "d", lazy = TRUE)
+  invisible(order(full$num))
+  expect_true(values_ok(full$num))
+})
+
+test_that("the values that say which column it is are taken without a look at its class", {
+  skip_if_not_installed("readr")
+  # A class can be text that is not in memory. To ask such a column for its
+  # length is to look for a method, and that reads the class.
+  asked <- 0L
+  registerS3method("length", "pl_unread_class", function(x) asked <<- asked + 1L,
+                   envir = baseenv())
+  cls <- readr::read_csv(I("c\npl_unread_class\n"), col_types = "c", lazy = TRUE)$c
+  odd <- structure(c(1, 2), class = cls)
+  expect_false(gate_ok(odd))
+  asked <- 0L
+  expect_match(tidyaudit:::.pl_ends(odd, 2L), "^[0-9a-f]{32}$")
+  expect_identical(asked, 0L)
+})
+
+test_that("a date-time kept as its parts is asked for none that is not in memory", {
+  skip_if_not_installed("readr")
+  guard <- function(x) tidyaudit:::.pl_value_guard(x, 100L)
+  when <- as.POSIXlt(as.POSIXct(1:100, origin = "1970-01-01", tz = "UTC"))
+  expect_match(guard(when), "^[0-9a-f]{32}$")
+  parts <- unclass(when)
+  parts$sec <- gate_lazy()$num
+  class(parts) <- class(when)
+  gate_strict({
+    expect_identical(guard(parts), tidyaudit:::.pl_unread_guard)
+    expect_false(gate_ok(parts))
+  })
+})
+
+test_that("the forms R itself keeps a vector in are told by name", {
+  own <- function(x) tidyaudit:::.pl_own_form(x)
+  expect_identical(own(1:100), "compact_intseq")
+  expect_identical(own(as.character(runif(100))), "deferred_string")
+  for (x in list(c(1, 2), letters, list(1:3), data.frame(a = 1), NULL, globalenv())) {
+    expect_identical(own(x), "")
+  }
+  # Text made from numbers lets go of them once all of it was read, also when
+  # a copy that is put off holds it.
+  alone <- function(x) tidyaudit:::.pl_text_alone(x)
+  text <- as.character(runif(100))
+  copy <- structure(text, unit = "kg")
+  expect_false(alone(text))
+  expect_false(alone(copy))
+  invisible(order(text))
+  expect_true(alone(text))
+  expect_true(alone(copy))
+  for (x in list(c(1, 2), letters, 1:100, structure(runif(100), unit = "kg"), list(text), NULL)) {
+    expect_false(alone(x))
+  }
+  skip_if_not_installed("readr")
+  # A package's own form is none of R's.
+  gate_strict({
+    expect_identical(own(gate_lazy()$num), "")
+    expect_false(alone(gate_lazy()$txt))
+  })
+})

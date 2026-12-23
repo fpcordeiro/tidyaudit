@@ -36,6 +36,10 @@
   s$col_seq    <- 0L
   s$addr       <- new.env(hash = TRUE, parent = emptyenv())
   s$cols       <- new.env(hash = TRUE, parent = emptyenv())
+  # The deferred columns met so far, by where they live, and how many got a
+  # number: see .pl_stamp().
+  s$stamps     <- new.env(hash = TRUE, parent = emptyenv())
+  s$stamp_seq  <- 0L
   s$consumed   <- new.env(hash = TRUE, parent = emptyenv())
   s$bound      <- list()
   s$versions   <- list()
@@ -990,53 +994,134 @@
   out
 }
 
-# First and last value of each column: cheap evidence that an address still
-# refers to the data it referred to when it was registered.
+# What says that an address still refers to the column it referred to when it
+# was registered, for each column of the table `df` of `n` rows. `at` is where
+# the columns live, and `look` is what the gate says of them.
 #
-# A column that is not in memory is asked for no value (pipeline-gate.R), and
-# neither is one that some package deferred and that is in memory by now: the
-# script bringing a column into memory does not make it another column, and a
-# guard that changed then would make it one. What stands in for both is the
-# form the column is kept in, which is the same before and after. It is weaker
-# evidence than two values: such a column is known again by where it lives
-# and by what kind of vector it is. `look` is what the gate says of the table.
+# For a column in memory that is its first and its last value: cheap evidence.
+# A column that some package deferred is asked for no value (pipeline-gate.R),
+# and neither is one that is in memory by now: the script bringing a column
+# into memory does not make it another column, and a guard that changed then
+# would make it one. Such a column has a number: see .pl_stamp().
 #
 # A list column is known by its class and its length, whatever it holds: its
 # guard reads none of its elements, and does not depend on them.
-.pl_col_guard <- function(df, n, look = NULL) {
+.pl_col_guard <- function(df, n, look = NULL, at = .pl_col_addr(df)) {
   k <- length(df)
   out <- character(k)
-  idx <- if (n > 1L) c(1L, n) else seq_len(n)
+  # TRUE once the run has met a deferred column, which few runs do.
+  met <- isTRUE(.pl$session$stamp_seq > 0L)
   for (j in seq_len(k)) {
-    if (!is.null(look) && !look$top[[j]]) {
-      out[[j]] <- paste0(.pl_unread_guard, look$top_form[[j]])
-      next
-    }
     col <- .subset2(df, j)
-    out[[j]] <- tryCatch({
-      if (is.data.frame(col) || is.matrix(col) ||
-          (is.list(col) && !inherits(col, "POSIXlt"))) {
-        paste0(class(col)[[1L]], ":", NROW(col))
-      } else if (is.list(col) && !.pl_in_memory(col)) {
-        # A date-time kept as a list of its parts is the one list whose guard
-        # reads what it holds: a dozen vectors, which are asked about first.
-        .pl_unread_guard
-      } else {
-        # Hashing serialises, and serialising goes into every environment a
-        # value carries, which the gate does not (pipeline-gate.R). So only
-        # the two values are hashed, bare of what the column carries.
-        part <- col[idx]
-        if (!is.null(attributes(part))) part <- .pl_bare(part)
-        rlang::hash(list(length(col), part))
-      }
-    }, error = function(e) "?")
+    guard <- NULL
+    if (!is.null(look) && !look$top[[j]]) {
+      guard <- .pl_stamp(col, at[[j]], n, look$top_form[[j]])
+    } else if (met) {
+      guard <- .pl_stamp(col, at[[j]], n)
+    }
+    out[[j]] <- if (is.null(guard)) .pl_value_guard(col, n) else guard
   }
   out
 }
 
+# The guard of a column that is in memory.
+.pl_value_guard <- function(col, n) {
+  tryCatch({
+    if (is.data.frame(col) || is.matrix(col) ||
+        (is.list(col) && !inherits(col, "POSIXlt"))) {
+      paste0(class(col)[[1L]], ":", NROW(col))
+    } else if (is.list(col) && !.pl_in_memory(col)) {
+      # A date-time kept as a list of its parts is the one list whose guard
+      # reads what it holds: a dozen vectors, which are asked about first.
+      .pl_unread_guard
+    } else {
+      # Hashing serialises, and serialising goes into every environment a
+      # value carries, which the gate does not (pipeline-gate.R). So only
+      # the two values are hashed, bare of what the column carries. `c()`
+      # takes them out of the form R keeps them in: text made from numbers
+      # is written as the numbers until all of it was read, and as text from
+      # then on.
+      part <- col[if (n > 1L) c(1L, n) else seq_len(n)]
+      part <- if (is.null(attributes(part))) c(part) else .pl_bare(part)
+      rlang::hash(list(length(col), part))
+    }
+  }, error = function(e) "?")
+}
+
+# The guard of a column that some package deferred: the form it is kept in,
+# and a number that the audit gave it when it first met it, and that it keeps
+# for as long as it lives, read or not.
+#
+# Where a column lives does not say which one it is. Once it is gone R gives
+# its place to another, and in a loop over files that is soon a column of the
+# next file, of the same kind and as long. What does say it is the handle its
+# package keeps in it. The audit knows that again by a weak reference, which
+# keeps nothing of the script's alive.
+#
+# A column can have no handle: only its levels were deferred, or its package
+# keeps none, or let go of it when the column was read, as arrow does. It is
+# then known by where it lives, its form and its length, and by its first and
+# its last value from the first time they were seen in memory (.pl_ends()).
+#
+# Without a `form` the column is in none that is a package's. It has a number
+# only if it is a copy or a text of R's own that held a deferred column when
+# it got one, and that let go of it since; NULL otherwise. Text that was made
+# from numbers says so itself. A copy does not, and another one may live where
+# it did: unless its values were seen before, it is not said to be the same.
+.pl_stamp <- function(col, at, n, form = NULL) {
+  s <- .pl$session
+  # Outside a run there is nothing to know it again by.
+  if (is.null(s$stamps)) return(paste0(.pl_unread_guard, form))
+  rec <- s$stamps[[at]]
+  let_go <- is.null(form)
+  if (let_go && is.null(rec)) return(NULL)
+  own <- .pl_own_form(col)
+  if (let_go) {
+    if (!nzchar(own) || !(length(rec$ends) || .pl_text_alone(col))) return(NULL)
+    form <- rec$form
+  }
+  handle <- .pl_handle_is(col, rec$ref)
+  ends <- if (is.na(handle) || length(rec$ends) < 2L) .pl_ends(col, n)
+  same <- !is.null(rec) && identical(rec$form, form) && identical(rec$own, own) &&
+    identical(rec$n, n) && (if (is.na(handle)) .pl_ends_agree(rec$ends, ends) else handle)
+  if (!same) {
+    if (let_go) return(NULL)
+    s$stamp_seq <- s$stamp_seq + 1L
+    rec <- list(id = s$stamp_seq, form = form, own = own, n = n,
+                ref = .pl_handle_ref(col), ends = ends)
+    assign(at, rec, envir = s$stamps)
+  } else if (length(ends) > length(rec$ends)) {
+    rec$ends <- ends
+    assign(at, rec, envir = s$stamps)
+  }
+  paste0(.pl_unread_guard, form, "#", rec$id)
+}
+
+# What the first and the last value of a deferred column say of which one it
+# is: nothing while they are not in memory. A factor can have its codes there
+# and not its levels, which is why there are two: the values bare of
+# everything, and once all of the column is in memory its guard. The first is
+# taken without `length()`, which looks for a method and so reads the class.
+.pl_ends <- function(col, n) {
+  if (!.pl_values_in_memory(col)) return(NULL)
+  bare <- tryCatch(
+    rlang::hash(if (n > 0L) list(.subset2(col, 1L), .subset2(col, n))),
+    error = function(e) "?"
+  )
+  c(bare, if (.pl_in_memory(col)) .pl_value_guard(col, n))
+}
+
+# TRUE when nothing was seen of a column before (`then`), or what was seen is
+# what is there now, as far as both go.
+.pl_ends_agree <- function(then, now) {
+  if (!length(then)) return(TRUE)
+  k <- min(length(then), length(now))
+  k > 0L && identical(then[[k]], now[[k]])
+}
+
 # The values of a short vector and nothing else: no class, no names, no other
-# attribute. A factor is its codes and the levels they stand for, a date-time
-# kept as a list is its parts.
+# attribute, and none of the forms R can keep a vector in. A factor is its
+# codes and the levels they stand for, a date-time kept as a list is its parts.
 .pl_bare <- function(v) {
   strip <- function(a) {
     attributes(a) <- NULL
@@ -1044,16 +1129,16 @@
   }
   if (is.factor(v)) {
     codes <- strip(v)
-    return(list(codes, strip(attr(v, "levels"))[codes]))
+    return(list(codes, c(strip(attr(v, "levels"))[codes])))
   }
-  if (is.atomic(v)) return(strip(v))
+  if (is.atomic(v)) return(c(strip(v)))
   if (is.list(v)) {
     return(lapply(unclass(v), function(part) if (is.atomic(part)) strip(part) else typeof(part)))
   }
   typeof(v)
 }
 
-# What a guard that read nothing begins with: no hash and no class does.
+# What a guard that took no value begins with: no hash and no class does.
 .pl_unread_guard <- "\001"
 
 # Who a table is: where it and its columns live, and a guard for each column.
@@ -1069,11 +1154,12 @@
 .pl_fp <- function(value, deep = TRUE) {
   look <- .pl_look(value, deep)
   n <- nrow(value)
+  at <- .pl_col_addr(value)
   list(
     addr      = rlang::obj_address(value),
     nrow      = n,
-    col_addr  = .pl_col_addr(value),
-    col_guard = .pl_col_guard(value, n, look),
+    col_addr  = at,
+    col_guard = .pl_col_guard(value, n, look, at),
     look      = look,
     deep      = deep
   )

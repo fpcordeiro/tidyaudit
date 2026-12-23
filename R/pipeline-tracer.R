@@ -26,6 +26,8 @@
   s$env        <- env
   s$opts       <- opts
   s$started    <- Sys.time()
+  # Where the run began, for the comparison with one that began elsewhere.
+  s$dir        <- tryCatch(normalizePath(getwd(), winslash = "/"), error = function(e) NULL)
   s$t0         <- .pl_now()
   s$nodes      <- new.env(hash = TRUE, parent = emptyenv())
   s$node_seq   <- 0L
@@ -45,6 +47,7 @@
   s$versions   <- list()
   s$seen       <- list()
   s$stack      <- list()
+  s$stopped    <- list()
   s$stmts      <- new.env(hash = TRUE, parent = emptyenv())
   s$stmt_seq   <- 0L
   s$stmt       <- NULL
@@ -193,6 +196,7 @@
   # memory, here and below (.pl_is_df()).
   if (.pl_class_in_memory(value) && inherits(value, "tidyaudit_missing")) {
     .pl_abandon(s, rec$seq0)
+    .pl_read_stopped(s, rec)
     return(invisible(NULL))
   }
 
@@ -248,6 +252,19 @@
     node$abandoned <- TRUE
     s$nodes[[id]] <- node
   }
+  invisible(NULL)
+}
+
+# A read that stopped leaves no table and so no step, as when a script handles
+# the warning of its reader. The file is kept: what another run found in its
+# data was not looked for in this one (.pl_answer()).
+.pl_read_stopped <- function(s, rec) {
+  spec <- .pl_specs[[rec$key]]
+  orig <- .pl$shims[[rec$key]]$orig
+  if (!identical(spec$class, "read") || is.null(orig)) return(invisible(NULL))
+  file <- tryCatch(.pl_path_info(.pl_io_path(rec, spec, rec$frame, orig)),
+                   error = function(e) NULL)
+  if (!is.null(file)) s$stopped[[length(s$stopped) + 1L]] <- file
   invisible(NULL)
 }
 

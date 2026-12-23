@@ -115,7 +115,18 @@
 #' @param baseline Optional audit of an earlier run of the same pipeline: the
 #'   object returned then, or the path of one saved with [saveRDS()]. Tables
 #'   are compared by name with that run, and changes in columns, types, row
-#'   counts, categories and missing values are flagged.
+#'   counts, categories and missing values are flagged. Findings are compared
+#'   step by step: one is marked as new if the earlier run made the same check
+#'   at the same step and found nothing, or had no such step, and as not
+#'   checked before if the earlier run could not make the check. A finding of
+#'   the earlier run that this one lacks is listed in the same way: as one that
+#'   no longer appears, or as one that could not be looked for. A step is known
+#'   by the table it makes and by its call, and in a loop over files by the
+#'   file. If the script was edited in between, it is known by what is still
+#'   the same of these: a file read with another function is the same step, and
+#'   a table that was only given another name is the same table. Two files are
+#'   the same if they are in the same place, or in the same place as seen from
+#'   the directory the run began in.
 #' @param messages Logical. If `TRUE`, the audit reports as the code runs:
 #'   after each statement it prints one line for every join and every filter,
 #'   and one for anything else that raised a finding of high or medium

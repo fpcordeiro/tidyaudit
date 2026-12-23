@@ -45,6 +45,7 @@
   } else {
     list()
   }
+  late <- unlist(mget(as.character(intersect(used, ls(s$late))), envir = s$late))
 
   files <- s$files
   names(files) <- vapply(files, `[[`, character(1L), "id")
@@ -63,6 +64,13 @@
     statements = stmts,
     nodes = nodes,
     columns = columns,
+    # A column that was not in memory when it was first looked at, and was
+    # examined since, has two profiles: the id of the first, to that of the
+    # one that says what is in it.
+    late = late,
+    # The files whose read stopped before there was a table.
+    stopped = s$stopped,
+    dir = s$dir,
     files = files,
     io = s$io,
     notes = s$notes,
@@ -309,7 +317,8 @@ print.pipeline_audit <- function(x, n = 12L, ...) {
     columns = x$columns,
     files = unname(x$files),
     io = x$io,
-    flags = unname(x$flags),
+    # Where a problem was met again is for comparing runs, not for the page.
+    flags = lapply(unname(x$flags), function(f) f[setdiff(names(f), "also_at")]),
     areas = lapply(.pl_areas, function(a) {
       a$examined <- x$examined[[a$id]]
       # What the area did not look at: said next to its verdict.

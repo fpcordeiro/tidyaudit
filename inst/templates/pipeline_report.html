@@ -136,6 +136,7 @@ aside.open { width: min(480px, 46vw); }
 .area .at { font-weight: 600; font-size: 13px; display: block; }
 .area .ae { display: block; color: var(--ink-2); font-size: 12px; margin-top: 2px; }
 .area .as { margin-top: 7px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--ink-2); }
+.area .partial { flex-basis: 100%; }
 .area.off { cursor: default; opacity: .75; }
 
 /* Findings grouped by step */
@@ -315,6 +316,10 @@ function fPct(x, d) { return x == null || isNaN(x) ? '–' : (100 * x).toFixed(d
 function fDelta(d) { return d > 0 ? '+' + fInt(d) : d < 0 ? '−' + fInt(-d) : '±0'; }
 function fDur(s) { if (s == null || isNaN(s)) return '–'; if (s < 1) return Math.round(s * 1000) + ' ms'; if (s < 120) return s.toFixed(1) + ' s'; return (s / 60).toFixed(1) + ' min'; }
 function fBytes(b) { if (b == null || isNaN(b)) return ''; var u = ['B', 'KB', 'MB', 'GB']; var i = 0; while (b >= 1024 && i < 3) { b /= 1024; i++; } return (i ? b.toFixed(1) : b) + ' ' + u[i]; }
+// What stands where a value was not taken: the audit did not examine it, and
+// says why. It is drawn as that, and never as a number, "none" or a tick.
+function NE(v) { return v != null && typeof v === 'object' && !Array.isArray(v) && v.kind === 'unexamined'; }
+function neHtml(v, bare) { return '<span class="muted" title="' + esc(v.why || '') + '">not examined</span>' + (bare || !v.why ? '' : ' <span class="muted">\u00b7 ' + rich(v.why) + '</span>'); }
 function sevDot(sev, title) { return '<span class="dot ' + sev + '" title="' + esc(title || SEV[sev].label) + '">' + SEV[sev].icon + '</span>'; }
 function sevTag(sev) { return '<span class="sev ' + sev + '">' + sevDot(sev) + SEV[sev].label + '</span>'; }
 function scriptColor(pid) { var p = P[pid]; return 'var(--s' + (p ? p.slot : 0) + ')'; }
@@ -666,7 +671,7 @@ function flagMini(f) {
   return '<div class="flag-mini ' + f.severity + '">' + sevDot(f.severity) + '<div><div class="t">' + rich(f.title) + ruleTag(f) + '</div>' +
     (f.detail ? '<div class="dt">' + rich(f.detail) + '</div>' : '') + '</div></div>';
 }
-function ruleTag(f) { var a = AREA[f.area]; return (a ? '<span class="atag" title="' + esc(a.checks) + '">' + esc(a.title) + '</span>' : '') + (f['new'] ? '<span class="atag new" title="Not present in the earlier run">new</span>' : ''); }
+function ruleTag(f) { var a = AREA[f.area]; return (a ? '<span class="atag" title="' + esc(a.checks) + '">' + esc(a.title) + '</span>' : '') + (f['new'] ? '<span class="atag new" title="Not present in the earlier run">new</span>' : (f.not_checked_before ? '<span class="atag" title="The earlier run did not examine what this finding is about, so it is not known to be new">not checked before</span>' : '')); }
 function codeBlock(n) {
   var st = S[n.stmt];
   if (!st || !st.code) return '';
@@ -675,7 +680,10 @@ function codeBlock(n) {
 function shapeHtml(n) {
   var p = n.parents.length ? N[n.parents[0]] : null;
   function cell(l, a, b) {
-    var d = (p && a != null && b != null) ? b - a : null;
+    // A count that was not taken is said to be that, and nothing is reckoned
+    // from one: no change since the step before, and no "unchanged".
+    if (NE(b)) return '<div><div class="l">' + l + '</div><div class="v">' + neHtml(b, true) + '</div><div class="d">' + rich(b.why || '') + '</div></div>';
+    var d = (p && a != null && b != null && !NE(a)) ? b - a : null;
     return '<div><div class="l">' + l + '</div><div class="v">' + fInt(b) + '</div><div class="d">' + (d == null ? '&nbsp;' : (d === 0 ? 'unchanged' : fDelta(d) + ' from ' + fInt(a))) + '</div></div>';
   }
   return '<div class="shape">' + cell('Rows', p && p.nrow, n.nrow) + cell('Columns', p && p.ncol, n.ncol) + cell('Missing cells', p && p.n_na, n.n_na) + '</div>';
@@ -710,12 +718,13 @@ function diagHtml(n) {
     h += kv([['Condition', d.condition ? '<code>' + esc(d.condition) + '</code>' : null],
       ['Rows', fInt(d.n_in) + ' → ' + fInt(d.n_out)],
       ['Dropped', fInt(d.dropped) + ' (' + fPct(d.n_in ? d.dropped / d.n_in : 0) + ')'],
-      ['Dropped because NA', d.na_dropped != null ? fInt(d.na_dropped) : null]]);
+      ['Dropped because NA', d.na_dropped != null ? fInt(d.na_dropped) : (A(d.unexamined).length ? neHtml({ why: d.na_unchecked }) : null)],
+      ['Rows that differ from the one kept', NE(d.conflicting) ? neHtml(d.conflicting) : null]]);
     if (d.n_in) h += meter('Rows kept', 100 * d.n_out / d.n_in);
   } else if (n.cls === 'summarise') {
     h += kv([['Rows', fInt(d.n_in) + ' → ' + fInt(d.n_out) + ' group' + (d.n_out === 1 ? '' : 's')], ['Grouped by', d.keys_unknown ? 'could not be read from the call' : (A(d.keys).length ? codeList(d.keys) : 'nothing (one row)')]]);
   } else if (n.cls === 'read') {
-    h += kv([['Column types', d.types_declared === true ? 'declared in the call' : d.types_declared === false ? 'guessed by the parser' : null], ['Parsing problems', d.problems != null ? fInt(d.problems) : null]]);
+    h += kv([['Column types', d.types_declared === true ? 'declared in the call' : d.types_declared === false ? 'guessed by the parser' : null], ['Parsing problems', NE(d.problems) ? (d.met_problems ? 'at least ' + fInt(d.met_problems) + ' <span class="muted">\u00b7 read lazily: what nothing read has not been parsed</span>' : neHtml(d.problems)) : (d.problems != null ? fInt(d.problems) : null)]]);
   } else if (n.cls === 'bind') {
     h += kv([['Inputs', d.unread ? fInt(d.n_inputs) + ' argument' + (d.n_inputs === 1 ? '' : 's') + ', ' + fInt(d.unread) + ' of which could not be followed' : fInt(d.n_inputs) + ' tables (' + A(d.rows).map(fInt).join(' + ') + ' rows)'],
       ['Rows from inputs that were not followed', d.unaccounted ? fInt(d.unaccounted) : null]]);
@@ -727,7 +736,12 @@ function diagHtml(n) {
   }
   if (A(d.modified).length) {
     h += '<table class="t" style="margin-top:8px"><tr><th>Changed column</th><th class="num">Values changed</th><th class="num">Became NA</th><th class="num">NA filled</th></tr>';
-    A(d.modified).forEach(function (m) { h += '<tr><td><code>' + esc(m.column) + '</code></td><td class="num">' + (m.n_changed == null ? '–' : fInt(m.n_changed)) + '</td><td class="num">' + fInt(m.na_new || 0) + '</td><td class="num">' + fInt(m.na_filled || 0) + '</td></tr>'; });
+    // A count that was not taken is not a count of none: a column that was
+    // not in memory was not compared, and one that is not a plain vector has
+    // no cells to compare.
+    A(d.modified).forEach(function (m) {
+      h += '<tr><td><code>' + esc(m.column) + '</code></td>' + (NE(m.na_new) ? '<td colspan="3">' + neHtml(m.na_new) + '</td>' : '<td class="num">' + fInt(m.n_changed) + '</td><td class="num">' + fInt(m.na_new) + '</td><td class="num">' + fInt(m.na_filled) + '</td>') + '</tr>';
+    });
     h += '</table>';
   }
   return h ? '<div class="sec"><h3>What this step did</h3>' + h + '</div>' : '';
@@ -752,6 +766,7 @@ function topValues(p) { var n = A(p.top.counts).length, v = p.top.values == null
 function topLabel(v) { return v == null ? '(missing)' : (v === '' ? '(empty)' : v); }
 function colSummary(p) {
   if (!p) return '';
+  if (NE(p)) return '<span class="muted">not examined: ' + esc(p.why || '') + '</span>';
   if (p.kind === 'num') {
     if (p.min == null) return '<span class="muted">' + (meta.values === false ? 'values not recorded' : 'all missing') + '</span>';
     var span = p.max - p.min, bar = '';
@@ -771,6 +786,7 @@ function colSummary(p) {
   return '';
 }
 function colDetail(p, nrow) {
+  if (NE(p)) return '<span class="muted">Not examined: ' + esc(p.why || '') + '. Its type is known from the kind of vector it is. Nothing was read of its values.</span>';
   var h = '', est = p.approx ? ' <span class="muted">(estimate)</span>' : '';
   if (p.kind === 'num' && p.min == null && p.n_zero != null) {
     h += kv([['Zeros', fInt(p.n_zero)], ['Negative', fInt(p.n_neg)], ['Distinct', p.n_distinct == null ? null : fInt(p.n_distinct) + (p.approx ? ' (in sample)' : '')]]);
@@ -802,7 +818,7 @@ function columnsTable(n) {
     var tag = added.indexOf(name) >= 0 ? '<span class="tag new">new</span>' : (modified.indexOf(name) >= 0 && (n.cls === 'mutate' || n.cls === 'fill' || n.cls === 'modify') ? '<span class="tag new">changed</span>' : '');
     var key = p.unique ? '<span class="tag" title="Every row has a different value and none is missing">unique</span>' : '';
     h += '<tr class="click" data-col="' + n.id + ':' + j + '"><td><code>' + esc(name) + '</code>' + tag + key + '</td><td class="muted">' + esc(p.type || '') + '</td>' +
-      '<td class="num">' + (p.n_na ? fInt(p.n_na) + ' <span class="muted">(' + fPct(n.nrow ? p.n_na / n.nrow : 0, 0) + ')</span>' : '<span class="muted">0</span>') + '</td>' +
+      '<td class="num">' + (NE(p) ? '<span class="muted">not examined</span>' : (p.n_na == null ? '<span class="muted" title="Could not be counted">\u2013</span>' : (p.n_na ? fInt(p.n_na) + ' <span class="muted">(' + fPct(n.nrow ? p.n_na / n.nrow : 0, 0) + ')</span>' : '<span class="muted">0</span>'))) + '</td>' +
       '<td class="num">' + (p.n_distinct == null ? '' : fInt(p.n_distinct) + (p.approx ? '~' : '')) + '</td><td>' + colSummary(p) + '</td></tr>';
   });
   return h + '</table>';
@@ -812,10 +828,16 @@ function stateFacts(n) {
   var rows = [], p = n.parents.length ? N[n.parents[0]] : null;
   var keyed = (n.key ? [n.key] : []).concat(Object.keys(n.more_keys || {}).map(function (nm) { return n.more_keys[nm]; }));
   keyed.forEach(function (k) {
+    // A key that was not checked has no verdict: neither a tick nor a fault.
+    if (NE(k.valid)) {
+      rows.push(['Declared key' + (keyed.length > 1 && k.name ? ' of <code>' + esc(k.name) + '</code>' : ''), codeList(k.columns) + ' \u00b7 ' + neHtml(k.valid)]);
+      return;
+    }
     var why = A(k.absent).length ? 'column missing: ' + codeList(k.absent) : (k.valid ? 'identifies every row' : [k.duplicates ? fInt(k.duplicates) + ' repeated value' + (k.duplicates === 1 ? '' : 's') : '', A(k.missing).length ? 'missing values in ' + codeList(k.missing) : ''].filter(Boolean).join(', '));
     rows.push(['Declared key' + (keyed.length > 1 && k.name ? ' of <code>' + esc(k.name) + '</code>' : ''), codeList(k.columns) + ' \u00b7 ' + (k.valid ? '<span class="sev" style="color:var(--good-ink)"><span class="dot ok">\u2713</span>' + why + '</span>' : '<span class="sev high">' + sevDot('high') + why + '</span>')]);
   });
-  if (n.dup_rows != null) rows.push(['Repeated rows', n.dup_rows ? fInt(n.dup_rows) + ' (' + fPct(n.dup_rows / n.nrow) + ')' : 'none']);
+  if (NE(n.dup_rows)) rows.push(['Repeated rows', neHtml(n.dup_rows)]);
+  else if (n.dup_rows != null) rows.push(['Repeated rows', n.dup_rows ? fInt(n.dup_rows) + ' (' + fPct(n.dup_rows / n.nrow) + ')' : 'none']);
   if (state.track) {
     var v = total(n, state.track), w = p ? total(p, state.track) : null;
     if (v != null) rows.push(['Total of <code>' + esc(state.track) + '</code>', fNum(v) + (w != null && w !== v ? ' <span class="muted">(was ' + fNum(w) + ', ' + (v > w ? '+' : '\u2212') + fNum(Math.abs(v - w)) + ')</span>' : '')]);
@@ -839,7 +861,7 @@ function asideNode(n) {
 function asideBox(b) {
   var n = N[b.tail], body = '';
   if (b.flags.length) body += '<div>' + b.flags.map(flagMini).join('') + '</div>';
-  body += '<div class="sec" style="margin-top:' + (b.flags.length ? 14 : 0) + 'px"><h3>Table</h3>' + kv([['Rows', fInt(n.nrow)], ['Columns', fInt(n.ncol)], ['Missing cells', fInt(n.n_na)], ['Grouped by', A(n.groups).length ? codeList(n.groups) : null], ['Also known as', A(n.aliases).length ? codeList(n.aliases) : null], ['Class', esc(n.tbl_class || '')]]) + stateFacts(n) + '</div>';
+  body += '<div class="sec" style="margin-top:' + (b.flags.length ? 14 : 0) + 'px"><h3>Table</h3>' + kv([['Rows', fInt(n.nrow)], ['Columns', fInt(n.ncol)], ['Missing cells', NE(n.n_na) ? neHtml(n.n_na) : fInt(n.n_na)], ['Grouped by', A(n.groups).length ? codeList(n.groups) : null], ['Also known as', A(n.aliases).length ? codeList(n.aliases) : null], ['Class', esc(n.tbl_class || '')]]) + stateFacts(n) + '</div>';
   body += '<div class="sec"><h3>How it was built</h3><table class="t"><tr><th>Step</th><th class="num">Rows</th><th class="num">Cols</th><th></th></tr>';
   b.steps.forEach(function (id) {
     var s = N[id], parts = stepParts(s), sv = worst(flagsByNode[id] || []);
@@ -934,7 +956,10 @@ function renderOverview() {
   A(D.areas).forEach(function (a) {
     var fl = flags.filter(function (f) { return f.area === a.id; });
     var off = a.id === 'drift' && !D.drift;
-    var status = off ? 'not compared' : (fl.length ? sevChips(sevCounts(fl), true) : '<span class="sev" style="color:var(--good-ink)"><span class="dot ok">✓</span>nothing flagged</span>');
+    // An area that did not look at everything says so next to its verdict,
+    // and gets no tick for finding nothing.
+    var status = off ? 'not compared' : (fl.length ? sevChips(sevCounts(fl), true) : (a.unexamined ? '<span class="sev">nothing flagged in what was examined</span>' : '<span class="sev" style="color:var(--good-ink)"><span class="dot ok">✓</span>nothing flagged</span>'));
+    if (!off && a.unexamined) status += '<span class="partial">' + esc(a.unexamined) + '</span>';
     h += '<button class="card area' + (off ? ' off' : '') + '"' + (off ? '' : ' data-area="' + a.id + '"') + ' aria-pressed="' + (state.area === a.id) + '" title="' + esc(a.checks) + '"><span class="at">' + esc(a.title) + '</span><span class="ae">' + esc(a.examined || '') + '</span><span class="as">' + status + '</span></button>';
   });
   h += '</div></div>';
@@ -944,7 +969,10 @@ function renderOverview() {
   if (outs.length) {
     h += '<div class="section"><h2>What leaves the pipeline <span class="hint">files written and tables nothing else uses, with the unresolved findings upstream of each</span></h2><div class="card"><table class="t"><tr><th>Output</th><th>Kind</th><th class="num">Rows</th><th class="num">Cols</th><th>Findings upstream</th><th>Where</th></tr>';
     outs.forEach(function (o) {
-      var up = o.high || o.medium ? sevChips({ high: o.high, medium: o.medium, info: 0 }, true) : '<span class="muted">none</span>';
+      // No finding upstream of an output is "none" only when every check
+      // upstream of it was made.
+      var left = o.unchecked ? fInt(o.unchecked) + ' check' + (o.unchecked === 1 ? '' : 's') + ' not made' : '';
+      var up = o.high || o.medium ? sevChips({ high: o.high, medium: o.medium, info: 0 }, true) + (left ? ' <span class="muted">' + left + '</span>' : '') : '<span class="muted">' + (left ? 'none in what was examined · ' + left : 'none') + '</span>';
       h += '<tr class="click" data-sel="node:' + esc(o.node) + '"><td><code title="' + esc(o.label) + '">' + esc(o.label) + '</code></td><td>' + (o.kind === 'file' ? 'file' : 'table') + '</td><td class="num">' + fInt(o.nrow) + '</td><td class="num">' + fInt(o.ncol) + '</td><td>' + up + '</td><td class="mono muted">' + esc(o.where || '') + '</td></tr>';
     });
     h += '</table></div></div>';
@@ -956,9 +984,13 @@ function renderOverview() {
     var unchanged = 0;
     A(D.drift.tables).forEach(function (t) {
       var r0 = A(t.rows)[0], r1 = A(t.rows)[1];
-      if (t.status === 'compared' && r0 === r1 && !A(t.added).length && !A(t.removed).length && !A(t.retyped).length && !t.reordered && !A(t.categories).length && !A(t.missing).length) { unchanged++; return; }
+      // Columns that were not compared: not examined in one of the two runs.
+      var unchecked = A(t.unchecked);
+      if (t.status === 'compared' && r0 === r1 && !A(t.added).length && !A(t.removed).length && !A(t.retyped).length && !t.reordered && !A(t.categories).length && !A(t.missing).length && !unchecked.length) { unchanged++; return; }
       if (t.status !== 'compared') {
-        h += '<tr><td><b>' + esc(t.name) + '</b></td><td colspan="5" class="muted">' + (t.status === 'new' ? 'new in this run' : 'no longer produced') + '</td></tr>';
+        // A table of which nothing could be read is there, and was not compared.
+        var said = t.status === 'new' ? 'new in this run' : (t.status === 'unexamined' ? 'not compared: ' + esc(t.why || 'it could not be read') : 'no longer produced');
+        h += '<tr><td><b>' + esc(t.name) + '</b></td><td colspan="5" class="muted">' + said + '</td></tr>';
         return;
       }
       var cols = [];
@@ -968,12 +1000,23 @@ function renderOverview() {
       if (t.reordered) cols.push('reordered');
       var cats = A(t.categories).map(function (c) { return '<code>' + esc(c.column) + '</code>' + (c.n_appeared ? ' +' + c.n_appeared : '') + (c.n_vanished ? ' −' + c.n_vanished : ''); });
       var miss = A(t.missing).map(function (m) { return '<code>' + esc(m.column) + '</code> ' + fPct(m.from) + ' → ' + fPct(m.to); });
-      h += '<tr class="click" data-sel="node:' + esc(t.node) + '"><td><b>' + esc(t.name) + '</b>' + (t.point !== 'only' ? '<span class="tag">' + (t.point === 'first' ? 'as first assigned' : 'final') + '</span>' : '') + '</td><td class="num">' + fInt(r0) + '</td><td class="num">' + fInt(r1) + (r0 && r1 !== r0 ? ' <span class="muted">(' + (r1 > r0 ? '+' : '') + fPct((r1 - r0) / r0) + ')</span>' : '') + '</td><td>' + (cols.join('; ') || '<span class="muted">same</span>') + '</td><td>' + (cats.join(', ') || '<span class="muted">same</span>') + '</td><td>' + (miss.join(', ') || '<span class="muted">same</span>') + '</td></tr>';
+      // What changed, then what was not compared. "Same" is said only of
+      // columns that were compared.
+      var compared = function (changes) {
+        var same = t.n_common != null && unchecked.length >= t.n_common ? '' : '<span class="muted">' + (unchecked.length ? 'others same' : 'same') + '</span>';
+        var not = unchecked.length ? '<span class="muted">not compared:</span> ' + unchecked.map(function (c) { return '<code>' + esc(c.column) + '</code> <span class="muted">(' + esc(c.why) + ')</span>'; }).join(', ') : '';
+        return [changes.join(', ') || same, not].filter(Boolean).join('; ');
+      };
+      h += '<tr class="click" data-sel="node:' + esc(t.node) + '"><td><b>' + esc(t.name) + '</b>' + (t.point !== 'only' ? '<span class="tag">' + (t.point === 'first' ? 'as first assigned' : 'final') + '</span>' : '') + '</td><td class="num">' + fInt(r0) + '</td><td class="num">' + fInt(r1) + (r0 && r1 !== r0 ? ' <span class="muted">(' + (r1 > r0 ? '+' : '') + fPct((r1 - r0) / r0) + ')</span>' : '') + '</td><td>' + (cols.join('; ') || '<span class="muted">same</span>') + '</td><td>' + compared(cats) + '</td><td>' + compared(miss) + '</td></tr>';
     });
     if (unchanged) h += '<tr><td colspan="6" class="muted">' + unchanged + ' other table state' + (unchanged === 1 ? '' : 's') + ' compared: same rows, columns, categories and missing rates.</td></tr>';
     h += '</table></div>';
     var gone = A(D.drift.resolved);
-    if (gone.length) h += '<details class="fold"><summary>' + gone.length + ' finding' + (gone.length === 1 ? '' : 's') + ' from the earlier run no longer appear' + (gone.length === 1 ? 's' : '') + '</summary><div class="card">' + gone.map(function (f) { return '<div class="gap">' + sevDot(f.severity) + ' ' + rich(f.title) + ' <span class="mono muted">' + esc(f.where || '') + '</span></div>'; }).join('') + '</div></details>';
+    var listed = function (fs) { return '<div class="card">' + fs.map(function (f) { return '<div class="gap">' + sevDot(f.severity) + ' ' + rich(f.title) + ' <span class="mono muted">' + esc(f.where || '') + '</span></div>'; }).join('') + '</div>'; };
+    if (gone.length) h += '<details class="fold"><summary>' + gone.length + ' finding' + (gone.length === 1 ? '' : 's') + ' from the earlier run no longer appear' + (gone.length === 1 ? 's' : '') + '</summary>' + listed(gone) + '</details>';
+    // Not the same as gone: this run did not examine what they are about.
+    var lost = A(D.drift.unconfirmed);
+    if (lost.length) h += '<details class="fold" open><summary>' + lost.length + ' finding' + (lost.length === 1 ? '' : 's') + ' from the earlier run could not be looked for in this run: what ' + (lost.length === 1 ? 'it is' : 'they are') + ' about was not examined</summary>' + listed(lost) + '</details>';
     h += '</div>';
   }
 
@@ -1007,7 +1050,7 @@ function renderTables() {
     var n = N[b.tail], k = { high: 0, medium: 0, info: 0 };
     b.flags.forEach(function (f) { k[f.severity]++; });
     var verbs = b.steps.map(function (id) { return stepParts(N[id]).verb; });
-    h += '<tr class="click" data-sel="box:' + b.id + '"><td><span class="sw" style="background:' + scriptColor(n.script) + '"></span> <b>' + esc(n.name) + '</b>' + (n.version > 1 ? '<span class="tag">v' + n.version + '</span>' : '') + '</td><td class="muted mono">' + esc(verbs.slice(0, 5).join(' → ')) + (verbs.length > 5 ? ' → …' : '') + '</td><td class="num">' + fInt(n.nrow) + '</td><td class="num">' + fInt(n.ncol) + '</td><td class="num">' + fInt(n.n_na) + '</td><td>' +
+    h += '<tr class="click" data-sel="box:' + b.id + '"><td><span class="sw" style="background:' + scriptColor(n.script) + '"></span> <b>' + esc(n.name) + '</b>' + (n.version > 1 ? '<span class="tag">v' + n.version + '</span>' : '') + '</td><td class="muted mono">' + esc(verbs.slice(0, 5).join(' → ')) + (verbs.length > 5 ? ' → …' : '') + '</td><td class="num">' + fInt(n.nrow) + '</td><td class="num">' + fInt(n.ncol) + '</td><td class="num">' + (NE(n.n_na) ? neHtml(n.n_na, true) : fInt(n.n_na)) + '</td><td>' +
       ['high', 'medium', 'info'].filter(function (s) { return k[s]; }).map(function (s) { return '<span class="sev ' + s + '" style="margin-right:8px">' + sevDot(s) + k[s] + '</span>'; }).join('') + '</td><td class="mono muted">' + esc(where(n)) + '</td></tr>';
   });
   h += '</table></div></div>';

@@ -6,6 +6,10 @@
 
 .pl_result <- function(s) {
   began <- .pl_now()
+  # What the readers of files read lazily have met by the end of the run; see
+  # .pl_met_problems(). What they left to be asked through is let go of then.
+  for (id in names(s$probs)) tryCatch(.pl_met_problems(s, id), error = function(e) NULL)
+  s$probs <- list()
   node_ids <- Filter(function(id) !is.null(s$nodes[[id]]),
                      .pl_node_id(seq_len(s$node_seq)))
   nodes <- lapply(node_ids, function(id) {
@@ -41,6 +45,7 @@
   } else {
     list()
   }
+  late <- unlist(mget(as.character(intersect(used, ls(s$late))), envir = s$late))
 
   files <- s$files
   names(files) <- vapply(files, `[[`, character(1L), "id")
@@ -59,6 +64,13 @@
     statements = stmts,
     nodes = nodes,
     columns = columns,
+    # A column that was not in memory when it was first looked at, and was
+    # examined since, has two profiles: the id of the first, to that of the
+    # one that says what is in it.
+    late = late,
+    # The files whose read stopped before there was a table.
+    stopped = s$stopped,
+    dir = s$dir,
     files = files,
     io = s$io,
     notes = s$notes,
@@ -68,7 +80,8 @@
     error = NULL,
     foreign = s$foreign,
     foreign_n = s$foreign_n,
-    displaced = s$displaced
+    displaced = s$displaced,
+    unreadable = s$unreadable
   )
   # Each stage is guarded on its own: a rule that fails must not cost the
   # user the rest of the audit. What a stage warns about is no more the
@@ -94,16 +107,20 @@
     result$drift <- guard("comparison with the earlier run", .pl_drift(result, s$baseline))
   }
   result$flags <- guard("flag rules", .pl_flags(result), list())
+  # The checks that were not made, which is what the rules are silent about.
+  result$unchecked <- guard("the record of what was not examined", .pl_unchecked(result), list())
   if (!is.null(result$drift)) {
-    marked <- guard("comparison of flags", .pl_mark_new(result$flags, s$baseline))
+    marked <- guard("comparison of flags", .pl_mark_new(result, s$baseline))
     if (!is.null(marked)) {
       result$flags <- marked$flags
       result$drift$resolved <- marked$resolved
+      result$drift$unconfirmed <- marked$unconfirmed
     }
     result$drift$flags <- NULL
   }
   result$outputs <- guard("output summary", .pl_outputs(result), list())
   result$examined <- guard("area summary", .pl_examined(result), list())
+  result$unexamined <- guard("area summary", .pl_unexamined_areas(result), list())
   result$coverage <- guard("coverage summary", .pl_coverage(result), list())
   # Putting the result together is part of the run, and of what the audit
   # cost: on a long pipeline it is most of it.
@@ -217,8 +234,13 @@ print.pipeline_audit <- function(x, n = 12L, ...) {
   }
 
   flags <- x$flags
+  # Checks that were not made (.pl_unchecked()): finding nothing is then no
+  # verdict on the pipeline, and gets no tick.
+  n_left <- length(x$unchecked)
   cli::cli_text("")
-  if (!length(flags)) {
+  if (!length(flags) && n_left) {
+    cli::cli_alert_info("No flags raised in what was examined.")
+  } else if (!length(flags)) {
     cli::cli_alert_success("No flags raised.")
   } else {
     sev <- vapply(flags, `[[`, character(1L), "severity")
@@ -245,6 +267,12 @@ print.pipeline_audit <- function(x, n = 12L, ...) {
     cli::cli_alert_warning(
       "Not everything could be checked ({length(gaps)} gap{?s} in coverage): see the report."
     )
+  }
+  if (n_left) {
+    cli::cli_alert_warning(paste(
+      "{n_left} check{?s} {?was/were} not made, because the data {?it is/they are} about",
+      "was not in memory when the audit looked: see {.code $unchecked}."
+    ))
   }
   if (!is.null(x$report)) {
     cli::cli_text("")
@@ -289,11 +317,15 @@ print.pipeline_audit <- function(x, n = 12L, ...) {
     columns = x$columns,
     files = unname(x$files),
     io = x$io,
-    flags = unname(x$flags),
+    # Where a problem was met again is for comparing runs, not for the page.
+    flags = lapply(unname(x$flags), function(f) f[setdiff(names(f), "also_at")]),
     areas = lapply(.pl_areas, function(a) {
       a$examined <- x$examined[[a$id]]
+      # What the area did not look at: said next to its verdict.
+      a$unexamined <- x$unexamined[[a$id]]
       a
     }),
+    unchecked = x$unchecked,
     coverage = x$coverage,
     outputs = x$outputs,
     drift = x$drift,

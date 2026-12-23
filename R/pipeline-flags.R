@@ -34,7 +34,12 @@
        checks = "Errors and warnings raised while the pipeline ran.")
 )
 
-.pl_n <- function(x) format(x, big.mark = ",", scientific = FALSE, trim = TRUE)
+# A count, written out. What stands where a count was not taken is no count,
+# and is never written as one (pipeline-gate.R).
+.pl_n <- function(x) {
+  if (.pl_is_unexamined(x)) .pl_stop_unexamined(x)
+  format(x, big.mark = ",", scientific = FALSE, trim = TRUE)
+}
 
 .pl_pct <- function(x, digits = 1L) {
   if (is.null(x) || is.na(x)) return("?")
@@ -102,16 +107,20 @@
   # for what lies upstream of a table whenever a problem turns up again.
   x$columns <- .pl_keyed(x$columns)
   x$lineage <- .pl_lineage()
+  # The steps at which a problem that was already reported was met again, for
+  # each finding (.pl_rules_columns()).
+  x$again <- new.env(hash = TRUE, parent = emptyenv())
 
   flags <- list()
   add <- function(node, severity, code, area, title, detail = NULL,
-                  columns = NULL, where = NULL) {
+                  columns = NULL, where = NULL, basis = NULL) {
     flags[[length(flags) + 1L]] <<- list(
       node = if (is.null(node)) NULL else node$id,
       table = if (is.null(node)) NULL else .pl_node_title(x, node$id),
       severity = severity, code = code, area = area, title = title,
       detail = detail, columns = columns,
-      where = where %||% (if (is.null(node)) "" else .pl_where(x, node))
+      where = where %||% (if (is.null(node)) "" else .pl_where(x, node)),
+      basis = basis
     )
     invisible(NULL)
   }
@@ -187,6 +196,16 @@
     }
   }
 
+  # A problem in a column is raised once. The steps further down at which it
+  # was met again go with the finding, for the comparison of two runs
+  # (.pl_mark_new()).
+  for (i in seq_along(flags)) {
+    f <- flags[[i]]
+    if (identical(f$basis, "column")) {
+      flags[[i]]$also_at <- x$again[[.pl_env_key(f$node, f$code, f$columns[1L])]]
+    }
+  }
+
   flags <- c(flags, x$drift$flags)
   if (!length(flags)) return(flags)
   # What a finding says is for reading. The names and values it quotes are
@@ -219,25 +238,32 @@
   if (is.null(node) || !is.null(node$nested_in) || isTRUE(node$abandoned)) {
     return(seen)
   }
+  # A finding says what it rests on: what the step did, as worked out from
+  # what it was given (`step`), the table the step left (`table`), or one of
+  # that table's columns (`column`). When a step was given a value that was not
+  # in memory, it is the first kind that could not be looked for (.pl_covers()).
+  resting_on <- function(basis) function(...) add(..., basis = basis)
   d <- node$diag
   if (!is.null(d)) {
+    did <- resting_on("step")
     switch(
       node$class,
-      join      = .pl_rules_join(node, d, add),
-      filter    = .pl_rules_filter(node, d, add),
+      join      = .pl_rules_join(node, d, did),
+      filter    = .pl_rules_filter(node, d, did),
       drop_na   = ,
       distinct  = ,
-      slice     = .pl_rules_rows(node, d, add),
+      slice     = .pl_rules_rows(node, d, did),
       mutate    = ,
-      fill      = .pl_rules_mutate(x, node, d, add),
-      summarise = .pl_rules_summarise(x, node, d, add),
-      bind      = .pl_rules_bind(node, d, add),
-      read      = .pl_rules_read(x, node, d, add),
+      fill      = .pl_rules_mutate(x, node, d, did),
+      summarise = .pl_rules_summarise(x, node, d, did),
+      bind      = .pl_rules_bind(node, d, did),
+      read      = .pl_rules_read(x, node, d, did),
       NULL
     )
   }
-  .pl_rules_step(x, node, add)
-  .pl_rules_columns(x, node, add, seen)
+  left <- resting_on("table")
+  .pl_rules_step(x, node, left)
+  .pl_rules_columns(x, node, resting_on("column"), seen)
 }
 
 
@@ -430,12 +456,22 @@
         columns = vapply(d$na_columns, `[[`, character(1L), "column"))
   } else if (identical(node$class, "distinct")) {
     by <- if (length(d$by)) paste0(" by ", paste(d$by, collapse = ", ")) else ""
-    differ <- d$conflicting %||% d$dropped
-    if (isTRUE(d$keep_all) && !isTRUE(d$sorted) && differ > 0) {
+    kept <- "With `.keep_all = TRUE` the first row of each key survives. Nothing sorted the rows first, so which values are kept depends on the order the data happened to arrive in."
+    compared <- !.pl_is_unexamined(d$conflicting)
+    differ <- if (compared) d$conflicting %||% d$dropped else NULL
+    if (isTRUE(d$keep_all) && !isTRUE(d$sorted) && !compared) {
+      # That rows were dropped by position is known. Whether they differ from
+      # the ones that were kept was not looked at, and is not said.
+      add(node, "medium", "distinct_arbitrary", "keys",
+          sprintf("distinct%s dropped %s row%s, chosen by position", by, .pl_n(d$dropped),
+                  .pl_s(d$dropped)),
+          paste(kept, "Whether the rows that were dropped differ from the ones that were kept was not examined:",
+                paste0(d$conflicting$why, ".")))
+    } else if (isTRUE(d$keep_all) && !isTRUE(d$sorted) && differ > 0) {
       add(node, "medium", "distinct_arbitrary", "keys",
           sprintf("distinct%s dropped %s row%s that %s from the one it kept, chosen by position",
                   by, .pl_n(differ), .pl_s(differ), if (differ == 1) "differs" else "differ"),
-          "With `.keep_all = TRUE` the first row of each key survives. Nothing sorted the rows first, so which values are kept depends on the order the data happened to arrive in.")
+          kept)
     } else {
       add(node, "info", "distinct", "keys",
           sprintf("distinct%s removed %s repeated row%s (%s)", by, .pl_n(d$dropped),
@@ -465,6 +501,9 @@
           sprintf("`%s` lacks its declared key column%s %s", table,
                   .pl_s(length(key$absent)), .pl_cols_text(key$absent)),
           NULL, columns = key$absent)
+    } else if (.pl_is_unexamined(key$valid)) {
+      # Not checked: neither a key that holds nor one that does not.
+      next
     } else if (!isTRUE(key$valid)) {
       why <- c(
         if (isTRUE(key$duplicates > 0)) {
@@ -481,7 +520,7 @@
     }
   }
 
-  if (isTRUE(node$dup_rows > 0)) {
+  if (!.pl_is_unexamined(node$dup_rows) && isTRUE(node$dup_rows > 0)) {
     add(node, "medium", "duplicate_rows", "keys",
         sprintf("`%s` has %s row%s that %s another row exactly (%s)",
                 .pl_node_title(x, node$id), .pl_n(node$dup_rows), .pl_s(node$dup_rows),
@@ -505,7 +544,7 @@
   }
 
   # Missing values that appear at a step with no more specific rule.
-  generic <- node$class %in% c("reshape", "bind", "setop", "untracked", "modify", "select")
+  generic <- node$class %in% .pl_generic_classes
   if (generic && !is.null(node$changes)) {
     up <- Filter(function(r) isTRUE(r$to > r$from), node$changes$nas)
     if (length(up)) {
@@ -545,6 +584,8 @@
   explained <- character()
   for (m in d$modified) {
     tc <- type_of(m$column)
+    # A column that was not compared with what it replaced has no counts.
+    if (.pl_is_unexamined(m$na_new)) next
     if (isTRUE(m$na_new > 0)) {
       lost <- if (length(m$lost)) {
         paste0(" Values lost include ", .pl_quote_vals(m$lost),
@@ -575,6 +616,9 @@
   for (tc in types) {
     before <- if (is.null(parent)) NULL else prof(parent, tc$column)
     after <- prof(node, tc$column)
+    # Of a column that was not examined nothing is known but its type.
+    if (.pl_is_unexamined(before)) before <- NULL
+    if (.pl_is_unexamined(after)) after <- NULL
     seen <- Filter(function(m) identical(m$column, tc$column), d$modified)
     # as.numeric() on a factor returns the position of each level. The step
     # compared the two columns when it could; otherwise the range has to do.
@@ -628,6 +672,7 @@
   for (col in d$keys) {
     k <- match(col, node$col_names)
     p <- if (is.na(k)) NULL else x$columns[[node$cols[[k]]]]
+    if (.pl_is_unexamined(p)) next
     if (isTRUE(p$n_variant_groups > 0)) {
       ex <- if (length(p$variants)) paste0(" For example ", .pl_quote_vals(p$variants[[1L]]$values), ".") else ""
       add(node, "medium", "split_groups", "values",
@@ -682,15 +727,26 @@
                }, " rounded when stored as doubles. Read the column as text."),
         columns = z$column)
   }
-  if (isTRUE(d$problems > 0)) {
+  unfit <- "Some cells did not fit the column type and were set to NA. Inspect them with readr::problems()."
+  if (.pl_is_unexamined(d$problems)) {
+    # A file read lazily: the reader was asked what it has met, which is no
+    # count of what the file holds. None met is not said to be none.
+    if (isTRUE(d$met_problems > 0)) {
+      add(node, "high", "parse_problems", "types",
+          sprintf("%s reported at least %s parsing problem%s", what, .pl_n(d$met_problems),
+                  .pl_s(d$met_problems)),
+          paste(unfit, "The file was read lazily: these are the problems the reader met in what the pipeline read, and what nothing read may hold more."))
+    }
+  } else if (isTRUE(d$problems > 0)) {
     add(node, "high", "parse_problems", "types",
         sprintf("%s reported %s parsing problem%s", what, .pl_n(d$problems), .pl_s(d$problems)),
-        "Some cells did not fit the column type and were set to NA. Inspect them with readr::problems().")
+        unfit)
   }
   if (identical(d$types_declared, FALSE)) {
     flagged <- vapply(d$lost_zeros, `[[`, character(1L), "column")
-    kinds <- vapply(node$cols, function(id) x$columns[[id]]$kind %||% "", character(1L))
-    ids <- node$col_names[kinds == "num" &
+    # The type of a column is known whether or not it was read.
+    numbers <- vapply(node$cols, function(id) .pl_numeric_column(x$columns[[id]]), logical(1L))
+    ids <- node$col_names[numbers &
                             grepl(.pl_id_like, tolower(.pl_valid_text(node$col_names)), perl = TRUE)]
     ids <- setdiff(ids, flagged)
     add(node, "info", "types_guessed", "types",
@@ -706,6 +762,11 @@
 
 
 # ---- Column quality ---------------------------------------------------------
+
+# The finding each kind of problem is raised as, where its name is another.
+.pl_finding_of <- list(variants = "category_variants", inexact = "inexact_number",
+                       sentinel_max = "sentinel", sentinel_min = "sentinel",
+                       future = "future_date", ancient = "ancient_date")
 
 # Raised where a problem first appears, not at every later step that merely
 # carries the same column along.
@@ -759,14 +820,27 @@
   for (j in seq_along(node$cols)) {
     p <- x$columns[[node$cols[[j]]]]
     col <- legible[[j]]
-    if (is.null(p)) next
+    # Nothing is said of a column that was not examined: see .pl_unchecked().
+    if (is.null(p) || .pl_is_unexamined(p)) next
+    # TRUE when one of the tables `at` that reported this problem lies above
+    # this one. It is then not said again, but noted as seen here too.
+    known <- function(code, at) {
+      from <- at[at %in% upstream]
+      if (length(from) && !is.null(x$again)) {
+        code <- .pl_finding_of[[code]] %||% code
+        for (key in .pl_env_key(from, code, col)) {
+          x$again[[key]] <- c(x$again[[key]], node$id)
+        }
+      }
+      length(from) > 0L
+    }
     # TRUE the first time this problem shows up in this column's lineage.
     once <- function(code) {
       if (twins) {
         key <- paste(code, called[[j]], sep = "\r")
         if (length(seen[[key]])) {
           if (is.null(upstream)) upstream <<- .pl_upstream(x, node$id)
-          if (any(seen[[key]] %in% upstream)) return(FALSE)
+          if (known(code, seen[[key]])) return(FALSE)
         }
         seen[[key]] <<- c(seen[[key]], node$id)
         return(TRUE)
@@ -782,7 +856,7 @@
         return(TRUE)
       }
       if (is.null(upstream)) upstream <<- .pl_upstream(x, node$id)
-      if (any(seen[[i]] %in% upstream)) return(FALSE)
+      if (known(code, seen[[i]])) return(FALSE)
       seen[[i]] <<- c(seen[[i]], node$id)
       TRUE
     }
@@ -953,9 +1027,12 @@
   seen
 }
 
-# The tables a table was made from: its inputs, and whatever wrote the file it
-# was read from.
-.pl_inputs <- function(x, id) c(x$nodes[[id]]$parents, x$via_file[[id]])
+# The tables a table was made from: its inputs, the steps that handed one of
+# these on as it was, and whatever wrote the file it was read from.
+.pl_inputs <- function(x, id) {
+  node <- x$nodes[[id]]
+  c(node$parents, node$via, x$via_file[[id]])
+}
 
 # Everything upstream of a table, nearest first: its inputs, then theirs, each
 # table once, in the order it is first come to.
@@ -1069,6 +1146,8 @@
 
 # ---- Files and code ---------------------------------------------------------
 
+# What is found out about the files of a run rests on their paths, and is not
+# known of a run that could not read one of them (.pl_mark_new()).
 .pl_rules_files <- function(x, add) {
   written <- list()
   for (io in x$io) written <- .pl_rule_write(x, io, add, written)
@@ -1076,11 +1155,13 @@
     if (identical(f$kind, "file") && grepl("^(/|~|[A-Za-z]:[\\\\/])", f$display)) f$display
   })))
   if (length(paths)) {
+    # A finding about the run as a whole.
     add(NULL, "info", "absolute_paths", "repro",
         sprintf("%d file%s addressed by an absolute path", length(paths),
                 if (length(paths) == 1L) " is" else "s are"),
         paste0("For example ", .pl_quote_vals(utils::head(paths, 2L)),
-               ". The script only runs where that exact folder exists."))
+               ". The script only runs where that exact folder exists."),
+        basis = "paths")
   }
   invisible(NULL)
 }
@@ -1102,7 +1183,7 @@
         } else {
           "The original contents are gone: the pipeline can no longer be re-run from the same raw data."
         },
-        where = where)
+        where = where, basis = "paths")
   } else if (!is.null(written[[io$file]]) && !isTRUE(io$append)) {
     add(node, "medium", "written_twice", "files",
         sprintf("`%s` is written twice in one run", f$display),
@@ -1111,7 +1192,7 @@
         } else {
           "Only the second version survives."
         },
-        where = where)
+        where = where, basis = "paths")
   }
   written[[io$file]] <- where
   written
@@ -1192,15 +1273,19 @@
         vapply(loops, function(st) .pl_stmt_where(x, st), character(1L)))
   }
   joins <- Filter(function(n) {
+    # A join whose keys were not in memory is listed with what was not
+    # examined, below.
     identical(n$class, "join") && is.null(n$diag$relation) &&
-      !identical(n$diag$type, "cross_join")
+      !identical(n$diag$type, "cross_join") && is.null(n$diag$unexamined) && !length(n$away)
   }, visible)
   if (length(joins)) {
     add("join", sprintf("%d join%s could not be checked for match rates (no plain equality keys).",
                         length(joins), .pl_s(length(joins))),
         vapply(joins, at, character(1L)))
   }
-  conds <- Filter(function(n) !is.null(n$diag$na_unchecked), visible)
+  conds <- Filter(function(n) {
+    !is.null(n$diag$na_unchecked) && is.null(n$diag$unexamined) && !length(n$away)
+  }, visible)
   if (length(conds)) {
     # A bare name is a function the condition calls; anything else is spelled out.
     why <- function(r) if (grepl("^[[:alnum:]._]+$", r)) paste0(r, "()") else r
@@ -1212,12 +1297,37 @@
   }
   profiles <- .pl_keyed(x$columns)
   sampled <- Filter(function(n) {
-    any(vapply(n$cols, function(id) isTRUE(profiles[[id]]$approx), logical(1L)))
+    any(vapply(n$cols, function(id) {
+      p <- profiles[[id]]
+      !.pl_is_unexamined(p) && isTRUE(p$approx)
+    }, logical(1L)))
   }, visible)
   if (length(sampled)) {
     add("sampled",
         sprintf("%d table state%s too large to read every value of. Quartiles, distinct counts and the checks on text values come from an evenly spaced sample of rows, and the counts they give are estimates. Row counts, missing values, ranges and totals are exact.",
                 length(sampled), if (length(sampled) == 1L) " is" else "s are"))
+  }
+  # A table that was not followed is listed on its own, below.
+  left <- Filter(function(u) !identical(u$kind, "table"), x$unchecked)
+  if (length(left)) {
+    add("not_examined",
+        sprintf("%d check%s not made, because what %s is about was not in memory when the audit looked. A reader that parses lazily (readr with `lazy = TRUE`, vroom) hands back columns whose values are worked out when something first reads them, and arrow converts its columns in the same way. The audit reads a column only once the pipeline has brought it into memory: reading it sooner would do work the script may never do, and raise the reader's warnings in the script's place. Nothing is known of what was not examined, and nothing is reported of it as fine. To have everything examined, read into memory: `lazy = FALSE` (readr), `altrep = FALSE` (vroom), `options(arrow.use_altrep = FALSE)` (arrow).",
+                length(left), if (length(left) == 1L) " was" else "s were",
+                if (length(left) == 1L) "it" else "each"),
+        vapply(left, function(u) {
+          cols <- if (length(u$columns)) paste0(" (", .pl_cols_text(u$columns), ")") else ""
+          trimws(sprintf("%s  `%s`: %s%s", u$where %||% "", u$table, u$what, cols))
+        }, character(1L)))
+  }
+  if (length(x$unreadable)) {
+    add("unreadable",
+        sprintf("%d table%s could not be looked at: the names or other attributes of the table were not in memory, so that not even its columns could be told apart. Nothing of such a table is read, and it is not followed: what was done to it, and what was made of it, is not in this report, and a table made from it is shown as one that comes from nowhere.",
+                length(x$unreadable), .pl_s(length(x$unreadable))),
+        unique(vapply(x$unreadable, function(e) {
+          trimws(sprintf("%s  %s: a table of %s column%s",
+                         .pl_stmt_where(x, x$statements[[e$stmt %||% ""]]), e$what,
+                         .pl_n(e$ncol), .pl_s(e$ncol)))
+        }, character(1L))))
   }
   if (length(x$foreign)) {
     n <- x$foreign_n %||% length(x$foreign)
@@ -1268,13 +1378,19 @@
   }
   sev <- vapply(x$flags, `[[`, character(1L), "severity")
   names(sev) <- vapply(x$flags, `[[`, character(1L), "id")
+  # Where a check was not made (.pl_unchecked()): no finding upstream of an
+  # output is then no finding in what was examined, and is counted as that.
+  not_made <- vapply(x$unchecked, function(u) u$node %||% "", character(1L))
+  # A table that was not followed has no place in any lineage, and may be
+  # upstream of anything: it counts against every output.
+  adrift <- sum(!nzchar(not_made))
   describe <- function(kind, label, node, where) {
     lineage <- c(node$id, .pl_ancestors(x, node$id))
     ids <- unique(unlist(by_node[lineage], use.names = FALSE))
     list(kind = kind, label = label, node = node$id, where = where,
          nrow = node$nrow, ncol = node$ncol,
          high = sum(sev[ids] == "high"), medium = sum(sev[ids] == "medium"),
-         flags = ids)
+         flags = ids, unchecked = sum(not_made %in% lineage) + adrift)
   }
   out <- list()
   written <- character()
@@ -1305,7 +1421,12 @@
   n_class <- function(cls) sum(vapply(visible, function(n) n$class %in% cls, logical(1L)))
   kinds <- vapply(x$columns, function(p) p$kind %||% "other", character(1L))
   n_io <- function(type) sum(vapply(x$io, function(e) identical(e$type, type), logical(1L)))
-  n_keys <- sum(vapply(visible, function(n) (!is.null(n$key)) + length(n$more_keys), numeric(1L)))
+  # A declared key whose columns were not in memory was not checked.
+  n_keys <- sum(vapply(visible, function(n) {
+    sum(vapply(c(list(n$key), unname(n$more_keys)), function(key) {
+      !is.null(key) && !.pl_is_unexamined(key$valid)
+    }, logical(1L)))
+  }, numeric(1L)))
   entry <- n_class(c("read", "source", "collect"))
   plural <- function(n, word) sprintf("%s %s%s", .pl_n(n), word, .pl_s(n))
   list(
@@ -1319,9 +1440,266 @@
     values = sprintf("%s text, %s numeric, %s date columns", .pl_n(sum(kinds == "chr")),
                      .pl_n(sum(kinds == "num")), .pl_n(sum(kinds == "date"))),
     files = sprintf("%s read, %s written", .pl_n(n_io("read")), .pl_n(n_io("write"))),
+    # A table of which nothing could be read was not compared.
     drift = if (is.null(x$drift)) "no earlier run supplied" else
-      sprintf("%s compared with %s", plural(length(x$drift$tables), "table"), x$drift$against),
+      sprintf("%s compared with %s",
+              plural(sum(vapply(x$drift$tables, function(t) !identical(t$status, "unexamined"),
+                                logical(1L))), "table"), x$drift$against),
     repro = plural(length(x$statements), "statement"),
     run = plural(length(x$statements), "statement")
   )
+}
+
+
+# ---- What was not examined --------------------------------------------------
+
+# Every check that was not made because what it is about was not in memory
+# when the audit looked (pipeline-gate.R), read off the markers the tracer
+# left where a value was not taken. One record for each step and kind of
+# check: the table, what was not checked, why, and the columns it is about.
+#
+# The rules say nothing of what was not examined. These records are what says
+# it: in the list of what the audit could not see, next to each area of the
+# report, and when two runs are compared, where a finding one run lacks is
+# only gone, or new, if that run looked.
+.pl_unchecked <- function(x) {
+  out <- list()
+  add <- function(node, kind, areas, what, why, columns = NULL, paths = NULL) {
+    out[[length(out) + 1L]] <<- list(
+      node = node$id, table = .pl_valid_text(.pl_node_title(x, node$id)),
+      where = .pl_where(x, node), kind = kind, area = areas[[1L]], areas = areas,
+      what = what, why = why,
+      columns = if (length(columns)) .pl_valid_text(columns),
+      # TRUE when it is the path of a file that was not read: what is said of
+      # the files of a run was then not looked at for all of them.
+      paths = paths
+    )
+    invisible(NULL)
+  }
+  why_of <- function(marker) .subset2(marker, "why") %||% ""
+  profiles <- .pl_keyed(x$columns)
+  # Every record names its table, which is looked for among a step's children.
+  x$children <- .pl_children(x)
+  for (node in x$nodes) {
+    if (!is.null(node$nested_in) || isTRUE(node$abandoned)) next
+    left <- vapply(node$cols, function(id) .pl_is_unexamined(profiles[[id]]), logical(1L))
+    if (any(left)) {
+      called <- node$col_names %||% character(length(node$cols))
+      nameless <- is.na(called) | !nzchar(called)
+      called[nameless] <- paste("column", which(nameless))
+      add(node, "columns", c("missing", "values", "types", "keys"),
+          if (sum(left) == 1L) "the values of the column" else "the values of the columns",
+          why_of(profiles[[node$cols[[which(left)[[1L]]]]]]), called[left])
+    }
+    if (.pl_is_unexamined(node$dup_rows)) {
+      add(node, "rows", "keys", "repeated rows", why_of(node$dup_rows))
+    }
+    for (key in c(list(node$key), unname(node$more_keys))) {
+      if (!is.null(key) && .pl_is_unexamined(key$valid)) {
+        add(node, "key", "keys", "the declared key", why_of(key$valid), key$columns)
+      }
+    }
+    # A value the step was given, or names, that was not in memory: whatever
+    # the audit works out from what a step was told is then not worked out
+    # in full, whichever check that is.
+    if (length(node$away)) {
+      # The name of an argument or a variable, or a few words for what has
+      # none.
+      given <- unique(gsub("`", "", .pl_valid_text(node$away), fixed = TRUE))
+      given <- paste(ifelse(grepl(" ", given, fixed = TRUE), given, paste0("`", given, "`")),
+                     collapse = ", ")
+      add(node, "given", .pl_class_areas[[node$class]] %||% "values",
+          sprintf("what %s() did, as far as that depends on %s", node$op, given),
+          sprintf("%s %s not in memory when the audit looked", given,
+                  if (length(node$away) == 1L) "was" else "were"),
+          paths = if (isTRUE(node$path_away)) TRUE)
+    }
+    if (length(node$wrote_away)) {
+      add(node, "given", "files",
+          sprintf("where %s wrote the table", paste0(node$wrote_away, "()", collapse = ", ")),
+          "the path was given by a value that was not in memory when the audit looked",
+          paths = TRUE)
+    }
+    if (node$class %in% .pl_generic_classes && length(node$changes$nas_left)) {
+      add(node, "changes", "missing", "missing values that appeared at the step",
+          sprintf("%s %s not examined both before and after the step",
+                  .pl_cols_text(.pl_valid_text(node$changes$nas_left)),
+                  if (length(node$changes$nas_left) == 1L) "was" else "were"),
+          node$changes$nas_left)
+    }
+    d <- node$diag
+    if (is.null(d)) next
+    if (identical(node$class, "join") && length(d$unexamined)) {
+      add(node, "join", "joins", "the matches and the keys of the join", d$why, d$unexamined)
+    }
+    if (identical(node$class, "filter") && length(d$unexamined)) {
+      add(node, "filter", "missing", "rows dropped because the condition was missing",
+          d$na_unchecked, d$unexamined)
+    }
+    if (.pl_is_unexamined(d$conflicting)) {
+      add(node, "distinct", "keys", "rows that differ from the one that was kept",
+          why_of(d$conflicting))
+    }
+    if (length(d$na_unexamined)) {
+      add(node, "drop_na", "missing", "which columns the missing values were in",
+          .pl_why_cols(d$na_unexamined), d$na_unexamined)
+    }
+    edits <- Filter(function(m) .pl_is_unexamined(m$na_new), d$modified)
+    if (length(edits)) {
+      add(node, "edit", c("types", "missing"), "values changed or lost by the step",
+          why_of(edits[[1L]]$na_new), vapply(edits, `[[`, character(1L), "column"))
+    }
+    if (length(d$rm_unexamined)) {
+      add(node, "na_rm", "missing", "missing values skipped with `na.rm = TRUE`",
+          .pl_why_cols(d$rm_unexamined), d$rm_unexamined)
+    }
+    if (.pl_is_unexamined(d$problems)) {
+      add(node, "problems", "types",
+          if (isTRUE(d$met_problems > 0)) {
+            "parsing problems in what nothing read"
+          } else {
+            "parsing problems"
+          }, why_of(d$problems))
+    }
+  }
+  # A table of which nothing could be read (.pl_followable()) is no node: it
+  # was not followed. Whatever was done to it or made of it went unseen, in
+  # every area that looks at tables.
+  for (e in x$unreadable) {
+    out[[length(out) + 1L]] <- list(
+      node = NULL, table = .pl_valid_text(e$name %||% gsub("`", "", e$what, fixed = TRUE)),
+      where = .pl_stmt_where(x, x$statements[[e$stmt %||% ""]]), kind = "table",
+      area = "keys",
+      areas = c("joins", "keys", "rows", "missing", "types", "values", "files", "repro"),
+      what = sprintf("the table and what was made of it (%s column%s)", .pl_n(e$ncol),
+                     .pl_s(e$ncol)),
+      why = "its names or other attributes were not in memory when the audit looked",
+      # A table that was not followed may have been written anywhere.
+      columns = NULL, paths = TRUE, named = !is.null(e$name)
+    )
+  }
+  out
+}
+
+# The steps that have no rule of their own for missing values that appear:
+# what they did to each column is read off its counts before and after.
+.pl_generic_classes <- c("reshape", "bind", "setop", "untracked", "modify", "select")
+
+# The areas of the report a step's own checks belong to, by its class.
+.pl_class_areas <- list(
+  join = "joins", filter = c("rows", "missing"), slice = "rows",
+  distinct = c("rows", "keys"), drop_na = c("rows", "missing"),
+  mutate = c("types", "missing"), fill = c("types", "missing"), summarise = "missing",
+  bind = "types", read = c("types", "files"), write = "files"
+)
+
+# The check each finding comes from, by the finding's code, in the words the
+# records of .pl_unchecked() use. A code that is not listed comes from a check
+# that is always made: it rests on names, types or numbers of rows.
+.pl_check_of <- list(
+  join_float_key = "join", join_key_type = "join", join_na_keys = "join",
+  join_recoverable = "join", join_many_to_many = "join", join_row_growth = "join",
+  join_no_match = "join", join_unmatched = "join", join_rows_lost = "join",
+  filter_na = "filter", drop_na = "drop_na",
+  distinct = "distinct", distinct_arbitrary = "distinct",
+  coercion_na = "edit", na_introduced = "edit", na_filled = "edit",
+  # Said of a changed type when nothing worse was found.
+  factor_codes = "edit", type_changed = "edit",
+  na_rm = "na_rm", missing_rose = "changes", parse_problems = "problems",
+  key_invalid = "key", duplicate_rows = "rows",
+  summary_na = "columns", na_group = "columns", split_groups = "columns",
+  all_missing = "columns", constant = "columns", category_variants = "columns",
+  padded = "columns", na_words = "columns", empty_strings = "columns",
+  text_number = "columns", text_date = "columns", near_unique = "columns",
+  inexact_number = "columns", infinite = "columns", nan = "columns",
+  sentinel = "columns", negatives = "columns", future_date = "columns",
+  ancient_date = "columns"
+)
+
+# The checks that look at each column on its own: a finding is then about its
+# column. The others look at a step once, and the columns are a detail of what
+# they find.
+.pl_by_column <- c("columns", "edit", "na_rm")
+
+# TRUE when the check that raises finding `f` is the one the record `u` says
+# was not made, both being about the same step.
+.pl_covers <- function(u, f) {
+  # Of a table that was not followed nothing was checked. It has no step, and
+  # is known by its name.
+  if (identical(u$kind, "table")) return(identical(.pl_unversioned(u$table), .pl_unversioned(f$table)))
+  # Of a step that was given a value that was not in memory, nothing that
+  # rests on what the step did.
+  if (identical(u$kind, "given")) return(!isTRUE(f$basis %in% c("table", "column")))
+  if (!identical(u$kind, .pl_check_of[[f$code]])) return(FALSE)
+  !u$kind %in% .pl_by_column || any(unlist(f$columns) %in% u$columns)
+}
+
+# What each area of the report did not look at, in a few words, for the areas
+# that left something out: said next to the area's verdict, so that an area
+# with nothing flagged is not taken for one in which everything was examined.
+.pl_unexamined_areas <- function(x) {
+  left <- x$unchecked
+  count <- function(area, kind) {
+    sum(vapply(left, function(u) identical(u$kind, kind) && area %in% u$areas, logical(1L)))
+  }
+  say <- function(n, one, many) {
+    if (n) sprintf("%s %s not examined", .pl_n(n), if (n == 1L) one else many)
+  }
+  # A column carried along from step to step is one column.
+  columns <- function(area) {
+    ids <- unique(unlist(lapply(left, function(u) {
+      if (!identical(u$kind, "columns") || !area %in% u$areas) return(NULL)
+      node <- x$nodes[[u$node]]
+      node$cols[vapply(node$cols, function(id) .pl_is_unexamined(x$columns[[id]]), logical(1L))]
+    })))
+    say(length(ids), "column", "columns")
+  }
+  # A step given a value that was not in memory, and a table that was not
+  # followed, in every area they belong to.
+  apart <- function(area) {
+    n <- count(area, "given")
+    c(if (n) sprintf("%s step%s not checked in full, given a value that was not in memory",
+                     .pl_n(n), .pl_s(n)),
+      say(count(area, "table"), "table", "tables"))
+  }
+  n_drift <- length(unique(unlist(lapply(x$drift$tables, function(t) {
+    if (!length(t$unchecked)) return(NULL)
+    paste(t$name, vapply(t$unchecked, `[[`, character(1L), "column"), sep = "\r")
+  }))))
+  n_lost <- length(x$drift$unconfirmed)
+  n_away <- sum(vapply(x$drift$tables, function(t) identical(t$status, "unexamined"), logical(1L)))
+  # A path that was not read: what is said of where the files of a run are.
+  n_paths <- sum(vapply(left, function(u) isTRUE(u$paths) && !identical(u$kind, "table"),
+                        logical(1L)))
+  parts <- list(
+    joins = c(say(count("joins", "join"), "join", "joins"), apart("joins")),
+    rows = apart("rows"),
+    files = apart("files"),
+    repro = c(if (n_paths) sprintf("%s file path%s not read", .pl_n(n_paths), .pl_s(n_paths)),
+              say(count("repro", "table"), "table", "tables")),
+    keys = c(say(count("keys", "key"), "declared key", "declared keys"),
+             say(count("keys", "rows"), "table's repeated rows", "tables' repeated rows"),
+             say(count("keys", "distinct"), "distinct()", "distinct() steps"),
+             columns("keys"), apart("keys")),
+    missing = c(columns("missing"),
+                say(count("missing", "filter"), "filter's condition", "filters' conditions"),
+                say(count("missing", "edit"), "column edit", "column edits"),
+                say(count("missing", "na_rm") + count("missing", "drop_na"),
+                    "step that skips missing values", "steps that skip missing values"),
+                say(count("missing", "changes"), "step's new missing values",
+                    "steps' new missing values"),
+                apart("missing")),
+    types = c(columns("types"),
+              say(count("types", "edit"), "column edit", "column edits"),
+              say(count("types", "problems"), "file's parsing problems",
+                  "files' parsing problems"),
+              apart("types")),
+    values = c(columns("values"), apart("values")),
+    drift = c(if (n_drift) sprintf("%s column%s not compared", .pl_n(n_drift), .pl_s(n_drift)),
+              if (n_away) sprintf("%s table%s not compared", .pl_n(n_away), .pl_s(n_away)),
+              if (n_lost) sprintf("%s earlier finding%s could not be looked for", .pl_n(n_lost),
+                                  .pl_s(n_lost)))
+  )
+  parts <- lapply(parts, function(p) if (length(p)) paste(p, collapse = ", "))
+  parts[!vapply(parts, is.null, logical(1L))]
 }

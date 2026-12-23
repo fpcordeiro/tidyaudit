@@ -41,6 +41,29 @@
 #' the audit's `coverage` lists it as not checked. The tables your code
 #' produces are inspected much as printing them would inspect them.
 #'
+#' One kind of data is not inspected: values that are not in memory.
+#' `readr::read_csv(lazy = TRUE)` and `vroom::vroom()` return columns that
+#' are parsed when your code first reads them, and warn then, once, about
+#' values that do not parse. arrow converts its columns in the same way. The
+#' audit reads a column only once it is in memory, so that it neither does
+#' work your script may never do nor raises a reader's warning in the
+#' script's place. Of a column that is not in memory it records the type and
+#' nothing else. Whatever needs such a column (the missing cells and the
+#' repeated rows of its table, a declared key, a join's match rates, the
+#' cells a step changed, the comparison with an earlier run) is reported as
+#' not examined, never as a number, as none or as fine. A step is recorded as
+#' it was when it ran: a column that comes into memory later is examined in
+#' the steps that follow, and the earlier ones are left as they were. The
+#' same goes for anything else a step is given: the keys of a join or an
+#' option handed over as a vector that is not in memory, or a variable a
+#' condition names, are not read, and what the step did is reported as not
+#' checked as far as it depends on them. A table whose names or other
+#' attributes are not in memory is not followed at all. The
+#' audit's `coverage` lists what was not examined, and `unchecked` holds one
+#' record for each check that was not made. To have everything examined, read
+#' into memory: `lazy = FALSE` (readr's default), `altrep = FALSE` (vroom),
+#' `options(arrow.use_altrep = FALSE)` (arrow).
+#'
 #' Data frames are followed by object identity, so pipes, nested calls, helper
 #' functions and loops are all traced. Changes made outside the tracked
 #' functions (`df$x <- ...`, base R, other packages) are picked up at the end
@@ -92,7 +115,18 @@
 #' @param baseline Optional audit of an earlier run of the same pipeline: the
 #'   object returned then, or the path of one saved with [saveRDS()]. Tables
 #'   are compared by name with that run, and changes in columns, types, row
-#'   counts, categories and missing values are flagged.
+#'   counts, categories and missing values are flagged. Findings are compared
+#'   step by step: one is marked as new if the earlier run made the same check
+#'   at the same step and found nothing, or had no such step, and as not
+#'   checked before if the earlier run could not make the check. A finding of
+#'   the earlier run that this one lacks is listed in the same way: as one that
+#'   no longer appears, or as one that could not be looked for. A step is known
+#'   by the table it makes and by its call, and in a loop over files by the
+#'   file. If the script was edited in between, it is known by what is still
+#'   the same of these: a file read with another function is the same step, and
+#'   a table that was only given another name is the same table. Two files are
+#'   the same if they are in the same place, or in the same place as seen from
+#'   the directory the run began in.
 #' @param messages Logical. If `TRUE`, the audit reports as the code runs:
 #'   after each statement it prints one line for every join and every filter,
 #'   and one for anything else that raised a finding of high or medium
@@ -106,7 +140,10 @@
 #' @returns A `pipeline_audit` object, invisibly. Print it for a summary, or
 #'   pass it to [audit_export()] to write the HTML report again. Its `flags`
 #'   say what deserves a look; its `coverage` says what could not be checked,
-#'   so an audit without flags is not proof that nothing is wrong. When the
+#'   so an audit without flags is not proof that nothing is wrong. A value
+#'   that was not taken because the data was not in memory is held as a
+#'   marker of class `pl_unexamined` that says why, and that is an error to
+#'   reckon with: it is never `0`, `NA` or `NULL`. When the
 #'   run stops with an error, the error surfaces as usual and the audit of
 #'   everything up to that point is kept: [audit_last()] returns it, with
 #'   `failed` set to `TRUE` and `error` saying where it stopped.
@@ -513,7 +550,7 @@ audit_last <- function() .pl$last
   # Data frames that already exist are inputs to explain only if used.
   for (nm in .pl_env_names(env)) {
     val <- get0(nm, envir = env, inherits = FALSE)
-    if (is.data.frame(val)) s$seen[[nm]] <- rlang::obj_address(val)
+    if (.pl_is_df(val)) s$seen[[nm]] <- rlang::obj_address(val)
   }
   .pl$session <- s
   tryCatch(.pl_install_shims(), error = function(e) {

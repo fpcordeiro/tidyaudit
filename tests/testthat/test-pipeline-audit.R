@@ -5977,6 +5977,42 @@ test_that("a filter's missing-value check is on record however the condition nam
   }
 })
 
+test_that("a problem met where a table was handed on as it was is not raised again after that", {
+  skip_if_not_installed("readr")
+  skip_if_not_installed("tidyr")
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  run <- function(step, lazy) {
+    pl_in_dir(dir, pl_run(c(
+      sprintf("d <- readr::read_csv(I('id,txt\\n1,a\\n2,n/a\\n3,c\\n'), col_types = 'ic', lazy = %s)", lazy),
+      "early <- dplyr::mutate(d, txt = toupper(txt))", step,
+      "last <- dplyr::arrange(same, id)", "saveRDS(last, 'last.rds')"
+    )))
+  }
+  raised <- function(audit) Filter(function(f) f$code == "na_words", audit$flags)
+  # Nothing is missing, so `same` is the very table `d`, whose text was not in
+  # memory before.
+  for (step in list("same <- tidyr::replace_na(d, list(txt = 'none'))",
+                    c("n <- dplyr::n_distinct(d$txt)", "same <- dplyr::ungroup(d)"))) {
+    lazy <- run(step, TRUE)
+    said <- raised(lazy)
+    expect_identical(vapply(said, function(f) f$table, character(1L)), c("early", "same"))
+    expect_identical(said[[2L]]$also_at, tail(names(lazy$nodes), 1L))
+    # It is still upstream of what was made from the table since, and only of
+    # that.
+    left <- lapply(lazy$outputs, `[[`, "flags")
+    names(left) <- vapply(lazy$outputs, `[[`, character(1L), "label")
+    expect_identical(left$last.rds, said[[2L]]$id)
+    expect_identical(left$early, said[[1L]]$id)
+    # Read into memory, `d` is where it is raised, and nothing is on record of
+    # a table that was handed on.
+    eager <- run(step, FALSE)
+    expect_identical(lazy$nodes[[4L]]$via, "n3")
+    expect_identical(vapply(raised(eager), function(f) f$table, character(1L)), "d")
+    expect_false(any(vapply(eager$nodes, function(n) "via" %in% names(n), logical(1L))))
+  }
+})
+
 test_that("a finding is the same finding when one run could not say which columns it is about", {
   skip_if_not_installed("readr")
   skip_if_not_installed("tidyr")

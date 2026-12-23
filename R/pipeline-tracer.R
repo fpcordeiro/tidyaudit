@@ -42,6 +42,9 @@
   # number: see .pl_stamp().
   s$stamps     <- new.env(hash = TRUE, parent = emptyenv())
   s$stamp_seq  <- 0L
+  # By the step that made a table, the steps that handed it on as it was when
+  # more of it was in memory.
+  s$handed_on  <- list()
   s$consumed   <- new.env(hash = TRUE, parent = emptyenv())
   s$bound      <- list()
   s$versions   <- list()
@@ -1462,6 +1465,7 @@
   )
   if (length(parents)) {
     node$changes <- .pl_changes(s, s$nodes[[parents[[1L]]]], node)
+    node$via <- unique(unlist(s$handed_on[parents], use.names = FALSE))
   }
   # Tables that enter the pipeline are checked once for repeated rows, which
   # takes every value of every column: only when all of them are in memory.
@@ -1480,7 +1484,14 @@
 
   # A verb that returns its input untouched must not take over the input's
   # registration, or later uses of the variable would link to the wrong node.
-  if (is.null(.pl_find(s, fp))) assign(fp$addr, id, envir = s$addr)
+  # If more of the table was in memory by now, what is on record of that here
+  # is noted for the steps that are given the table from now on.
+  first <- .pl_find(s, fp)
+  if (is.null(first)) {
+    assign(fp$addr, id, envir = s$addr)
+  } else if (!identical(node$cols, s$nodes[[first]]$cols)) {
+    s$handed_on[[first]] <- c(s$handed_on[[first]], id)
+  }
   s$nodes[[id]] <- node
   for (a in unique(fp$col_addr)) {
     assign(a, c(s$cols[[a]], id), envir = s$cols)

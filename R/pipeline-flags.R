@@ -1027,9 +1027,12 @@
   seen
 }
 
-# The tables a table was made from: its inputs, and whatever wrote the file it
-# was read from.
-.pl_inputs <- function(x, id) c(x$nodes[[id]]$parents, x$via_file[[id]])
+# The tables a table was made from: its inputs, the steps that handed one of
+# these on as it was, and whatever wrote the file it was read from.
+.pl_inputs <- function(x, id) {
+  node <- x$nodes[[id]]
+  c(node$parents, node$via, x$via_file[[id]])
+}
 
 # Everything upstream of a table, nearest first: its inputs, then theirs, each
 # table once, in the order it is first come to.

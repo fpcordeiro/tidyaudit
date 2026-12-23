@@ -107,6 +107,9 @@
   # for what lies upstream of a table whenever a problem turns up again.
   x$columns <- .pl_keyed(x$columns)
   x$lineage <- .pl_lineage()
+  # The steps at which a problem that was already reported was met again, for
+  # each finding (.pl_rules_columns()).
+  x$again <- new.env(hash = TRUE, parent = emptyenv())
 
   flags <- list()
   add <- function(node, severity, code, area, title, detail = NULL,
@@ -193,6 +196,16 @@
     }
   }
 
+  # A problem in a column is raised once. The steps further down at which it
+  # was met again go with the finding, for the comparison of two runs
+  # (.pl_mark_new()).
+  for (i in seq_along(flags)) {
+    f <- flags[[i]]
+    if (identical(f$basis, "column")) {
+      flags[[i]]$also_at <- x$again[[.pl_env_key(f$node, f$code, f$columns[1L])]]
+    }
+  }
+
   flags <- c(flags, x$drift$flags)
   if (!length(flags)) return(flags)
   # What a finding says is for reading. The names and values it quotes are
@@ -226,9 +239,9 @@
     return(seen)
   }
   # A finding says what it rests on: what the step did, as worked out from
-  # what it was given (`step`), or the table the step left (`table`). When a
-  # step was given a value that was not in memory, it is the first kind that
-  # could not be looked for (.pl_covers()).
+  # what it was given (`step`), the table the step left (`table`), or one of
+  # that table's columns (`column`). When a step was given a value that was not
+  # in memory, it is the first kind that could not be looked for (.pl_covers()).
   resting_on <- function(basis) function(...) add(..., basis = basis)
   d <- node$diag
   if (!is.null(d)) {
@@ -250,7 +263,7 @@
   }
   left <- resting_on("table")
   .pl_rules_step(x, node, left)
-  .pl_rules_columns(x, node, left, seen)
+  .pl_rules_columns(x, node, resting_on("column"), seen)
 }
 
 
@@ -750,6 +763,11 @@
 
 # ---- Column quality ---------------------------------------------------------
 
+# The finding each kind of problem is raised as, where its name is another.
+.pl_finding_of <- list(variants = "category_variants", inexact = "inexact_number",
+                       sentinel_max = "sentinel", sentinel_min = "sentinel",
+                       future = "future_date", ancient = "ancient_date")
+
 # Raised where a problem first appears, not at every later step that merely
 # carries the same column along.
 .pl_rules_columns <- function(x, node, add, seen) {
@@ -804,13 +822,25 @@
     col <- legible[[j]]
     # Nothing is said of a column that was not examined: see .pl_unchecked().
     if (is.null(p) || .pl_is_unexamined(p)) next
+    # TRUE when one of the tables `at` that reported this problem lies above
+    # this one. It is then not said again, but noted as seen here too.
+    known <- function(code, at) {
+      from <- at[at %in% upstream]
+      if (length(from) && !is.null(x$again)) {
+        code <- .pl_finding_of[[code]] %||% code
+        for (key in .pl_env_key(from, code, col)) {
+          x$again[[key]] <- c(x$again[[key]], node$id)
+        }
+      }
+      length(from) > 0L
+    }
     # TRUE the first time this problem shows up in this column's lineage.
     once <- function(code) {
       if (twins) {
         key <- paste(code, called[[j]], sep = "\r")
         if (length(seen[[key]])) {
           if (is.null(upstream)) upstream <<- .pl_upstream(x, node$id)
-          if (any(seen[[key]] %in% upstream)) return(FALSE)
+          if (known(code, seen[[key]])) return(FALSE)
         }
         seen[[key]] <<- c(seen[[key]], node$id)
         return(TRUE)
@@ -826,7 +856,7 @@
         return(TRUE)
       }
       if (is.null(upstream)) upstream <<- .pl_upstream(x, node$id)
-      if (any(seen[[i]] %in% upstream)) return(FALSE)
+      if (known(code, seen[[i]])) return(FALSE)
       seen[[i]] <<- c(seen[[i]], node$id)
       TRUE
     }
@@ -1113,6 +1143,8 @@
 
 # ---- Files and code ---------------------------------------------------------
 
+# What is found out about the files of a run rests on their paths, and is not
+# known of a run that could not read one of them (.pl_mark_new()).
 .pl_rules_files <- function(x, add) {
   written <- list()
   for (io in x$io) written <- .pl_rule_write(x, io, add, written)
@@ -1120,8 +1152,7 @@
     if (identical(f$kind, "file") && grepl("^(/|~|[A-Za-z]:[\\\\/])", f$display)) f$display
   })))
   if (length(paths)) {
-    # A finding about the files of the run as a whole: it rests on their
-    # paths, and is not known of a run that could not read one (.pl_mark_new()).
+    # A finding about the run as a whole.
     add(NULL, "info", "absolute_paths", "repro",
         sprintf("%d file%s addressed by an absolute path", length(paths),
                 if (length(paths) == 1L) " is" else "s are"),
@@ -1149,7 +1180,7 @@
         } else {
           "The original contents are gone: the pipeline can no longer be re-run from the same raw data."
         },
-        where = where)
+        where = where, basis = "paths")
   } else if (!is.null(written[[io$file]]) && !isTRUE(io$append)) {
     add(node, "medium", "written_twice", "files",
         sprintf("`%s` is written twice in one run", f$display),
@@ -1158,7 +1189,7 @@
         } else {
           "Only the second version survives."
         },
-        where = where)
+        where = where, basis = "paths")
   }
   written[[io$file]] <- where
   written
@@ -1444,6 +1475,8 @@
   }
   why_of <- function(marker) .subset2(marker, "why") %||% ""
   profiles <- .pl_keyed(x$columns)
+  # Every record names its table, which is looked for among a step's children.
+  x$children <- .pl_children(x)
   for (node in x$nodes) {
     if (!is.null(node$nested_in) || isTRUE(node$abandoned)) next
     left <- vapply(node$cols, function(id) .pl_is_unexamined(profiles[[id]]), logical(1L))
@@ -1557,31 +1590,45 @@
   bind = "types", read = c("types", "files"), write = "files"
 )
 
-# The findings each kind of record stands in for, by their code.
-.pl_unchecked_codes <- list(
-  rows = "duplicate_rows", key = "key_invalid", filter = "filter_na",
-  # One check, two findings: rows that differ from the one kept, or none.
-  distinct = c("distinct_arbitrary", "distinct"),
-  problems = "parse_problems", drop_na = "drop_na"
+# The check each finding comes from, by the finding's code, in the words the
+# records of .pl_unchecked() use. A code that is not listed comes from a check
+# that is always made: it rests on names, types or numbers of rows.
+.pl_check_of <- list(
+  join_float_key = "join", join_key_type = "join", join_na_keys = "join",
+  join_recoverable = "join", join_many_to_many = "join", join_row_growth = "join",
+  join_no_match = "join", join_unmatched = "join", join_rows_lost = "join",
+  filter_na = "filter", drop_na = "drop_na",
+  distinct = "distinct", distinct_arbitrary = "distinct",
+  coercion_na = "edit", na_introduced = "edit", na_filled = "edit",
+  # Said of a changed type when nothing worse was found.
+  factor_codes = "edit", type_changed = "edit",
+  na_rm = "na_rm", missing_rose = "changes", parse_problems = "problems",
+  key_invalid = "key", duplicate_rows = "rows",
+  summary_na = "columns", na_group = "columns", split_groups = "columns",
+  all_missing = "columns", constant = "columns", category_variants = "columns",
+  padded = "columns", na_words = "columns", empty_strings = "columns",
+  text_number = "columns", text_date = "columns", near_unique = "columns",
+  inexact_number = "columns", infinite = "columns", nan = "columns",
+  sentinel = "columns", negatives = "columns", future_date = "columns",
+  ancient_date = "columns"
 )
 
-# TRUE when the check that would have raised finding `f` is one of those the
-# record `u` says was not made: the same table, and the same check or the
-# same columns.
-#
-# Of a table that was not followed nothing was checked. Of a step that was
-# given a value that was not in memory, nothing that rests on what the step
-# did: a finding says which it rests on (`basis`), and one written before
-# findings said so is taken to.
+# The checks that look at each column on its own: a finding is then about its
+# column. The others look at a step once, and the columns are a detail of what
+# they find.
+.pl_by_column <- c("columns", "edit", "na_rm")
+
+# TRUE when the check that raises finding `f` is the one the record `u` says
+# was not made, both being about the same step.
 .pl_covers <- function(u, f) {
-  bare <- function(title) sub(" \\(v[0-9]+\\)$", "", title %||% "")
-  if (!identical(bare(u$table), bare(f$table))) return(FALSE)
-  if (identical(u$kind, "table")) return(TRUE)
-  if (identical(u$kind, "given")) return(!identical(f$basis, "table"))
-  if (isTRUE(f$code %in% .pl_unchecked_codes[[u$kind]])) return(TRUE)
-  if (identical(u$kind, "join")) return(identical(f$area, "joins"))
-  u$kind %in% c("columns", "edit", "na_rm", "changes") &&
-    any(unlist(f$columns) %in% u$columns)
+  # Of a table that was not followed nothing was checked. It has no step, and
+  # is known by its name.
+  if (identical(u$kind, "table")) return(identical(.pl_unversioned(u$table), .pl_unversioned(f$table)))
+  # Of a step that was given a value that was not in memory, nothing that
+  # rests on what the step did.
+  if (identical(u$kind, "given")) return(!isTRUE(f$basis %in% c("table", "column")))
+  if (!identical(u$kind, .pl_check_of[[f$code]])) return(FALSE)
+  !u$kind %in% .pl_by_column || any(unlist(f$columns) %in% u$columns)
 }
 
 # What each area of the report did not look at, in a few words, for the areas

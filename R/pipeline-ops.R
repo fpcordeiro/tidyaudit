@@ -274,8 +274,8 @@
   diag$n_dup_keys_x <- nrow(vj$duplicates$x_dupe_keys)
   diag$n_dup_keys_y <- nrow(vj$duplicates$y_dupe_keys)
   # Whether repeated matches added rows, and what became of the rows without
-  # one, is told by which of those are kept. A right join is the one that adds
-  # none when each row of `y` has its match. Where no key matched, that is all
+  # one, is told by which of those are kept. A right join is told by the rows
+  # of `y`, and any other by those of `x`. Where no key matched, that is all
   # there is to say.
   if (length(keeping) && diag$relation != "no matches") {
     may <- function(flag, value) .pl_is_away(flag) || isTRUE(flag) == value
@@ -283,7 +283,7 @@
       character(),
       switch(diag$relation,
              "many-to-many" = "join_many_to_many",
-             "one-to-many" = if (may(all_x, TRUE) || may(all_y, FALSE)) "join_row_growth",
+             "one-to-many" = "join_row_growth",
              "many-to-one" = if (may(all_x, FALSE) && may(all_y, TRUE)) "join_row_growth"),
       if (diag$n_only_x > 0) c(if (may(all_x, TRUE)) "join_unmatched", if (may(all_x, FALSE)) "join_rows_lost")
     ))

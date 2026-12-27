@@ -7703,11 +7703,13 @@ test_that("a check that needed a value that was not in memory was not made, and 
   skip_if_not_installed("readr")
   # What a run says that could read the value, and what is said of it next to a
   # run that could not.
-  values <- c(input = "in.csv", none = "zz", class = "NA", key = "id", word = "z", never = "never")
+  values <- c(input = "in.csv", none = "zz", class = "NA", key = "id", word = "z", never = "never",
+              group = "g")
   files <- list(
     in.csv = c("id,code", "1,007", "2,012"), l.csv = c("id,g,v", "1,a,10", "1,NA,NA", "2,b,30"),
     r.csv = c("id,w", "1,1", "1,2", "3,3"), m.csv = c("id,w", "NA,1", "1,2"),
-    big.csv = c("id,long", "1,12345678901234567", "2,5")
+    big.csv = c("id,long", "1,12345678901234567", "2,5"), text.csv = c("a,b", "x,y", "z,w"),
+    ways.csv = c("g,v", "north,1", "North,2", "south,3")
   )
   l <- "l <- utils::read.csv('l.csv')"
   r <- "r <- utils::read.csv('r.csv')"
@@ -7723,6 +7725,9 @@ test_that("a check that needed a value that was not in memory was not made, and 
       "d <- readr::read_csv('big.csv', na = none, show_col_types = FALSE)", "big_int"
     ),
     "the types" = list("d <- utils::read.csv('in.csv', colClasses = class)", c("leading_zeros", "types_guessed")),
+    "the types, where no column is a number" = list(
+      "d <- utils::read.csv('text.csv', colClasses = class)", "types_guessed"
+    ),
     "the keys" = list(c(l, r, "j <- suppressWarnings(dplyr::left_join(l, r, by = key))"), many),
     "the keys, without a name" = list(
       c(l, r, "readr::write_csv(suppressWarnings(rlang::inject(dplyr::left_join(l, r, by = !!key))), 'out.csv')"), many
@@ -7738,6 +7743,10 @@ test_that("a check that needed a value that was not in memory was not made, and 
     ),
     "the groups" = list(
       c(l, "s <- rlang::inject(dplyr::summarise(l, t = sum(v), .by = !!key))"), "summary_na"
+    ),
+    "the groups, one of them written in two ways" = list(
+      c("w <- utils::read.csv('ways.csv')", "s <- rlang::inject(dplyr::summarise(w, t = sum(v), .by = !!group))"),
+      "split_groups"
     )
   )
   areas <- pl_rule_areas(".pl_rules_join", ".pl_rules_filter", ".pl_rules_summarise", ".pl_rules_read")
@@ -7759,6 +7768,29 @@ test_that("a check that needed a value that was not in memory was not made, and 
     given <- Filter(function(u) identical(u$kind, "given"), lazy$unchecked)
     expect_length(given, 1L)
     expect_true(all(areas[codes] %in% given[[1L]]$areas), label = name)
+    # The value was not a table: the run followed all of those.
+    expect_false(tidyaudit:::.pl_adrift(lazy), label = name)
+  }
+})
+
+test_that("what a value that was not in memory has no part in is new, or gone, whatever it was wanted for", {
+  skip_if_not_installed("readr")
+  values <- c(never = "never", key = "id")
+  m <- c("id,w", "NA,1", "1,2")
+  cases <- list(
+    # A name that both tables have, next to how missing keys match.
+    list(c("m <- utils::read.csv('m.csv')", "n <- utils::read.csv('n.csv')",
+           "j <- dplyr::left_join(m, n, by = 'id', na_matches = never)"),
+         list(m.csv = m, n.csv = sub("w", "z", m)), list(m.csv = m, n.csv = m), "join_suffix", "join_unmatched"),
+    # A result that is missing now and was not, next to which columns are groups.
+    list(c("l <- utils::read.csv('l.csv')", "s <- rlang::inject(dplyr::summarise(l, t = sum(v), .by = !!key))"),
+         list(l.csv = c("id,v", "1,10", "2,20")), list(l.csv = c("id,v", "1,10", "2,NA")), "summary_na", NULL)
+  )
+  for (case in cases) {
+    first <- pl_run_cfg(values, case[[1L]], case[[2L]], TRUE)
+    then <- pl_run_cfg(values, case[[1L]], case[[3L]], FALSE, first)
+    expect_true(pl_flag(then, case[[4L]])$new)
+    expect_identical(pl_compared(then), pl_says(new = case[[4L]], not_before = as.character(case[[5L]])))
   }
 })
 
@@ -8014,12 +8046,53 @@ test_that("a flag that was not in memory is wanted for what it decides, and for 
     expect_identical(back$new, character(), label = case[[1L]])
     expect_identical(back$gone, 0L)
   }
+  # A sum over a column that has no missing values skipped none, and is known to.
+  whole <- list(l.csv = c("id,g,v,w", "1,a,10,1", "2,b,30,4"), r.csv = files()$r.csv)
+  now <- run(sums, FALSE, run(sums, TRUE, files = whole), files = files())
+  expect_setequal(pl_compared(now)$new, c("na_rm", "na_rm"))
+
   # Of a summary it is the column it was told of, and not the other one.
   na_rm <- function(held) Filter(function(f) f$code == "na_rm", run(sums, held, files = files())$flags)
   expect_setequal(unlist(lapply(na_rm(FALSE), `[[`, "columns")), c("v", "w"))
   expect_setequal(unlist(lapply(na_rm(TRUE), `[[`, "columns")), "w")
   given <- Filter(function(u) identical(u$kind, "given"), run(sums, TRUE, files = files())$unchecked)
   expect_identical(given[[1L]]$unsaid, list(list(what = "a value placed in the call", codes = "na_rm", columns = "v")))
+})
+
+test_that("which rows merge() keeps, when that was not read, leaves unsaid what it could have come to", {
+  # For each way the keys can match, what is left unsaid is all that a run says
+  # under one or the other of the values that were not read.
+  left <- list(once = c("id,v", "1,1", "2,2", "5,5"), twice = c("id,v", "1,1", "1,2", "2,3", "5,5"))
+  right <- list(once = c("id,w", "1,1", "2,2"), twice = c("id,w", "1,1", "1,2", "2,3"),
+                never = c("id,w", "7,1", "8,2"))
+  rests <- c("join_many_to_many", "join_row_growth", "join_unmatched", "join_rows_lost")
+  run <- function(l, r, x, y, held) {
+    keep <- function(value) if (is.na(value)) "structure(TRUE, held = 'x')" else value
+    lines <- c(sprintf("keep_x <- %s", keep(x)), sprintf("keep_y <- %s", keep(y)),
+               "l <- utils::read.csv('l.csv')", "r <- utils::read.csv('r.csv')",
+               "j <- merge(l, r, by = 'id', all.x = keep_x, all.y = keep_y)")
+    pl_holding(pl_run_on(list(l.csv = left[[l]], r.csv = right[[r]]), lines), held)
+  }
+  told <- list()
+  flags <- c(TRUE, FALSE)
+  for (l in names(left)) for (r in names(right)) {
+    for (x in flags) for (y in flags) {
+      told[[paste(l, r, x, y)]] <- intersect(rests, pl_codes(run(l, r, x, y, FALSE)))
+    }
+    for (x in c(flags, NA)) for (y in c(flags, NA)) {
+      if (!anyNA(c(x, y))) next
+      untold <- run(l, r, x, y, TRUE)
+      label <- paste(l, r, x, y)
+      either <- function(flag) if (is.na(flag)) flags else flag
+      ways <- outer(either(x), either(y), function(a, b) paste(l, r, a, b))
+      given <- Filter(function(u) identical(u$kind, "given"), untold$unchecked)
+      unsaid <- unlist(lapply(given, function(u) lapply(u$unsaid, `[[`, "codes")))
+      expect_setequal(as.character(unsaid), as.character(unique(unlist(told[ways]))))
+      expect_false(any(rests %in% pl_codes(untold)), label = label)
+    }
+  }
+  # Each of them was found somewhere, or there is nothing to compare.
+  expect_setequal(unique(unlist(told)), rests)
 })
 
 test_that("a join that was declared by a value that was not in memory is one that was declared", {

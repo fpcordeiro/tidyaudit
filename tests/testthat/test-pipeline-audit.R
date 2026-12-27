@@ -5901,6 +5901,28 @@ test_that("a check that gives one of two findings is one check when two runs are
     expect_false(any(vapply(audit$flags, function(f) isTRUE(f$new), logical(1L))))
   }
   expect_true(isTRUE(pl_flag(run(FALSE, lazy), "distinct")$not_checked_before))
+
+  # Once the rows are sorted first, the choice is no accident, whatever they
+  # hold: that it was one is gone, and nothing is left unexamined.
+  run <- function(steps, lazy, baseline = NULL) {
+    pl_run(c(
+      sprintf("d <- readr::read_csv(I('id,g,v\\n1,a,10\\n2,b,20\\n2,c,30\\n4,c,40\\n'), col_types = 'dcd', lazy = %s)", lazy),
+      steps, "u <- dplyr::distinct(d, id, .keep_all = TRUE)"
+    ), baseline = baseline)
+  }
+  sorted <- "d <- dplyr::arrange(d, id)"
+  for (lazy in list(c(TRUE, TRUE), c(TRUE, FALSE), c(FALSE, TRUE), c(FALSE, FALSE))) {
+    first <- run(character(), lazy[[1L]])
+    expect_true("distinct_arbitrary" %in% pl_codes(first))
+    then <- run(sorted, lazy[[2L]], first)
+    expect_match(pl_named(then, "u")$op, "distinct")
+    expect_identical(vapply(then$drift$resolved, function(f) sub(" dropped .*", "", f$title), character(1L)),
+                     "distinct by id", label = paste(lazy, collapse = " then "))
+    expect_length(then$drift$unconfirmed, 0L)
+    expect_false(any(vapply(then$unchecked, function(u) identical(u$kind, "distinct"), logical(1L))))
+    # And the other way round it is new.
+    expect_true(pl_flag(run(character(), lazy[[2L]], run(sorted, lazy[[1L]])), "distinct_arbitrary")$new)
+  }
 })
 
 test_that("tables handed over in a list are inputs, whatever the list is named by", {

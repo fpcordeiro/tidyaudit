@@ -711,19 +711,20 @@
 # Of a table that goes by one name in both runs it is enough that it was read
 # from the same file. One by another name can be another table: it has to come
 # from the same place, or to be made of a table by a call of which more than the
-# verb is on record.
+# verb is on record. Of two that have no name it cannot be told when no more is.
 .pl_parts <- function(one, two, map, id, col) {
   a <- lapply(one$steps, `[`, match(id, one$steps$id))
   b <- lapply(two$steps, `[`, match(map[id], two$steps$id))
-  one_name <- isTRUE(a$table == b$table)
+  one_name <- if (any(nzchar(c(a$table, b$table)))) isTRUE(a$table == b$table) else NA
   alike <- if (is.na(b$id)) {
     FALSE
-  } else if (is.na(a$up) && !one_name) {
+  } else if (is.na(a$up) && isFALSE(one_name)) {
     .pl_same_source(a, b)
   } else if (a$reads) {
     .pl_one_file(a$file, b$file)
   } else {
-    a$op == b$op && ((.pl_same_text(a$call, b$call) && (one_name || !grepl("^$|\\(\\)$", a$call))) ||
+    told <- !grepl("^$|\\(\\)$|outside tracked functions$", a$call)
+    a$op == b$op && ((.pl_same_text(a$call, b$call) && (one_name || told)) ||
                        (nzchar(a$does) && .pl_same_text(a$does, b$does)))
   }
   !alike && !.pl_keeps(one$x, id, col)
@@ -844,12 +845,43 @@
     # may be there by another name.
     file <- if (length(f$node)) mine$steps$file[match(f$node, mine$steps$id)]
     if (identical(said, "clear") &&
-        (length(.pl_left_out(other, f)) || .pl_cut_off(other, file) ||
-           .pl_by_another_name(f, mine, other, left))) {
+        (length(.pl_left_out(other, f)) || .pl_not_followed(f, mine, other) ||
+           .pl_cut_off(other, file) || .pl_by_another_name(f, mine, other, left))) {
       said <- "unasked"
     }
   }
+  if (identical(said, "clear") && .pl_of_unfollowed(f, mine, other, map, back)) said <- "unasked"
   said
+}
+
+# TRUE when the table that finding `f` of the run `mine` is about may be one of
+# those that the run `other` did not follow. It is none of them when that run has
+# one by its name.
+.pl_not_followed <- function(f, mine, other) {
+  at <- match(f$node %||% NA_character_, mine$steps$id)
+  other$adrift && !is.na(at) &&
+    !(nzchar(mine$steps$table[[at]]) && mine$steps$title[[at]] %in% other$steps$title)
+}
+
+# TRUE when finding `f` of the run `mine` rests on what its table was made of,
+# and one of the runs made it of a table that the other did not follow
+# (.pl_followable()). In that one it comes from another table, or from nowhere.
+# What is said of a table that enters the pipeline is then said of it in that
+# run alone, and what is said of a table next to the one it was made of is not
+# said in both, or not of the same two.
+.pl_of_unfollowed <- function(f, mine, other, map, back) {
+  if (!f$code %in% c(.pl_from_input, .pl_of_entry)) return(FALSE)
+  id <- f$node %||% NA_character_
+  to <- unname(map[id])
+  up <- function(side, id) side$steps$id[side$steps$up[match(id, side$steps$id)]]
+  # The tables among what a step was given may not have been told at all.
+  untold <- function(side, id) !is.na(id) && .pl_all_unsaid(side$x$nodes[[id]])
+  lost <- function(one, two, map, id, to) {
+    from <- up(one, id)
+    two$adrift && !is.na(from) &&
+      (is.na(map[from]) || (untold(two, to) && !identical(unname(map[from]), up(two, to))))
+  }
+  lost(mine, other, map, id, to) || lost(other, mine, back, to, id)
 }
 
 # TRUE when finding `f` of the run `mine` may be about a table that the run
@@ -938,30 +970,20 @@
   old_keys <- vapply(old, .pl_flag_key, character(1L), turns = turns$then)
   there <- .pl_line_up(now, then)
   here <- stats::setNames(names(there), there)[!is.na(there)]
-  # A run some of whose tables could not be followed does not know of a table
-  # the other one has whether it is there.
-  adrift <- function(f, other) {
-    table <- .pl_unversioned(f$table)
-    other$adrift && nzchar(table) && !table %in% other$steps$title
-  }
 
   for (i in seq_along(flags)) {
     f <- flags[[i]]
     flags[[i]]$new <- FALSE
     if (!mine[[i]] || .pl_flag_key(f, turns$now) %in% old_keys) next
     said <- .pl_answer(f, now, then, there, here)
-    if (identical(said, "unasked") || (identical(said, "clear") && adrift(f, then))) {
-      flags[[i]]$not_checked_before <- TRUE
-    } else {
-      flags[[i]]$new <- identical(said, "clear")
-    }
+    if (identical(said, "unasked")) flags[[i]]$not_checked_before <- TRUE
+    flags[[i]]$new <- identical(said, "clear")
   }
 
   gone <- Filter(function(g) !identical(g$severity, "info"), old[!old_keys %in% keys])
   said <- vapply(gone, .pl_answer, character(1L),
                  mine = then, other = now, map = here, back = there)
-  open <- said == "unasked" | (said == "clear" & vapply(gone, adrift, logical(1L), other = now))
   brief <- function(fs) lapply(fs, function(f) f[c("severity", "title", "where", "table")])
-  list(flags = flags, resolved = brief(gone[said == "clear" & !open]),
-       unconfirmed = brief(gone[open]))
+  list(flags = flags, resolved = brief(gone[said == "clear"]),
+       unconfirmed = brief(gone[said == "unasked"]))
 }

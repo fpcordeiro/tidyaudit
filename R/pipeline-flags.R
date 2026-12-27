@@ -1693,9 +1693,14 @@
 # they find.
 .pl_by_column <- c("columns", "edit", "na_rm", "text")
 
-# The findings about the table a step left that are read off the one it was
-# given as well.
+# The findings about the table a step left that are read off the first one it
+# was given as well.
 .pl_from_input <- c("empty_result", "missing_rose", "pivot_list")
+
+# The ones that are looked for in a table that enters the pipeline, and in no
+# other.
+.pl_of_entry <- c("unnamed_columns", "similar_names", "all_missing", "constant", "text_date",
+                  "near_unique", "duplicate_rows")
 
 # TRUE when the check that raises finding `f` is the one the record `u` says
 # was not made, both being about the same step.
@@ -1707,7 +1712,7 @@
   # all that is said of what the step did.
   if (identical(u$kind, "given")) {
     return(any(vapply(u$unsaid, function(a) {
-      if (is.null(a$codes)) return(.pl_basis(f) == "step" || f$code %in% .pl_from_input)
+      if (is.null(a$codes)) return(.pl_basis(f) == "step")
       f$code %in% a$codes && (is.null(a$columns) || any(unlist(f$columns) %in% a$columns))
     }, logical(1L))))
   }

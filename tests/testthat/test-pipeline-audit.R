@@ -7771,7 +7771,8 @@ test_that("a check that needed a value that was not in memory was not made, and 
       "split_groups"
     )
   )
-  areas <- pl_rule_areas(".pl_rules_join", ".pl_rules_filter", ".pl_rules_summarise", ".pl_rules_read")
+  areas <- pl_rule_areas(".pl_rules_join", ".pl_rules_filter", ".pl_rules_summarise", ".pl_rules_read",
+                         ".pl_rules_files", ".pl_rule_write")
   for (name in names(cases)) {
     lines <- cases[[name]][[1L]]
     codes <- cases[[name]][[2L]]
@@ -7789,7 +7790,9 @@ test_that("a check that needed a value that was not in memory was not made, and 
     # On record at the step, in the area of the report the finding belongs to.
     given <- Filter(function(u) identical(u$kind, "given"), lazy$unchecked)
     expect_length(given, 1L)
-    expect_true(all(areas[codes] %in% given[[1L]]$areas), label = name)
+    wanted <- unique(unlist(lapply(given[[1L]]$unsaid, `[[`, "codes")))
+    expect_true(all(codes %in% wanted), label = name)
+    expect_setequal(given[[1L]]$areas, unique(unname(areas[wanted])))
     # The value was not a table: the run followed all of those.
     expect_false(tidyaudit:::.pl_adrift(lazy), label = name)
   }
@@ -7886,6 +7889,16 @@ test_that("a repair of names that was not read matters to the columns it may hav
   expect_length(given(lazy), 1L)
   expect_identical(given(lazy)[[1L]]$unsaid[[1L]],
                    list(what = "name_repair", codes = c("leading_zeros", "big_int"), columns = "my.long"))
+  # What was found in one column is no answer for the other.
+  both <- list(in.csv = c("long,my long", "12345678901234567,12345678901234567", "5,5"))
+  run <- function(lazy, baseline = NULL) {
+    pl_run_cfg(c(fix = "universal"), "d <- readr::read_csv('in.csv', name_repair = fix, show_col_types = FALSE)",
+               both, lazy, baseline)
+  }
+  back <- run(FALSE, run(TRUE))
+  marked <- Filter(function(f) isTRUE(f$not_checked_before), back$flags)
+  expect_identical(lapply(marked, function(f) unlist(f$columns)), list("my.long"))
+  expect_identical(pl_compared(run(TRUE, run(FALSE)), but = "cfg"), pl_says(open = 1L))
 })
 
 test_that("what a step did with a table that could not be followed is left unsaid, all of it", {
@@ -7905,11 +7918,124 @@ test_that("what a step did with a table that could not be followed is left unsai
   back <- says(run("1, 1", FALSE, run("1, 1", TRUE)))
   expect_identical(back$new, character())
   expect_identical(back$not_before, c("bind_partial", "join_row_growth", "join_rows_lost", "join_rows_lost"))
-  # That nothing was left of a table is read off the step, and is known.
+  # That nothing was left of a table is read off the step and the first table it
+  # was given, and is known.
   eager <- run("8, 9", FALSE)
   lazy <- run("8, 9", TRUE, eager)
   expect_identical(sum(pl_codes(lazy) == "empty_result"), 2L)
   expect_identical(says(lazy)[c("new", "gone", "open")], pl_says(open = 2L)[c("new", "gone", "open")])
+  for (lazy in list(c(TRUE, TRUE), c(TRUE, FALSE), c(FALSE, TRUE))) {
+    some <- run("1, 2", lazy[[1L]])
+    none <- run("8, 9", lazy[[2L]], some)
+    expect_identical(sum(says(none)$new == "empty_result"), 2L)
+    expect_identical(says(run("1, 2", lazy[[2L]], run("8, 9", lazy[[1L]])))$gone, 2L)
+  }
+})
+
+# Runs `made` after a table `d` that has an attribute read lazily, or not, and
+# that cannot be followed when it was: `cols` gives its columns.
+pl_run_beside <- function(cols, made, lazy, baseline = NULL) {
+  pl_run(c(
+    sprintf("note <- readr::read_csv(I('name\\nabc\\n'), col_types = 'c', lazy = %s)$name", lazy),
+    "k <- data.frame(id = c(1, 2, 5), v = c(5, 6, 7))",
+    sprintf("d <- structure(data.frame(%s), note = note)", cols), made
+  ), baseline = baseline)
+}
+
+test_that("what was made of a table that could not be followed is not new, or gone, for that", {
+  skip_if_not_installed("readr")
+  cols <- "id = c(1, 2), v = c(3, NA)"
+  # In a run that followed `d`, each of these is set against it. In one that did
+  # not, it is set against another table, or enters the pipeline.
+  cases <- list(
+    base = list("e <- data.frame(id = d$id, v = ifelse(d$v > 1, NA, d$v))", "missing_rose", "all_missing"),
+    empty = list("e <- data.frame(id = d$id, v = d$v)[0, ]", "empty_result", character()),
+    first = list("e <- rbind(d[, c('id', 'v')], k[1, ])", character(), "missing_rose"),
+    loop = list("for (i in 1:2) e <- data.frame(id = d$id, v = d$v, one = 1)", character(), "constant"),
+    # The table is made by a function the statement does not say more of.
+    aside = list(c("e <- NULL", "make <- function() e <<- data.frame(id = d$id, v = d$v, one = 1)", "make()"),
+                 character(), "constant"),
+    verb = list("e <- dplyr::summarise(d, v = v[2], .by = id)", character(), character())
+  )
+  for (name in names(cases)) {
+    made <- cases[[name]][[1L]]
+    says <- function(audit) pl_compared(audit, but = "d")
+    run <- function(lazy, baseline = NULL) pl_run_beside(cols, made, lazy, baseline)
+    full <- run(FALSE)
+    lazy <- run(TRUE)
+    expect_length(c(full$notes, lazy$notes), 0L)
+    only <- function(a, b) setdiff(pl_codes(a), pl_codes(b))
+    expect_true(all(cases[[name]][[2L]] %in% only(full, lazy)), label = name)
+    expect_true(all(cases[[name]][[3L]] %in% only(lazy, full)), label = name)
+    for (audit in list(run(FALSE, lazy), run(TRUE, full))) {
+      expect_identical(says(audit)[c("new", "gone")], pl_says()[c("new", "gone")], label = name)
+    }
+    # A run is the same as itself.
+    expect_identical(says(run(TRUE, lazy)), pl_says(), label = name)
+  }
+  # What is set against a table that both runs followed is known.
+  beside <- function(v, lazy, baseline = NULL) {
+    pl_run_beside(sprintf("id = c(1, 2), v = c(3, %s)", v), "e <- dplyr::bind_rows(k, d)", lazy, baseline)
+  }
+  for (lazy in list(c(TRUE, TRUE), c(TRUE, FALSE), c(FALSE, TRUE))) {
+    rose <- beside("NA", lazy[[2L]], beside("4", lazy[[1L]]))
+    expect_true(isTRUE(pl_flag(rose, "missing_rose")$new))
+  }
+  # And so is what a table that is there in both holds, whatever it was made of.
+  words <- function(word, lazy, baseline = NULL) {
+    pl_run_beside("id = c(1, 2)", sprintf("e <- data.frame(id = d$id, txt = c('a', '%s'))", word), lazy, baseline)
+  }
+  for (lazy in list(c(TRUE, TRUE), c(TRUE, FALSE), c(FALSE, TRUE))) {
+    first <- words("b", lazy[[1L]])
+    then <- words("n/a", lazy[[2L]], first)
+    expect_identical(pl_compared(then, but = "d")$new, "na_words")
+    expect_identical(pl_compared(words("b", lazy[[2L]], then), but = "d")$gone, 1L)
+  }
+})
+
+test_that("a table without a name that was followed is not known to be the one that was not", {
+  skip_if_not_installed("readr")
+  # Base R writes a copy of what it is given.
+  path <- pl_script(c("utils::write.csv(x, file.path(to, 'x.csv'))", "utils::write.csv(y, file.path(to, 'y.csv'))"))
+  to <- pl_dir()
+  on.exit(unlink(c(path, to), recursive = TRUE), add = TRUE)
+  run <- function(lazy, baseline = NULL) {
+    e <- pl_env()
+    e$to <- to
+    note <- readr::read_csv(I("name\nabc\n"), col_types = "c", lazy = lazy)$name
+    e$x <- structure(data.frame(id = 1:2, g = c("e", "E")), note = note)
+    e$y <- data.frame(id = 1:2, g = c("p", "q"))
+    suppressMessages(audit_pipeline(path, env = e, open = FALSE, quiet = TRUE, baseline = baseline))
+  }
+  full <- run(FALSE)
+  expect_true("category_variants" %in% pl_codes(full))
+  lazy <- run(TRUE, full)
+  expect_length(lazy$notes, 0L)
+  expect_identical(pl_compared(lazy), pl_says(open = 1L))
+  expect_identical(pl_compared(run(FALSE, lazy)), pl_says(not_before = "category_variants"))
+})
+
+test_that("tables in a list of which nothing was taken may be any of those a run has", {
+  # No list of R's own is in such a form, so every list is taken for one.
+  run <- function(untold, baseline = NULL) {
+    real <- tidyaudit:::.pl_plain_list
+    testthat::with_mocked_bindings(
+      pl_run(c("a <- data.frame(id = 1:2, v = c(1, 2))", "b <- data.frame(id = 3:4)", "l <- list(a, b)",
+               "all <- dplyr::bind_rows(l)"), baseline = baseline),
+      .pl_plain_list = function(x) !untold && real(x), .package = "tidyaudit"
+    )
+  }
+  told <- run(FALSE)
+  untold <- run(TRUE)
+  expect_true(all(c("missing_rose", "bind_partial") %in% pl_codes(told)))
+  expect_length(untold$unreadable, 0L)
+  expect_true(tidyaudit:::.pl_adrift(untold))
+  expect_false(tidyaudit:::.pl_adrift(told))
+  given <- Filter(function(u) identical(u$kind, "given"), untold$unchecked)
+  expect_match(given[[1L]]$what, "what bind_rows() did, as far as that depends on a list among its arguments", fixed = TRUE)
+  for (audit in list(run(FALSE, untold), run(TRUE, told))) {
+    expect_identical(pl_compared(audit)[c("new", "gone")], pl_says()[c("new", "gone")])
+  }
 })
 
 test_that("what is not known of a step in one of two runs is not a difference between them", {
@@ -7933,6 +8059,12 @@ test_that("what is not known of a step in one of two runs is not a difference be
     expect_identical(says(loop, files(), files(b = words), lazy), pl_says(new = "na_words"), label = label)
     expect_identical(says(loop, files(a = words), files(), lazy), pl_says(gone = 1L), label = label)
     expect_identical(says(loop, files(a = words), files(b = words), lazy), pl_says(new = "na_words", gone = 1L),
+                     label = label)
+    # A table that has no name either is the same one in the same turn, and in
+    # another turn it is not known to be.
+    more <- c("for (at in list(p, q, 'k.csv')) {", "  d <- utils::read.csv(at)", "  d <- dplyr::filter(d, id > 0)", "}")
+    expect_identical(says(more, files(a = words), files(a = words), lazy), pl_says(), label = label)
+    expect_identical(says(more, files(a = words), files(b = words), lazy), pl_says(not_before = "na_words", open = 1L),
                      label = label)
   }
 
@@ -7960,6 +8092,12 @@ test_that("what is not known of a step in one of two runs is not a difference be
   other <- run(c(top[[2L]], sprintf(named, "east")), files(words), TRUE,
                run(c(top[[2L]], sprintf(named, "west")), files(words), FALSE))
   expect_identical(pl_compared(other, but = "cfg"), pl_says())
+  # Neither is one in which the step itself makes the problem.
+  values[["word"]] <- "n/a"
+  named <- "%s <- rlang::inject(dplyr::mutate(a, txt = replace(txt, id == 2, !!word)))"
+  other <- run(c(top[[2L]], sprintf(named, "east")), files(), TRUE,
+               run(c(top[[2L]], sprintf(named, "west")), files(), FALSE))
+  expect_identical(pl_compared(other, but = "cfg"), pl_says(not_before = "na_words", open = 1L))
 })
 
 test_that("a table that has another name may be the same one when a path was not read", {
@@ -8073,12 +8211,28 @@ test_that("a flag that was not in memory is wanted for what it decides, and for 
   now <- run(sums, FALSE, run(sums, TRUE, files = whole), files = files())
   expect_setequal(pl_compared(now)$new, c("na_rm", "na_rm"))
 
+  # And next to one that did, what was skipped in the other column is new.
+  half <- list(l.csv = c("id,g,v,w", "1,a,10,1", "1,b,NA,3", "2,b,30,4"), r.csv = files()$r.csv)
+  now <- run(sums, FALSE, run(sums, TRUE, files = half), files = files())
+  expect_identical(pl_compared(now), pl_says(new = "na_rm", not_before = "na_rm"))
+  expect_identical(unlist(Filter(function(f) isTRUE(f$new), now$flags)[[1L]]$columns), "w")
+
   # Of a summary it is the column it was told of, and not the other one.
   na_rm <- function(held) Filter(function(f) f$code == "na_rm", run(sums, held, files = files())$flags)
   expect_setequal(unlist(lapply(na_rm(FALSE), `[[`, "columns")), c("v", "w"))
   expect_setequal(unlist(lapply(na_rm(TRUE), `[[`, "columns")), "w")
   given <- Filter(function(u) identical(u$kind, "given"), run(sums, TRUE, files = files())$unchecked)
   expect_identical(given[[1L]]$unsaid, list(list(what = "a value placed in the call", codes = "na_rm", columns = "v")))
+})
+
+test_that("a record says of all the values that were not in memory that they were not", {
+  skip_if_not_installed("readr")
+  audit <- pl_run_cfg(c(a = "x", b = "y"), c("l <- utils::read.csv('l.csv')", "k <- dplyr::filter(l, g != a, h != b)"),
+                      list(l.csv = c("g,h", "x,NA", "NA,y", "z,z")), TRUE)
+  given <- Filter(function(u) identical(u$kind, "given"), audit$unchecked)
+  expect_length(given, 1L)
+  expect_identical(given[[1L]]$what, "what filter() did, as far as that depends on `a`, `b`")
+  expect_identical(given[[1L]]$why, "`a`, `b` were not in memory when the audit looked")
 })
 
 test_that("which rows merge() keeps, when that was not read, leaves unsaid what it could have come to", {
@@ -8155,6 +8309,11 @@ test_that("whether a write added to its file is not guessed", {
   after <- run(twice, TRUE, replaced)
   expect_length(after$drift$resolved, 0L)
   expect_length(after$drift$unconfirmed, 1L)
+  # Which file it was is known: one that is an input no more is written over no more.
+  first <- run(c("d <- utils::read.csv('in.csv')", "readr::write_csv(x, 'in.csv')"), FALSE)
+  expect_true("raw_overwritten" %in% pl_codes(first))
+  after <- run(c("d <- utils::read.csv('in.csv')", "readr::write_csv(x, 'out.csv', append = more)"), TRUE, first)
+  expect_identical(pl_compared(after), pl_says(gone = 1L))
 
   # Over an input it is said that it was written to, and not what became of it.
   over <- c("d <- utils::read.csv('in.csv')", "readr::write_csv(x, 'in.csv', append = more)")
@@ -8291,6 +8450,19 @@ test_that("the steps of two runs are paired by what they make and do, then by fi
                    c("n1", "n3"))
   expect_identical(pairs(steps(read, joined("a", hidden)), steps(read, joined("a", "'id'"), joined("a", hidden))),
                    c("n1", "n3"))
+  # Such a step goes with the table it is given too, when all the names are new.
+  ends <- function(one, two, by) {
+    steps(read, c(one[[1L]], "filter", "filter(d, r == 'n')", "p.csv"), c(one[[2L]], "left_join", sprintf("left_join(%s, z, by = %s)", one[[1L]], by), "p.csv"),
+          c(two[[1L]], "filter", "filter(d, r == 's')", "p.csv"), c(two[[2L]], "left_join", sprintf("left_join(%s, z, by = %s)", two[[1L]], by), "p.csv"))
+  }
+  earlier <- steps(read, c("e", "filter", "filter(d, r == 's')", "p.csv"), c("f", "left_join", "left_join(e, z, by = 'id')", "p.csv"),
+                   c("g", "filter", "filter(d, r == 'n')", "p.csv"), c("h", "left_join", "left_join(g, z, by = 'id')", "p.csv"))
+  expect_identical(pairs(ends(c("k", "l"), c("m", "o"), hidden), earlier), c("n1", "n4", "n5", "n2", "n3"))
+  # What is told of the others stands: two values that are shown, and differ, are
+  # an edit, and the table comes first.
+  now <- steps(read, joined("a", hidden), c("(p)", "filter", "filter(d, v > 5)", "p.csv"), c("q", "filter", "filter(d, v > 3, w > 1)", "p.csv"))
+  then <- steps(read, joined("a", hidden), c("q", "filter", "filter(d, v > 3)", "p.csv"), c("p", "filter", "filter(d, v > 6)", "p.csv"))
+  expect_identical(pairs(now, then), c("n1", "n2", "n4", "n3"))
   # By its verb and the file when nothing else is what it was.
   expect_identical(pairs(steps(read, c("kept", "filter", "filter(d, v > 2)", "p.csv")), steps(read, keep)),
                    c("n1", "n2"))

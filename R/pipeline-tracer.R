@@ -722,13 +722,8 @@
   for (arg in .pl_dots_read(rec)) {
     value <- arg$value
     if (.pl_is_away(value) || !.pl_in_memory(value)) {
-      # A table among the arguments is an input, and is read as one
-      # (.pl_dots_slots()).
-      value <- if (.pl_is_df(value)) .pl_missing else {
-        away <- if (.pl_is_away(value)) value else .pl_not_taken(value, "an argument")
-        if (nzchar(arg$name)) away$what <- arg$name
-        away
-      }
+      if (!.pl_is_away(value)) value <- .pl_not_taken(value, "an argument")
+      if (nzchar(arg$name)) value$what <- arg$name
     }
     if (.pl_is_missing(value) && !.pl_is_away(value)) {
       unread <- c(unread, arg$name)

@@ -71,7 +71,10 @@ file. If the script was edited in between, it is known by what is still
 the same of these: a file read with another function is the same step, and
 a table that was only given another name is the same table. Two files are
 the same if they are in the same place, or in the same place as seen from
-the directory the run began in.}
+the directory the run began in. What one of the runs does not know,
+because it was not in memory (see the details of \code{\link[=audit_pipeline]{audit_pipeline()}}), is
+not taken for a difference: a finding that depends on it is marked as not
+checked before, or listed as one that could not be looked for.}
 
 \item{messages}{Logical. If \code{TRUE}, the audit reports as the code runs:
 after each statement it prints one line for every join and every filter,

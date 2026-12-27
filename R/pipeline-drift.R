@@ -833,17 +833,38 @@
     # looked for are no more than not known to be new, or gone.
     if (isTRUE(same)) said else if (is.na(same) && said != "clear") "unasked" else "no step"
   }
-  said <- ask(f$node, left = .pl_left_out(mine, f, f$node))
+  left <- .pl_left_out(mine, f, f$node)
+  said <- ask(f$node, left = left)
   if (identical(said, "no step")) {
     said <- .pl_answer_above(f, mine, ask)
     # A finding about the run as a whole, or about a table it did not follow,
-    # or one in the data of a file whose read stopped there.
+    # or one in the data of a file whose read stopped there, or in a table that
+    # may be there by another name.
     file <- if (length(f$node)) mine$steps$file[match(f$node, mine$steps$id)]
-    if (identical(said, "clear") && (length(.pl_left_out(other, f)) || .pl_cut_off(other, file))) {
+    if (identical(said, "clear") &&
+        (length(.pl_left_out(other, f)) || .pl_cut_off(other, file) ||
+           .pl_by_another_name(f, mine, other, left))) {
       said <- "unasked"
     }
   }
   said
+}
+
+# TRUE when finding `f` of the run `mine` may be about a table that the run
+# `other` has by another name, and has the problem in, or did not look at.
+#
+# A table goes by its name. One whose name the other run does not have can be
+# any of those whose names this run does not have, and the file it comes from
+# says which. When the path of one of the two was not read, that is not known.
+.pl_by_another_name <- function(f, mine, other, left) {
+  a <- lapply(mine$steps, `[`, match(f$node %||% NA, mine$steps$id))
+  b <- other$steps
+  if (is.na(a$id) || !nzchar(a$file) || (nzchar(a$table) && a$table %in% b$table)) return(FALSE)
+  may <- nzchar(b$file) & (a$file == "<unread>" | b$file == "<unread>") &
+    !(nzchar(b$table) & b$table %in% mine$steps$table) &
+    (b$op == a$op | (b$reads & a$reads))
+  any(vapply(b$id[may], function(id) .pl_ask(other, f, id, left), character(1L)) %in%
+        c("there", "unasked"))
 }
 
 # TRUE when the read of `file`, or of one that may be it, stopped in a run.

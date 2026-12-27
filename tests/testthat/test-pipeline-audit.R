@@ -7908,6 +7908,42 @@ test_that("what is not known of a step in one of two runs is not a difference be
   expect_identical(pl_compared(other, but = "cfg"), pl_says())
 })
 
+test_that("a table that has another name may be the same one when a path was not read", {
+  skip_if_not_installed("readr")
+  values <- c(p = "a.csv", q = "b.csv")
+  clean <- c("id,txt", "1,a", "2,b")
+  words <- c("id,txt", "1,a", "2,n/a")
+  files <- function(a = clean, b = clean) list(a.csv = a, b.csv = b)
+  read <- function(...) sprintf("%s <- utils::read.csv(%s)", names(c(...)), c(...))
+  says <- function(one, two, before, after, lazy) {
+    first <- pl_run_cfg(values, one, before, lazy[[1L]])
+    pl_compared(pl_run_cfg(values, two, after, lazy[[2L]], first), but = "cfg")
+  }
+  guessed <- function(n) rep("types_guessed", n)
+  for (lazy in list(c(TRUE, TRUE), c(TRUE, FALSE), c(FALSE, TRUE), c(FALSE, FALSE))) {
+    label <- paste(lazy, collapse = " then ")
+    known <- !any(lazy)
+    # The same file, with the same problem. It is only known to be when the path was read.
+    same <- if (known) pl_says() else pl_says(not_before = c("na_words", guessed(1L)), open = 1L)
+    expect_identical(says(read(old = "p"), read(now = "p"), files(words), files(words), lazy), same, label = label)
+    # So it is of what is made of the table.
+    more <- function(name) c(read(c(p = "p")), sprintf("%s <- dplyr::mutate(p, txt = paste0(txt, ''))", name))
+    expect_identical(says(more("old"), more("now"), files(words), files(words), lazy)[c("new", "gone")],
+                     pl_says()[c("new", "gone")], label = label)
+    # Two that were given other names and another order.
+    same <- if (known) pl_says() else pl_says(not_before = c("na_words", guessed(2L)), open = 1L)
+    expect_identical(says(read(one = "p", two = "q"), read(three = "q", four = "p"), files(words), files(words), lazy),
+                     same, label = label)
+    # A problem that no table had is new, whichever of them this one was, and one that no table has is gone.
+    fresh <- says(read(old = "p"), read(now = "p"), files(), files(words), lazy)
+    expect_identical(fresh$new, "na_words", label = label)
+    expect_identical(says(read(old = "p"), read(now = "p"), files(words), files(), lazy)$gone, 1L, label = label)
+    # A table that kept its name is known by it, and is not the one that has another.
+    kept <- says(read(a = "p", b = "q"), read(a = "p", b = "q", more = "'a.csv'"), files(words), files(words), lazy)
+    expect_identical(kept, pl_says(new = c("na_words", guessed(1L))), label = label)
+  }
+})
+
 test_that("missing values that appeared are told of the columns that both runs looked at", {
   skip_if_not_installed("readr")
   # What the second table lacks, or has missing, appears as missing below. The

@@ -95,9 +95,9 @@
         length(by_x) != length(by_y) || !length(by_x)) return(NULL)
     return(list(x = by_x, y = by_y, implicit = implicit))
   }
-  by <- .pl_frame_get(frame, "by")
+  by <- .pl_noted(.pl_frame_get(frame, "by"))
   # Keys given by a value that is not in memory are not read, and not guessed.
-  if (inherits(by, "tidyaudit_missing")) return(FALSE)
+  if (.pl_is_missing(by)) return(FALSE)
   if (is.null(by)) {
     common <- intersect(names(x), names(y))
     if (!length(common)) return(NULL)
@@ -365,8 +365,7 @@
       n_in > s$opts$filter_na_rows || !length(exprs)) {
     return(diag)
   }
-  by_expr <- tryCatch(substitute(.by, frame), error = function(e) NULL)
-  if (!is.null(by_expr) && !identical(by_expr, quote(.by))) return(diag)
+  if (!is.null(.pl_by_expr(frame))) return(diag)
   # A condition with a name is something no filter takes.
   if (any(nzchar(names(exprs) %||% ""))) return(diag)
   # The conditions are captured as they were written, which runs nothing, and
@@ -383,34 +382,28 @@
   }
   quos <- ran$quos
   if (!length(quos)) return(diag)
+  # Judged as they will run: after injection, each in its own environment.
+  why <- .pl_pure(quos, rec$caller, .pl_pure_fns, data = x)
+  left <- attr(why, "column")
+  gone <- attr(why, "away")
+  if (!isTRUE(why) && !length(left) && !length(gone)) {
+    diag$na_unchecked <- why
+    return(diag)
+  }
   # Working the conditions out again reads the columns they name, and the
   # columns the table is grouped by: only when those are in memory
   # (pipeline-gate.R). A filter that read a column value by value has left it
   # where it was.
-  named <- unique(c(
-    unlist(lapply(quos, function(q) all.vars(rlang::quo_get_expr(q)))),
-    tryCatch(dplyr::group_vars(x), error = function(e) character())
-  ))
-  named <- intersect(named, names(x))
-  left <- named[!.pl_cols_ok(x, named)]
+  groups <- intersect(tryCatch(dplyr::group_vars(x), error = function(e) character()), names(x))
+  left <- union(left, groups[!.pl_cols_ok(x, groups)])
   if (length(left)) {
     diag$na_unchecked <- .pl_why_cols(left)
     diag$unexamined <- left
     return(diag)
   }
-  # Judged as they will run: after injection, each in its own environment.
-  why <- .pl_pure(quos, rec$caller, .pl_pure_fns, data = x)
-  if (!isTRUE(why)) {
-    # A column the condition reads without naming it where all.vars() looks
-    # (`.data[["v"]]`) is found by the walk through the condition, and is one
-    # more column that was not in memory.
-    left <- attr(why, "column")
-    if (is.null(left)) {
-      diag$na_unchecked <- as.vector(why)
-    } else {
-      diag$na_unchecked <- .pl_why_cols(left)
-      diag$unexamined <- left
-    }
+  if (length(gone)) {
+    diag$na_unchecked <- as.vector(why)
+    .pl_away(gone)
     return(diag)
   }
   names(quos) <- paste0(".pl_p", seq_along(quos))
@@ -464,8 +457,12 @@
 # environment it was written in. rlang::enquos0() captures without injecting,
 # so nothing runs. The function is put into the call itself, so that nothing
 # in the user's code is looked up to find it.
-.pl_capture <- function(frame) {
-  tryCatch(eval(as.call(list(rlang::enquos0, quote(...))), frame), error = function(e) NULL)
+#
+# Each comes back as the audit may have it (.pl_taken_expr()), or with `raw` as
+# the script holds it, for the one place that looks for tables among them.
+.pl_capture <- function(frame, raw = FALSE) {
+  quos <- tryCatch(eval(as.call(list(rlang::enquos0, quote(...))), frame), error = function(e) NULL)
+  if (raw || is.null(quos)) quos else lapply(quos, .pl_taken_expr)
 }
 
 .pl_diag_rows <- function(s, spec, node, inputs, value, frame = NULL) {
@@ -478,7 +475,7 @@
     # position; unless the rows were sorted first, that choice is arbitrary.
     cols <- .pl_dots_exprs(frame)
     diag$by <- vapply(cols, .pl_deparse, character(1L), max = 60L)
-    diag$keep_all <- .pl_frame_flag(frame, ".keep_all") && length(cols) > 0L
+    diag$keep_all <- length(cols) > 0L && .pl_frame_flag(frame, ".keep_all")
     parent <- s$nodes[[node$parents[[1L]]]]
     diag$sorted <- identical(parent$class, "arrange")
     # Dropping an exact copy loses nothing. Only rows that differ from the
@@ -599,7 +596,8 @@
   diag
 }
 
-# Columns reduced with `na.rm = TRUE` while they still contained NAs.
+# Columns reduced with `na.rm = TRUE` while they still contained NAs. A flag
+# that is not in memory may be TRUE: `gone` says what it is called.
 .pl_na_rm_calls <- function(expr, cols) {
   found <- list()
   walk <- function(e) {
@@ -608,10 +606,14 @@
     nms <- names(args) %||% rep("", length(args))
     if ("na.rm" %in% nms) {
       flag <- args[[match("na.rm", nms)]]
-      if (isTRUE(flag) || identical(flag, quote(T))) {
+      gone <- if (.pl_is_away(flag) && identical(flag$type, "logical")) flag$what
+      if (isTRUE(flag) || identical(flag, quote(T)) || !is.null(gone)) {
         fn <- .audit_call_name(e[[1L]])
         vars <- intersect(unlist(lapply(args[nms != "na.rm"], all.vars)), cols)
-        for (v in vars) found[[length(found) + 1L]] <<- list(column = v, fn = fn)
+        for (v in vars) {
+          found[[length(found) + 1L]] <<- c(list(column = v, fn = fn),
+                                            if (!is.null(gone)) list(gone = gone))
+        }
       }
     }
     for (a in args) if (!missing(a)) walk(a)
@@ -625,21 +627,24 @@
 # columns given in `.by`, or for count() everything but the count. A result
 # may well carry the name of an input column (`revenue = sum(revenue)`), so
 # sharing a name says nothing. NULL when `.by` is more than a list of names:
-# working out a selection would mean evaluating it.
+# working out a selection would mean evaluating it. The marker for it when a
+# name in it is not in memory.
 .pl_summary_keys <- function(spec, x, value, frame) {
   if (spec$fn %in% c("count", "tally")) return(utils::head(names(value), -1L))
-  by <- tryCatch(substitute(.by, frame), error = function(e) NULL)
-  if (is.null(by) || identical(by, quote(.by))) {
-    # A wrapper around the verb (tidylog's, say) passes `.by` along in `...`.
-    by <- .pl_dots_exprs(frame)[[".by"]]
-  }
+  # A wrapper around the verb (tidylog's, say) passes `.by` along in `...`.
+  by <- .pl_by_expr(frame) %||% .pl_dots_exprs(frame)[[".by"]]
   if (is.null(by)) {
     groups <- tryCatch(dplyr::group_vars(x), error = function(e) character())
     return(intersect(groups, names(value)))
   }
+  gone <- NULL
   named <- function(e) {
     if (is.symbol(e)) return(as.character(e))
     if (is.character(e)) return(e)
+    if (.pl_is_away(e) && identical(e$type, "character")) {
+      gone <<- e
+      return(character())
+    }
     if (is.call(e) && identical(e[[1L]], quote(c))) {
       parts <- lapply(as.list(e)[-1L], named)
       if (!any(vapply(parts, is.null, logical(1L)))) return(unlist(parts))
@@ -648,14 +653,15 @@
   }
   cols <- named(by)
   if (is.null(cols) || !all(cols %in% names(x)) || !all(cols %in% names(value))) return(NULL)
-  cols
+  if (is.null(gone)) cols else gone
 }
 
 .pl_diag_summarise <- function(s, spec, node, inputs, value, frame) {
   x <- inputs[[1L]]
   if (is.null(x)) return(NULL)
   px <- s$nodes[[node$parents[[1L]]]]
-  keys <- .pl_summary_keys(spec, x, value, frame)
+  keys <- .pl_noted(.pl_summary_keys(spec, x, value, frame))
+  if (.pl_is_away(keys)) keys <- NULL
   diag <- list(n_in = nrow(x), n_out = nrow(value), keys = keys %||% character())
   if (is.null(keys)) diag$keys_unknown <- TRUE
 
@@ -669,13 +675,19 @@
   for (e in exprs) {
     for (hit in .pl_na_rm_calls(e, px$col_names)) {
       p <- .pl_col_now(s, px, x, hit$column)
+      n <- .pl_na_of(p)
+      if (!is.null(hit$gone)) {
+        # Whether any were skipped is not known, of a column that has some or
+        # may have.
+        if (.pl_is_unexamined(p) || isTRUE(n > 0)) .pl_away(hit$gone)
+        next
+      }
       # How many missing values `na.rm = TRUE` skipped is not known of a
       # column that was not examined.
       if (.pl_is_unexamined(p)) {
         unknown <- union(unknown, hit$column)
         next
       }
-      n <- p$n_na
       if (isTRUE(n > 0)) {
         hit$n_na <- n
         hidden[[paste(hit$column, hit$fn)]] <- hit
@@ -744,10 +756,10 @@
     if (!exists(nm, envir = frame, inherits = FALSE) || !.pl_readable(frame, nm)) next
     val <- tryCatch(get(nm, envir = frame, inherits = FALSE),
                     error = function(e) .pl_missing)
-    if (inherits(val, "tidyaudit_missing")) next
+    if (.pl_is_missing(val)) next
     # One that is not in memory is handed back as the marker for that, which
     # is not plain data (.pl_inert()): the call is then not repeated.
-    out[nm] <- list(.pl_taken(val, nm))
+    out[nm] <- list(.pl_noted(.pl_taken(val, nm)))
   }
   out
 }
@@ -757,7 +769,8 @@
   diag <- list()
   if ((identical(spec$pkg, "readr") && !identical(spec$fn, "read_rds")) ||
       identical(spec$key, "vroom::vroom")) {
-    diag$types_declared <- !is.null(.pl_frame_get(frame, "col_types"))
+    # Only whether it was given.
+    diag$types_declared <- !is.null(.pl_frame_get(frame, "col_types", raw = TRUE))
     # Asking the reader for all of its parsing problems makes it parse the
     # whole file. That is done only for a table whose columns are all in
     # memory, where there is nothing left to parse: the count is the count.
@@ -780,7 +793,7 @@
     # read.table() takes `colClasses` itself. read.csv() and its like pass it
     # on in `...`, and one written as an expression is still one that was given.
     dots <- .pl_dots_values(rec)
-    given <- .pl_frame_get(frame, "colClasses") %||% dots$values[["colClasses"]]
+    given <- .pl_noted(.pl_frame_get(frame, "colClasses")) %||% dots$values[["colClasses"]]
     # One with a class is asked nothing: is.na() of it is a method, and a
     # script can write that method.
     diag$types_declared <- "colClasses" %in% dots$unread ||
@@ -891,8 +904,8 @@
   for (i in seq_along(args)) {
     if (nms[[i]] %in% skip) next
     if (!nzchar(nms[[i]])) return(NULL)
-    value <- .pl_safe_value(args[[i]], rec$caller)
-    if (inherits(value, "tidyaudit_missing")) return(NULL)
+    value <- .pl_noted(.pl_safe_value(args[[i]], rec$caller))
+    if (.pl_is_missing(value)) return(NULL)
     out[nms[[i]]] <- list(value)
   }
   out

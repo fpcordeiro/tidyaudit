@@ -5626,6 +5626,63 @@ test_that("what a variable or an argument holds is read only when it is in memor
   expect_identical(pl_strict_run(cases$short_circuit, "plain", before = pl_bad)$total, "rejected")
 })
 
+test_that("a value written into an expression is read only when it is in memory", {
+  skip_if_not_installed("readr")
+  skip_if_not_installed("vroom")
+  # `!!`, bquote() and do.call() write values into a call. Whoever takes the
+  # call apart comes upon them, and looking at one reads it. `key` is text that
+  # R makes of `bad` when something asks for it, and nothing in these scripts
+  # does: not the condition, which `&&` leaves before it gets there, and not
+  # merge(), which makes nothing of an argument it does not know.
+  key <- c("key <- as.character(bad)", "x <- data.frame(id = 1:2)")
+  cases <- list(
+    # The reviewer's case.
+    data = "kept <- rlang::inject(dplyr::filter(x, FALSE && .data[[!!key]] > 0))",
+    env = "kept <- rlang::inject(dplyr::filter(x, FALSE && .env[[!!key]] > 0))",
+    list = c("cfg <- list(skip = TRUE)",
+             "kept <- rlang::inject(dplyr::filter(x, FALSE && cfg[[!!key]]))"),
+    dots = c("pick <- function(data, ...) dplyr::filter(data, ...)",
+             "kept <- rlang::inject(pick(x, FALSE && .data[[!!key]] > 0))"),
+    do_call = "kept <- do.call(dplyr::filter, list(x, bquote(FALSE && .data[[.(key)]] > 0)))",
+    unused = "both <- eval(bquote(merge(x, x, by = 'id', note = c(.(key)))))"
+  )
+  cases <- lapply(cases, function(lines) c(key, lines, pl_reject))
+  expect_as_plain(cases, before = pl_bad)
+  expect_as_plain(cases, before = pl_bad, warn = 1)
+  for (name in names(cases)) {
+    expect_identical(pl_strict_run(cases[[name]], "plain", before = pl_bad)$total, "rejected",
+                     label = name)
+  }
+})
+
+test_that("a step whose call holds a value that is not in memory is recorded as not fully checked", {
+  skip_if_not_installed("readr")
+  # The verb reads the value it was given and leaves it where it was. What the
+  # audit would have worked out from it is not worked out, and is on record.
+  given <- function(line, value, called = "a value placed in the call") {
+    audit <- pl_run(c(
+      sprintf("v <- readr::read_csv(I('v\\n%s\\n'), col_types = 'c', lazy = TRUE)$v", value),
+      "x <- data.frame(id = c(1, 2, 2), g = c('a', NA, 'b'), n = c(1, NA, 3))",
+      "y <- data.frame(id = c(2, 4), w = 1:2)", paste("out <-", line)
+    ))
+    expect_length(audit$notes, 0L)
+    hits <- Filter(function(u) identical(u$table, "out") && identical(u$kind, "given"), audit$unchecked)
+    expect_length(hits, 1L)
+    expect_match(hits[[1L]]$why, paste(called, "was not in memory"), fixed = TRUE)
+    pl_named(audit, "out")
+  }
+  join <- given("eval(bquote(merge(x, y, by = c(.(v)))))", "id", "`by`")
+  expect_null(join$diag$by_x)
+  expect_match(join$diag$why, "not in memory", fixed = TRUE)
+  grouped <- given("rlang::inject(dplyr::summarise(x, total = sum(n), .by = !!v))", "g")
+  expect_true(grouped$diag$keys_unknown)
+  both <- given("rlang::inject(dplyr::summarise(x, total = sum(n), .by = c(!!v, 'id')))", "g")
+  expect_true(both$diag$keys_unknown)
+  kept <- given("rlang::inject(dplyr::filter(x, .data[[!!v]] > 1))", "n")
+  expect_null(kept$diag$na_dropped)
+  expect_match(kept$diag$na_unchecked, "a value placed in the call", fixed = TRUE)
+})
+
 test_that("a step given a value that is not in memory is recorded as not fully checked", {
   skip_if_not_installed("readr")
   skip_if_no_page()

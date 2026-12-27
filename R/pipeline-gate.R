@@ -27,14 +27,30 @@
 # the gate does not.
 .pl_in_memory <- function(x) .Call(C_pl_in_memory, x)
 
-# What stands for a value of the script's that the audit found in a variable
-# or was handed as an argument, and did not take because it is not in memory.
-# It counts as a value that cannot be had (`tidyaudit_missing`), so that
-# nothing is worked out from it, and it is not NULL, so that an argument that
-# was given is not taken for one that was not.
-.pl_not_taken <- function(value) {
-  structure(list(type = typeof(value)), class = c("tidyaudit_away", "tidyaudit_missing"))
+# What stands for a value of the script's that the audit came to, in a
+# variable, in an argument or inside an expression, and did not take because
+# it is not in memory. It counts as a value that cannot be had
+# (`tidyaudit_missing`), so that nothing is worked out from it, and it is not
+# NULL, so that an argument that was given is not taken for one that was not.
+#
+# It says what the value is called (`what`), which is what goes on record
+# (.pl_away()), and what is known of it without reading it: its type, what
+# kind of value it is (.pl_is_constant(), .pl_ordinary()) and what a call
+# shows in its place (.pl_deparse()).
+.pl_not_taken <- function(value, what = "a value placed in the call") {
+  structure(
+    list(what = what, type = typeof(value), constant = .pl_is_constant(value),
+         ordinary = .pl_ordinary(value), bare = .pl_ordinary(value, bare = TRUE),
+         shown = .pl_placeholder(value)),
+    class = c("tidyaudit_away", "tidyaudit_missing")
+  )
 }
+
+# TRUE for .pl_not_taken(), and for any marker of a value that cannot be had.
+# These are asked of values of the script's as well, and a class can be kept in
+# a vector that is not in memory.
+.pl_is_away <- function(x) .pl_class_in_memory(x) && inherits(x, "tidyaudit_away")
+.pl_is_missing <- function(x) .pl_class_in_memory(x) && inherits(x, "tidyaudit_missing")
 
 # A value of the script's that is not one of the tables the audit follows, as
 # far as the audit may have it: the value when all of it is in memory, and
@@ -42,21 +58,73 @@
 # place where it is fetched (.pl_safe_value(), .pl_frame_get(),
 # .pl_dots_values()), and not at each of the places that use one.
 #
-# A table is the one thing handed on with columns that are not in memory: its
-# columns are asked about one by one wherever they are read (.pl_look()). Its
-# names, its class and its other attributes are in memory, or it is not
-# handed on either.
-#
-# `what` names the value for the record of what a step was given and could
-# not be read (.pl_away()).
-.pl_taken <- function(value, what = NULL) {
+# Two things are handed on that are not in memory as a whole. A table: its
+# columns are asked about one by one wherever they are read (.pl_look()), and
+# its names, its class and its other attributes are in memory, or it is not
+# handed on either. And an expression, for which see .pl_taken_expr().
+.pl_taken <- function(value, what = "a value placed in the call") {
   if (.pl_is_df(value)) {
     if (.pl_attributes_in_memory(value)) return(value)
   } else if (.pl_in_memory(value)) {
     return(value)
+  } else if (is.call(value)) {
+    return(.pl_taken_expr(value, what))
   }
-  .pl_away(what)
-  .pl_not_taken(value)
+  .pl_not_taken(value, what)
+}
+
+# An expression of the script's, as far as the audit may have it.
+#
+# An expression is not always made of names and constants. `!!`, bquote(),
+# do.call() and their like write values into one, and such a value is as much
+# the script's as one that a variable holds: taking the expression apart finds
+# it, and looking at it reads it. So each one that is not in memory is replaced
+# by the marker for it, and what comes back can be walked through, compared and
+# taken apart without reading anything. Every expression comes through here,
+# at the place where it is fetched (.pl_arg_expr(), .pl_dots_exprs(),
+# .pl_capture(), .pl_stmt_open()).
+#
+# `what` names the values in it, when it is the expression that has a name. Of
+# an expression nested deeper than R can follow, nothing is known.
+.pl_taken_expr <- function(expr, what = "a value placed in the call") {
+  if (missing(expr)) return(quote(expr = ))
+  tryCatch(.pl_marked(expr, what), error = function(e) .pl_not_taken(expr, what))
+}
+
+.pl_marked <- function(expr, what) {
+  if (.pl_in_memory(expr)) return(expr)
+  if (!is.call(expr) && !is.pairlist(expr)) return(.pl_taken(expr, what))
+  if (!.pl_attributes_in_memory(expr)) return(.pl_not_taken(expr, what))
+  # A formula and a quosure are calls with a class, and a class can have
+  # methods for taking them apart. It is put back when that is done.
+  cls <- oldClass(expr)
+  oldClass(expr) <- NULL
+  for (i in seq_along(expr)) {
+    part <- expr[[i]]
+    if (!missing(part) && !is.null(part)) expr[[i]] <- .pl_marked(part, what)
+  }
+  oldClass(expr) <- cls
+  expr
+}
+
+# What the values are called that `expr` has a marker for.
+.pl_gone <- function(expr) {
+  if (.pl_is_away(expr)) return(expr$what)
+  if (!is.call(expr)) return(character())
+  unique(unlist(lapply(seq_along(expr)[-1L], function(i) {
+    part <- expr[[i]]
+    if (!missing(part)) .pl_gone(part)
+  })))
+}
+
+# TRUE for a constant as the parser writes them: one value and nothing else.
+.pl_is_constant <- function(x) is.atomic(x) && is.null(attributes(x)) && length(x) == 1L
+
+# What a deparsed call shows for a value that is not written out.
+.pl_placeholder <- function(x) {
+  if (is.function(x)) return("<function>")
+  if (.pl_is_df(x)) return("<data>")
+  if (is.atomic(x) || is.list(x)) "<value>" else "<object>"
 }
 
 # Puts on record that the step being recorded was given `what`, or names it,
@@ -70,6 +138,14 @@
   if (is.null(s) || is.null(s$away) || !length(what)) return(invisible(NULL))
   s$away <- c(s$away, what)
   invisible(NULL)
+}
+
+# Hands back what was fetched, and puts it on record if it is the marker for a
+# value that was not taken. Fetching a value leaves no record: what wanted it
+# does.
+.pl_noted <- function(x) {
+  if (.pl_is_away(x)) .pl_away(x$what)
+  x
 }
 
 # TRUE when the attributes of `x` can be read from memory: the names, the row

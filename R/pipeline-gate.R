@@ -165,8 +165,8 @@
 
 # TRUE for a data frame, asked of a value of the script's of which nothing
 # is known yet: is.data.frame() reads the class, so the class is asked about
-# first. A value whose class is not in memory is no table the audit knows of
-# (.pl_followable() puts a list of that kind on record).
+# first. A value whose class is not in memory is no table the audit knows of,
+# and a list of that kind may be one all the same (.pl_any_table()).
 .pl_is_df <- function(x) .pl_class_in_memory(x) && is.data.frame(x)
 
 # TRUE when `x` is a list whose elements can be taken one by one without any

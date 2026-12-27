@@ -553,7 +553,7 @@ audit_last <- function() .pl$last
   # Data frames that already exist are inputs to explain only if used.
   for (nm in .pl_env_names(env)) {
     val <- get0(nm, envir = env, inherits = FALSE)
-    if (.pl_is_df(val)) s$seen[[nm]] <- rlang::obj_address(val)
+    if (.pl_any_table(val)) s$seen[[nm]] <- rlang::obj_address(val)
   }
   .pl$session <- s
   tryCatch(.pl_install_shims(), error = function(e) {

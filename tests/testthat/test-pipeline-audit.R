@@ -8038,6 +8038,75 @@ test_that("tables in a list of which nothing was taken may be any of those a run
   }
 })
 
+# Runs `expr` with every table that has an attribute `held` taken for one that
+# cannot be followed: an attribute of it is not in memory, or its class is not.
+# What readr leaves unread of a class is in memory once a verb has asked for it.
+# That need not be so of every package.
+pl_held <- function(expr, class) {
+  of_class <- tidyaudit:::.pl_class_in_memory
+  of_table <- tidyaudit:::.pl_attributes_in_memory
+  free <- function(x) is.null(attr(x, "held", exact = TRUE))
+  testthat::with_mocked_bindings(
+    expr,
+    .pl_class_in_memory = function(x) (!class || free(x)) && of_class(x),
+    .pl_attributes_in_memory = function(x) free(x) && of_table(x), .package = "tidyaudit"
+  )
+}
+
+test_that("a table that could not be followed is one of those a bind was given", {
+  run <- function(held, class, cols, made, baseline = NULL) {
+    pl_held(pl_run(c(
+      "x <- data.frame(id = 1:2, v = c(1, 2))", "k <- data.frame(id = 5:6, v = c(8, 9))",
+      sprintf("y <- structure(data.frame(id = 3:4, %s), held = %s)", cols, if (held) "TRUE" else "NULL"), made
+    ), baseline = baseline), class)
+  }
+  cases <- list("out <- dplyr::bind_rows(x, y)", c("l <- list(x, y)", "out <- dplyr::bind_rows(l)"),
+                "out <- dplyr::bind_rows(dplyr::filter(k, v > 8), y)")
+  for (made in cases) for (class in c(TRUE, FALSE)) {
+    label <- paste(made[[length(made)]], if (class) "class" else "attribute")
+    lazy <- run(TRUE, class, "v = 3:4", made)
+    expect_length(lazy$notes, 0L)
+    step <- pl_named(lazy, "out")
+    expect_identical(step$diag[c("n_inputs", "unread")], list(n_inputs = 2L, unread = 1L), label = label)
+    # The other one is known, and is what the graph draws.
+    expect_length(step$parents, 1L)
+    expect_identical(step$diag$rows, if (grepl("filter", label)) 1L else 2L, label = label)
+    given <- Filter(function(u) identical(u$kind, "given"), lazy$unchecked)
+    expect_match(given[[1L]]$what, "what bind_rows() did, as far as that depends on one of the tables it was given",
+                 fixed = TRUE)
+    # Its columns were not known, so that a column was not in every table is not new.
+    full <- run(FALSE, class, "w = 3:4", made, lazy)
+    expect_true("bind_partial" %in% pl_codes(full), label = label)
+    expect_true(isTRUE(pl_flag(full, "bind_partial")$not_checked_before), label = label)
+    expect_false(isTRUE(pl_flag(full, "bind_partial")$new), label = label)
+  }
+})
+
+test_that("a table that was there before the audit is on record once a step was given it", {
+  run <- function(lines, held, class, baseline = NULL) {
+    e <- pl_env()
+    e$k <- data.frame(id = 3:5)
+    e$y <- structure(data.frame(id = 3:5, g = c("e", "E", "e")), held = if (held) TRUE)
+    pl_held(pl_run(lines, env = e, baseline = baseline), class)
+  }
+  for (class in c(TRUE, FALSE)) {
+    aside <- run(c("a <- dplyr::filter(k, id > 4)", "b <- dplyr::mutate(a, z = 1)"), TRUE, class)
+    expect_length(aside$unreadable, 0L)
+    expect_false(tidyaudit:::.pl_adrift(aside))
+    given <- run(c("a <- dplyr::semi_join(k, y, by = 'id')", "b <- dplyr::mutate(a, z = 1)"), TRUE, class)
+    expect_true(tidyaudit:::.pl_adrift(given))
+    expect_true("y" %in% unlist(lapply(given$unreadable, `[[`, "name")))
+    # And so is what a verb made of it, when that goes by no name.
+    made <- "n <- nrow(dplyr::mutate(dplyr::filter(y, id > 3), z = 1))"
+    lazy <- run(made, TRUE, class)
+    expect_true(tidyaudit:::.pl_adrift(lazy))
+    expect_identical(vapply(lazy$unreadable, `[[`, 1L, "ncol"), c(2L, 3L))
+    full <- run(made, FALSE, class, lazy)
+    expect_identical(pl_compared(full), pl_says(not_before = "category_variants"))
+    expect_identical(pl_compared(run(made, TRUE, class, full)), pl_says(open = 1L))
+  }
+})
+
 test_that("what is not known of a step in one of two runs is not a difference between them", {
   skip_if_not_installed("readr")
   values <- c(p = "a.csv", q = "b.csv", key = "id", word = "zz")

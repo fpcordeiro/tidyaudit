@@ -128,24 +128,31 @@
 }
 
 # Puts on record that the step being recorded was given `what`, or names it,
-# and that it was not in memory: whatever the audit would have worked out
-# from it was not worked out. The record is the step's (`away` on its node),
-# and is what says so in the report and when two runs are compared
-# (.pl_unchecked()). Outside the recording of a step there is nothing to put
-# it on.
-.pl_away <- function(what) {
+# that it was not in memory, and what it was wanted for: the findings, by their
+# codes (.pl_value_codes), that could not be looked for without it, in the
+# columns they would be about when they are about one column each. Without
+# `codes` that is everything the audit has to say of what the step did.
+#
+# So it is called where a value is wanted, once it is, and not where one is
+# fetched. A value from which nothing would have been worked out leaves nothing
+# out, and no record. One that says too much takes for unknown what is known,
+# when two runs are compared.
+#
+# The record is the step's (`away` on its node), and is what says so in the
+# report and in the comparison (.pl_unchecked()). Outside the recording of a
+# step there is nothing to put it on.
+.pl_away <- function(what, codes = NULL, columns = NULL) {
   s <- .pl$session
-  if (is.null(s) || is.null(s$away) || !length(what)) return(invisible(NULL))
-  s$away <- c(s$away, what)
+  none <- function(x) !is.null(x) && !length(x)
+  if (is.null(s) || is.null(s$away) || !length(what) || none(codes) || none(columns)) {
+    return(invisible(NULL))
+  }
+  # One that is NULL is left out.
+  entry <- list(what = what)
+  entry$codes <- codes
+  entry$columns <- columns
+  s$away[[length(s$away) + 1L]] <- entry
   invisible(NULL)
-}
-
-# Hands back what was fetched, and puts it on record if it is the marker for a
-# value that was not taken. Fetching a value leaves no record: what wanted it
-# does.
-.pl_noted <- function(x) {
-  if (.pl_is_away(x)) .pl_away(x$what)
-  x
 }
 
 # TRUE when the attributes of `x` can be read from memory: the names, the row

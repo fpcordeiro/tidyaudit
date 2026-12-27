@@ -511,9 +511,12 @@
   if (raw) value else .pl_taken(value, name)
 }
 
-# TRUE when the formal `name` of a finished call was given as TRUE, by a value
-# that is in memory.
-.pl_frame_flag <- function(frame, name) isTRUE(.pl_noted(.pl_frame_get(frame, name)))
+# TRUE when the formal `name` of a finished call was given as TRUE. NA when it
+# may have been: a flag that is not in memory.
+.pl_frame_flag <- function(frame, name) {
+  value <- .pl_noted(.pl_frame_get(frame, name))
+  if (.pl_is_away(value) && identical(value$type, "logical")) NA else isTRUE(value)
+}
 
 # Value of an argument expression when it can be had for free: a constant, a
 # variable that is already evaluated, or literals combined with c()/list().
@@ -577,7 +580,9 @@
 # longer holds a path it is recovered from the call as written: read if it is
 # a constant or a variable, and put together again only if nothing but base
 # path functions and plain values are involved (pipeline-pure.R). A path the
-# user's own function builds is left unknown rather than built twice.
+# user's own function builds is left unknown rather than built twice. One that
+# only a value that is not in memory keeps from being put together comes back
+# as the marker for that value, as one that is such a value itself does.
 #
 # Not every reader is pointed at a file. Some are handed the data itself
 # (`text = `, a string of several lines, `I()`), others a command whose output
@@ -599,10 +604,13 @@
   if (is.null(expr) || !is.environment(rec$caller)) return(path)
   val <- if (!is.call(expr)) {
     .pl_safe_value(expr, rec$caller)
-  } else if (isTRUE(.pl_pure(expr, rec$caller, .pl_path_fns, bare = TRUE))) {
-    tryCatch(eval(expr, rec$caller), error = function(e) NULL)
   } else {
-    NULL
+    why <- .pl_pure(expr, rec$caller, .pl_path_fns, bare = TRUE)
+    if (isTRUE(why)) {
+      tryCatch(eval(expr, rec$caller), error = function(e) NULL)
+    } else if (length(attr(why, "away"))) {
+      .pl_not_taken("", attr(why, "away"))
+    }
   }
   # A path given by a value that is not in memory stays one that was not
   # read, whatever the reader has made of its argument since.
@@ -1875,15 +1883,21 @@
     node$wrote_away <- unique(c(node$wrote_away, spec$fn))
     s$nodes[[id]] <- node
   }
+  # Adding to a file keeps what was in it; anything else replaces it. Which of
+  # the two it was matters to a file that this run has written already.
+  append <- .pl_frame_flag(frame, "append")
+  if (is.na(append) && length(known$written_by)) {
+    node <- s$nodes[[id]]
+    node$append_away <- unique(c(node$append_away, spec$fn))
+    s$nodes[[id]] <- node
+  }
   f <- .pl_file(s, path)
   f$written_by <- union(f$written_by, id)
   s$files[[f$key]] <- f
   s$io[[length(s$io) + 1L]] <- list(
     type = "write", op = spec$fn, node = id, file = f$id, stmt = s$stmt,
     script = s$script, nrow = written$nrow, ncol = written$ncol,
-    overwrote_input = overwrote,
-    # Adding to a file keeps what was in it; anything else replaces it.
-    append = .pl_frame_flag(frame, "append")
+    overwrote_input = overwrote, append = append
   )
   invisible(NULL)
 }

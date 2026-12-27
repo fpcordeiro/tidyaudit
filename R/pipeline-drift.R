@@ -517,14 +517,14 @@
 # run. Without a step it is asked of the run as a whole.
 .pl_not_made <- function(side, f, id = NA_character_) {
   # What is said of the files of a run rests on their paths.
-  if (identical(f$basis, "paths")) return(side$paths)
+  if (identical(.pl_basis(f), "paths")) return(side$paths)
   records <- c(if (length(id) && !is.na(id)) side$left[[id]], side$lost)
   any(vapply(records, .pl_covers, logical(1L), f = f))
 }
 
 # TRUE for a finding about the values in one column.
 .pl_about_column <- function(f) {
-  identical(f$basis, "column") && length(f$node) > 0L && length(f$columns) == 1L
+  identical(.pl_basis(f), "column") && length(f$node) > 0L && length(f$columns) == 1L
 }
 
 # The tables step `id` was made from in which the column of finding `f` was not
@@ -573,7 +573,7 @@
 # when the other run did not examine all that its finding is about.
 .pl_ask <- function(side, f, id, full = TRUE) {
   if (is.na(id)) return("no step")
-  if (identical(f$basis, "column") &&
+  if (identical(.pl_basis(f), "column") &&
       !all(unlist(f$columns) %in% .pl_valid_text(side$x$nodes[[id]]$col_names))) {
     return("no step")
   }
@@ -781,24 +781,22 @@
 }
 
 # The findings of an earlier run. An audit saved by an earlier version does not
-# say of a problem in a column that it is one, nor where it was met again. The
-# rules read nothing but what an audit has on record, so they are asked once
-# more, and what they say of a finding goes with it.
+# say of a problem in a column where it was met again. The rules read nothing
+# but what an audit has on record, so they are asked once more, and what they
+# say of such a finding goes with it.
 .pl_old_flags <- function(x) {
   flags <- Filter(function(f) !identical(f$area, "drift"), x$flags)
-  rests <- vapply(flags, function(f) f$basis %||% "", character(1L))
-  about <- vapply(flags, function(f) .pl_check_of[[f$code]] %||% "", character(1L))
-  if ("column" %in% rests || !"columns" %in% about) return(flags)
+  silent <- vapply(flags, function(f) {
+    identical(.pl_basis(f), "column") && is.null(f$also_at)
+  }, logical(1L))
+  if (!any(silent)) return(flags)
   x$drift <- NULL
   again <- tryCatch(.pl_flags(x), error = function(e) list())
   key <- function(fs) {
     vapply(fs, function(f) paste(f$node, f$code, .pl_flag_cols(f), sep = "\r"), character(1L))
   }
   at <- match(key(flags), key(again))
-  for (i in which(!is.na(at))) {
-    flags[[i]]$basis <- again[[at[[i]]]]$basis
-    flags[[i]]$also_at <- again[[at[[i]]]]$also_at
-  }
+  for (i in which(silent & !is.na(at))) flags[[i]]$also_at <- again[[at[[i]]]]$also_at
   flags
 }
 

@@ -475,7 +475,7 @@
     # position; unless the rows were sorted first, that choice is arbitrary.
     cols <- .pl_dots_exprs(frame)
     diag$by <- vapply(cols, .pl_deparse, character(1L), max = 60L)
-    diag$keep_all <- length(cols) > 0L && .pl_frame_flag(frame, ".keep_all")
+    diag$keep_all <- length(cols) > 0L && isTRUE(.pl_frame_flag(frame, ".keep_all"))
     parent <- s$nodes[[node$parents[[1L]]]]
     diag$sorted <- identical(parent$class, "arrange")
     # Dropping an exact copy loses nothing. Only rows that differ from the

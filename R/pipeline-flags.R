@@ -91,14 +91,19 @@
   writers <- list()
   for (io in x$io) {
     if (identical(io$type, "write")) {
-      # A write replaces what the file held, unless it appends to it.
-      writers[[io$file]] <- if (isTRUE(io$append)) c(writers[[io$file]], io$node) else io$node
+      # A write replaces what the file held, unless it adds to it, or may have.
+      keeps <- isTRUE(io$append) || .pl_append_unknown(io)
+      writers[[io$file]] <- if (keeps) c(writers[[io$file]], io$node) else io$node
     } else if (length(writers[[io$file]])) {
       via[[io$node]] <- writers[[io$file]]
     }
   }
   via
 }
+
+# TRUE for a write that was told whether to add to its file by a value that was
+# not in memory (.pl_frame_flag()).
+.pl_append_unknown <- function(io) isTRUE(is.na(io$append))
 
 .pl_flags <- function(x) {
   x$children <- .pl_children(x)
@@ -113,14 +118,13 @@
 
   flags <- list()
   add <- function(node, severity, code, area, title, detail = NULL,
-                  columns = NULL, where = NULL, basis = NULL) {
+                  columns = NULL, where = NULL) {
     flags[[length(flags) + 1L]] <<- list(
       node = if (is.null(node)) NULL else node$id,
       table = if (is.null(node)) NULL else .pl_node_title(x, node$id),
       severity = severity, code = code, area = area, title = title,
       detail = detail, columns = columns,
-      where = where %||% (if (is.null(node)) "" else .pl_where(x, node)),
-      basis = basis
+      where = where %||% (if (is.null(node)) "" else .pl_where(x, node))
     )
     invisible(NULL)
   }
@@ -197,12 +201,12 @@
   }
 
   # A problem in a column is raised once. The steps further down at which it
-  # was met again go with the finding, for the comparison of two runs
-  # (.pl_mark_new()).
+  # was met again go with the finding, if only to say that there were none, for
+  # the comparison of two runs (.pl_mark_new()).
   for (i in seq_along(flags)) {
     f <- flags[[i]]
-    if (identical(f$basis, "column")) {
-      flags[[i]]$also_at <- x$again[[.pl_env_key(f$node, f$code, f$columns[1L])]]
+    if (identical(.pl_basis(f), "column")) {
+      flags[[i]]$also_at <- x$again[[.pl_env_key(f$node, f$code, f$columns[1L])]] %||% character()
     }
   }
 
@@ -238,32 +242,25 @@
   if (is.null(node) || !is.null(node$nested_in) || isTRUE(node$abandoned)) {
     return(seen)
   }
-  # A finding says what it rests on: what the step did, as worked out from
-  # what it was given (`step`), the table the step left (`table`), or one of
-  # that table's columns (`column`). When a step was given a value that was not
-  # in memory, it is the first kind that could not be looked for (.pl_covers()).
-  resting_on <- function(basis) function(...) add(..., basis = basis)
   d <- node$diag
   if (!is.null(d)) {
-    did <- resting_on("step")
     switch(
       node$class,
-      join      = .pl_rules_join(node, d, did),
-      filter    = .pl_rules_filter(node, d, did),
+      join      = .pl_rules_join(node, d, add),
+      filter    = .pl_rules_filter(node, d, add),
       drop_na   = ,
       distinct  = ,
-      slice     = .pl_rules_rows(node, d, did),
+      slice     = .pl_rules_rows(node, d, add),
       mutate    = ,
-      fill      = .pl_rules_mutate(x, node, d, did),
-      summarise = .pl_rules_summarise(x, node, d, did),
-      bind      = .pl_rules_bind(node, d, did),
-      read      = .pl_rules_read(x, node, d, did),
+      fill      = .pl_rules_mutate(x, node, d, add),
+      summarise = .pl_rules_summarise(x, node, d, add),
+      bind      = .pl_rules_bind(node, d, add),
+      read      = .pl_rules_read(x, node, d, add),
       NULL
     )
   }
-  left <- resting_on("table")
-  .pl_rules_step(x, node, left)
-  .pl_rules_columns(x, node, resting_on("column"), seen)
+  .pl_rules_step(x, node, add)
+  .pl_rules_columns(x, node, add, seen)
 }
 
 
@@ -1160,8 +1157,7 @@
         sprintf("%d file%s addressed by an absolute path", length(paths),
                 if (length(paths) == 1L) " is" else "s are"),
         paste0("For example ", .pl_quote_vals(utils::head(paths, 2L)),
-               ". The script only runs where that exact folder exists."),
-        basis = "paths")
+               ". The script only runs where that exact folder exists."))
   }
   invisible(NULL)
 }
@@ -1174,17 +1170,22 @@
   f <- x$files[[io$file]]
   node <- x$nodes[[io$node]]
   where <- .pl_stmt_where(x, x$statements[[io$stmt %||% ""]])
+  # Whether it replaced what the file held is not always known, and is not
+  # said then: see .pl_unchecked() for the file that was written before.
+  unknown <- .pl_append_unknown(io)
+  replaced <- !isTRUE(io$append) && !unknown
   if (isTRUE(io$overwrote_input)) {
     add(node, "high", "raw_overwritten", "files",
         sprintf("%s() %s `%s`, a file this pipeline read as input", io$op,
-                if (isTRUE(io$append)) "added rows to" else "overwrote", f$display),
-        if (isTRUE(io$append)) {
-          "The file no longer holds what was read from it: run again, the pipeline starts from different data."
-        } else {
+                if (replaced) "overwrote" else if (unknown) "wrote to" else "added rows to",
+                f$display),
+        if (replaced) {
           "The original contents are gone: the pipeline can no longer be re-run from the same raw data."
+        } else {
+          "The file no longer holds what was read from it: run again, the pipeline starts from different data."
         },
-        where = where, basis = "paths")
-  } else if (!is.null(written[[io$file]]) && !isTRUE(io$append)) {
+        where = where)
+  } else if (!is.null(written[[io$file]]) && replaced) {
     add(node, "medium", "written_twice", "files",
         sprintf("`%s` is written twice in one run", f$display),
         if (nzchar(written[[io$file]])) {
@@ -1192,7 +1193,7 @@
         } else {
           "Only the second version survives."
         },
-        where = where, basis = "paths")
+        where = where)
   }
   written[[io$file]] <- where
   written
@@ -1517,7 +1518,14 @@
     if (length(node$wrote_away)) {
       add(node, "given", "files",
           sprintf("where %s wrote the table", paste0(node$wrote_away, "()", collapse = ", ")),
-          "the path was given by a value that was not in memory when the audit looked",
+          "the path depends on a value that was not in memory when the audit looked",
+          paths = TRUE)
+    }
+    if (length(node$append_away)) {
+      add(node, "given", "files",
+          sprintf("whether %s replaced what its file held",
+                  paste0(node$append_away, "()", collapse = ", ")),
+          "`append` was given by a value that was not in memory when the audit looked",
           paths = TRUE)
     }
     if (node$class %in% .pl_generic_classes && length(node$changes$nas_left)) {
@@ -1585,6 +1593,32 @@
 # what they did to each column is read off its counts before and after.
 .pl_generic_classes <- c("reshape", "bind", "setop", "untracked", "modify", "select")
 
+# What a finding rests on, by its code: the table a step left (`table`), one
+# of that table's columns (`column`), the paths of the files the run read and
+# wrote (`paths`), or the code and the run as a whole (`run`). Every other one
+# rests on what a step did, as worked out from what it was given (`step`).
+#
+# When two runs are compared, this is what says which of the checks that were
+# not made could have found it (.pl_not_made()). It is read off the code and is
+# not kept with a finding, so that it holds for an audit saved by any version.
+.pl_resting_on <- list(
+  table = c("empty_result", "key_absent", "key_invalid", "duplicate_rows", "pivot_list",
+            "missing_rose", "still_grouped"),
+  column = c("unnamed_columns", "similar_names", "all_missing", "constant", "category_variants",
+             "padded", "na_words", "empty_strings", "text_number", "text_date", "near_unique",
+             "inexact_number", "infinite", "nan", "sentinel", "negatives", "future_date",
+             "ancient_date"),
+  paths = c("raw_overwritten", "written_twice", "absolute_paths"),
+  run = c("error", "error_caught", "warning", "setwd", "unseeded_random")
+)
+
+.pl_basis <- function(f) {
+  for (basis in names(.pl_resting_on)) {
+    if (f$code %in% .pl_resting_on[[basis]]) return(basis)
+  }
+  "step"
+}
+
 # The areas of the report a step's own checks belong to, by its class.
 .pl_class_areas <- list(
   join = "joins", filter = c("rows", "missing"), slice = "rows",
@@ -1629,7 +1663,7 @@
   if (identical(u$kind, "table")) return(identical(.pl_unversioned(u$table), .pl_unversioned(f$table)))
   # Of a step that was given a value that was not in memory, nothing that
   # rests on what the step did.
-  if (identical(u$kind, "given")) return(!isTRUE(f$basis %in% c("table", "column")))
+  if (identical(u$kind, "given")) return(!.pl_basis(f) %in% c("table", "column"))
   if (!identical(u$kind, .pl_check_of[[f$code]])) return(FALSE)
   !u$kind %in% .pl_by_column || any(unlist(f$columns) %in% u$columns)
 }

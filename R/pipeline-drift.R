@@ -624,11 +624,13 @@
 # What a finding that was raised without having examined all it is about is
 # called in a run that did: whether `.keep_all` was set, and whether the rows
 # that were dropped differ from the ones that were kept, decide between two of
-# them, and a column that changed its type may have lost values.
-.pl_also_called <- list(
-  distinct = "distinct_arbitrary", distinct_arbitrary = "distinct",
-  type_changed = c("coercion_na", "factor_codes")
-)
+# them, and a column that changed its type may have lost values. Of rows that
+# were sorted first neither is asked.
+.pl_also_called <- function(f, node) {
+  if (isTRUE(node$diag$sorted)) return(NULL)
+  switch(f$code, distinct = "distinct_arbitrary", distinct_arbitrary = "distinct",
+         type_changed = c("coercion_na", "factor_codes"))
+}
 
 # What a run says of the problem of finding `f`, a finding of the other run, at
 # step `id` of its own: that it was `there`, that it was `clear`, that it was
@@ -650,7 +652,7 @@
     if (!setequal(both(side$found[[.pl_env_key(id, f$code)]]), both(f$columns))) return("clear")
     return(if (any(unlist(f$columns) %in% unseen)) "unasked" else "there")
   }
-  codes <- c(f$code, if (length(left)) .pl_also_called[[f$code]])
+  codes <- c(f$code, if (length(left)) .pl_also_called(f, side$x$nodes[[id]]))
   # What a step did is one finding, and the columns are a detail of it: it is
   # the same finding when one of the runs could not say all of them.
   loose <- length(either) > 0L && !isTRUE(.pl_check_of[[f$code]] %in% .pl_by_column)

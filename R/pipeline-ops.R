@@ -507,15 +507,17 @@
     cols <- .pl_dots_exprs(frame)
     diag$by <- vapply(cols, .pl_deparse, character(1L), max = 60L)
     keep_all <- length(cols) > 0L && .pl_frame_flag(frame, ".keep_all")
-    if (is.na(keep_all)) .pl_away(".keep_all", c("distinct", "distinct_arbitrary"))
-    diag$keep_all <- isTRUE(keep_all)
     parent <- s$nodes[[node$parents[[1L]]]]
     diag$sorted <- identical(parent$class, "arrange")
+    if (is.na(keep_all) && !diag$sorted) {
+      .pl_away(".keep_all", c("distinct", "distinct_arbitrary"))
+    }
+    diag$keep_all <- isTRUE(keep_all)
     # Dropping an exact copy loses nothing. Only rows that differ from the
     # one kept make the choice matter.
     # It takes every value of every column of the input: only when all of
     # them are in memory (pipeline-gate.R).
-    if (diag$keep_all && as.double(nrow(x)) * ncol(x) <= s$opts$dup_cells) {
+    if (diag$keep_all && !diag$sorted && as.double(nrow(x)) * ncol(x) <= s$opts$dup_cells) {
       left <- names(x)[!.pl_cols_ok(x)]
       if (length(left)) {
         diag$conflicting <- .pl_unexamined(.pl_why_cols(left))

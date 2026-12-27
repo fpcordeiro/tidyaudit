@@ -7394,23 +7394,26 @@ test_that("a file read with another function, and a table made with another verb
   }
 })
 
+# An audit as it was saved before there were records of what was not examined.
+pl_older <- function(audit) {
+  audit[c("late", "stopped", "dir", "unreadable", "unchecked", "unexamined")] <- NULL
+  kept <- c("node", "table", "severity", "code", "area", "title", "detail", "columns", "where", "id")
+  audit$flags <- lapply(audit$flags, function(f) f[intersect(names(f), kept)])
+  audit
+}
+
 test_that("an audit saved before there were records of what was not examined can be compared with", {
   run <- function(txt, baseline = NULL) {
     pl_run(c(sprintf("d <- data.frame(id = 1:4, txt = c('a', '%s', 'c', 'a'))", txt),
              "k <- dplyr::filter(d, id > 0)"), baseline = baseline)
   }
-  older <- function(audit) {
-    audit$unchecked <- audit$unexamined <- NULL
-    audit$flags <- lapply(audit$flags, function(f) f[setdiff(names(f), c("basis", "also_at"))])
-    audit
-  }
-  worse <- run("n/a", older(run("b")))
+  worse <- run("n/a", pl_older(run("b")))
   expect_length(worse$notes, 0L)
   expect_identical(pl_compared(worse), pl_says(new = "na_words"))
-  better <- run("b", older(run("n/a")))
+  better <- run("b", pl_older(run("n/a")))
   expect_length(better$notes, 0L)
   expect_identical(pl_compared(better), pl_says(gone = 1L))
-  expect_identical(pl_compared(run("n/a", older(run("n/a")))), pl_says())
+  expect_identical(pl_compared(run("n/a", pl_older(run("n/a")))), pl_says())
 
   # It examined every table when it was read, or knew no more of a problem than
   # where it was first met. Now that is further down.
@@ -7421,14 +7424,10 @@ test_that("an audit saved before there were records of what was not examined can
   }
   for (then in c(TRUE, FALSE)) for (now in c(TRUE, FALSE)) {
     before <- sorted(then)
-    before$flags <- lapply(before$flags, function(f) {
-      f$also_at <- NULL
-      if (!is.null(f$basis)) f$basis <- "table"
-      f
-    })
+    before$flags <- lapply(before$flags, function(f) f[setdiff(names(f), "also_at")])
     expect_identical(pl_compared(sorted(now, before)), pl_says(), label = paste(then, "then", now))
     if (!then) {
-      expect_identical(pl_compared(sorted(now, older(before))), pl_says(), label = paste("older, then", now))
+      expect_identical(pl_compared(sorted(now, pl_older(before))), pl_says(), label = paste("older, then", now))
     }
   }
 })
@@ -7465,6 +7464,144 @@ test_that("a file written twice, or over its own source, is no change when a pat
     expect_length(now$drift$resolved, 0L)
     expect_length(now$drift$unconfirmed, 1L)
   }
+})
+
+test_that("a file named by a call is not known when the call names a value that is not in memory", {
+  skip_if_not_installed("readr")
+  # The reviewer's case: a base writer turns its `file` into a connection, so
+  # the path is put together again from the call, which names `p`.
+  files <- list(cfg.csv = c("p", "in.csv"), in.csv = c("id,v", "1,10", "2,20", "3,30"))
+  run <- function(lines, lazy, baseline = NULL) {
+    pl_run_on(files, c(
+      sprintf("p <- readr::read_csv('cfg.csv', col_types = 'c', lazy = %s)$p", lazy), lines
+    ), baseline = baseline)
+  }
+  table <- c("d <- read.csv('in.csv')", "d$w <- d$v * 2")
+  cases <- list(
+    file.path = c(table, "write.csv(d, file.path('.', p), row.names = FALSE)"),
+    paste0 = c(table, "write.table(d, paste0('./', p), sep = ',')"),
+    sprintf = c(table, "write.csv(d, sprintf('./%s', p), row.names = FALSE)"),
+    normalizePath = c(table, "write.csv(d, file = normalizePath(p), row.names = FALSE)"),
+    placed = c(table, "eval(bquote(write.csv(d, file.path('.', .(p)), row.names = FALSE)))"),
+    input = c("d <- read.table(file.path('.', p), header = TRUE, sep = ',')",
+              "write.csv(d, 'in.csv', row.names = FALSE)")
+  )
+  for (name in names(cases)) {
+    eager <- run(cases[[name]], FALSE)
+    lazy <- run(cases[[name]], TRUE)
+    expect_length(lazy$notes, 0L)
+    expect_true("raw_overwritten" %in% pl_codes(eager), label = name)
+    expect_false("raw_overwritten" %in% pl_codes(lazy), label = name)
+    # On record, where the value is named.
+    expect_length(Filter(function(u) isTRUE(u$paths), lazy$unchecked), 1L)
+    now <- run(cases[[name]], TRUE, eager)
+    expect_length(now$drift$resolved, 0L)
+    expect_match(now$drift$unconfirmed[[1L]]$title, "a file this pipeline read as input",
+                 fixed = TRUE, label = name)
+    back <- pl_flag(run(cases[[name]], FALSE, lazy), "raw_overwritten")
+    expect_false(isTRUE(back$new), label = name)
+    expect_true(isTRUE(back$not_checked_before), label = name)
+  }
+  # A path that something else keeps from being known is not on record as this.
+  own <- run(c(table, "at <- function(p) file.path('.', p)", "write.csv(d, at(p))"), TRUE)
+  expect_length(Filter(function(u) isTRUE(u$paths), own$unchecked), 0L)
+})
+
+test_that("what a finding rests on is known of an audit saved by an earlier version", {
+  skip_if_not_installed("readr")
+  # Such an audit says nothing of it, and here has no finding but one that rests
+  # on the paths of the files.
+  files <- list(cfg.csv = c("p", "in.csv"), in.csv = c("id,v", "1,10", "2,20", "3,30"))
+  run <- function(lazy, baseline = NULL) {
+    pl_run_on(files, c(
+      sprintf("p <- readr::read_csv('cfg.csv', col_types = 'c', lazy = %s)$p", lazy),
+      "d <- read.csv(p)", "d$w <- d$v * 2", "write.csv(d, 'in.csv', row.names = FALSE)"
+    ), baseline = baseline)
+  }
+  eager <- run(FALSE)
+  expect_true("raw_overwritten" %in% pl_codes(eager))
+  for (baseline in list(eager, pl_older(eager))) {
+    after <- run(TRUE, baseline)
+    expect_length(after$drift$resolved, 0L)
+    expect_match(after$drift$unconfirmed[[1L]]$title, "a file this pipeline read as input",
+                 fixed = TRUE)
+  }
+})
+
+# The codes of the findings that the rules named here raise, read off the rules
+# themselves.
+pl_rule_codes <- function(...) {
+  found <- character()
+  text <- function(e) if (is.character(e)) e else if (is.call(e)) unlist(lapply(as.list(e)[-1L], text))
+  walk <- function(e) {
+    if (!is.call(e)) return(invisible(NULL))
+    if (identical(e[[1L]], quote(add)) && length(e) > 3L) found <<- c(found, text(e[[4L]]))
+    for (i in seq_along(e)) if (!rlang::is_missing(e[[i]])) walk(e[[i]])
+  }
+  for (rule in c(...)) walk(body(get(rule, asNamespace("tidyaudit"))))
+  unique(found)
+}
+
+test_that("every finding is known by what it rests on", {
+  # A rule that is added has to be given a place in the table, unless what it
+  # finds rests on what a step did.
+  basis <- function(codes) {
+    unique(vapply(codes, function(code) tidyaudit:::.pl_basis(list(code = code)), character(1L)))
+  }
+  step <- pl_rule_codes(".pl_rules_join", ".pl_rules_filter", ".pl_rules_rows", ".pl_rules_mutate",
+                        ".pl_rules_summarise", ".pl_rules_bind", ".pl_rules_read")
+  expect_true(all(c("join_many_to_many", "filter_na", "distinct", "types_guessed") %in% step))
+  expect_identical(basis(step), "step")
+  others <- list(
+    table = pl_rule_codes(".pl_rules_step"),
+    column = pl_rule_codes(".pl_rules_columns", ".pl_near_unique"),
+    paths = pl_rule_codes(".pl_rules_files", ".pl_rule_write"),
+    run = pl_rule_codes(".pl_flags", ".pl_rule_code")
+  )
+  for (name in names(others)) {
+    expect_setequal(tidyaudit:::.pl_resting_on[[name]], others[[name]])
+    expect_identical(basis(others[[name]]), name)
+  }
+})
+
+test_that("whether a write added to its file is not guessed", {
+  skip_if_not_installed("readr")
+  skip_if_no_page()
+  # The flag is made one that is not in memory: no reader puts off a column of
+  # TRUE and FALSE.
+  held <- function(x) is.logical(x) && !is.null(attr(x, "held"))
+  real <- tidyaudit:::.pl_in_memory
+  run <- function(lines, unread, baseline = NULL) {
+    lines <- c("x <- data.frame(id = 1:3)", "more <- structure(TRUE, held = 'x')", lines)
+    testthat::with_mocked_bindings(
+      pl_run_on(list(in.csv = c("id", "1")), lines, baseline = baseline),
+      .pl_in_memory = function(x) !(unread && held(x)) && real(x), .package = "tidyaudit"
+    )
+  }
+  twice <- c("readr::write_csv(x, 'out.csv')", "readr::write_csv(x, 'out.csv', append = more)",
+             "back <- utils::read.csv('out.csv')")
+  told <- run(twice, FALSE)
+  expect_false("written_twice" %in% pl_codes(told))
+  untold <- run(twice, TRUE)
+  expect_length(untold$notes, 0L)
+  expect_false("written_twice" %in% pl_codes(untold))
+  on_record <- Filter(function(u) identical(u$kind, "given"), untold$unchecked)
+  expect_length(on_record, 1L)
+  expect_match(on_record[[1L]]$what, "whether write_csv() replaced what its file held", fixed = TRUE)
+  # Set against a run that replaced the file, the second write is not cleared.
+  replaced <- run(sub(", append = more", "", twice, fixed = TRUE), FALSE)
+  expect_true("written_twice" %in% pl_codes(replaced))
+  after <- run(twice, TRUE, replaced)
+  expect_length(after$drift$resolved, 0L)
+  expect_length(after$drift$unconfirmed, 1L)
+
+  # Over an input it is said that it was written to, and not what became of it.
+  over <- c("d <- utils::read.csv('in.csv')", "readr::write_csv(x, 'in.csv', append = more)")
+  expect_match(pl_flag(run(over, FALSE), "raw_overwritten")$title, "added rows to", fixed = TRUE)
+  flag <- pl_flag(run(over, TRUE), "raw_overwritten")
+  expect_match(flag$title, "write_csv() wrote to `in.csv`", fixed = TRUE)
+  expect_match(flag$detail, "no longer holds what was read from it", fixed = TRUE)
+  expect_length(Filter(function(u) identical(u$kind, "given"), run(over, TRUE)$unchecked), 0L)
 })
 
 test_that("a finding about hundreds of columns is compared like any other", {

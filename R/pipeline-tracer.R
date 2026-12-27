@@ -83,7 +83,7 @@
   # Tables whose own names or attributes were not in memory, so that nothing
   # of them could be read (see .pl_followable()), and where each was met.
   s$unreadable <- list()
-  s$unreadable_at <- character()
+  s$unreadable_at <- list()
   # What a reader that parses lazily left on a table to be asked about its
   # parsing problems, by node (see .pl_met_problems()).
   s$probs      <- list()
@@ -207,7 +207,7 @@
   # operation on two vectors, a reader handing back a model. One that returned
   # some other kind of table (a database query, an arrow or dtplyr object) is
   # counted, so the report can say those steps were not examined.
-  if (!.pl_is_df(value)) {
+  if (!.pl_any_table(value)) {
     kind <- .pl_specs[[key]]$class
     if (!identical(kind, "write")) {
       if (!identical(kind, "read") && is.object(value) && !is.atomic(value)) {
@@ -277,8 +277,12 @@
 .pl_foreign_classes <- c("tbl_lazy", "dtplyr_step", "arrow_dplyr_query",
                          "ArrowTabular", "Dataset")
 
-# TRUE for a list whose class is not in memory: it may be a table.
-.pl_maybe_table <- function(value) is.list(value) && !.pl_class_in_memory(value)
+# TRUE for a table, and for what may be one: a list whose class is not in
+# memory. Whoever looks for tables asks this, and .pl_followable() then says
+# which of them the audit can follow.
+.pl_any_table <- function(value) {
+  if (.pl_class_in_memory(value)) is.data.frame(value) else is.list(value)
+}
 
 # TRUE for a table the audit can follow: a data frame whose own attributes
 # are in memory. The names of a table can be a vector that is not (text made
@@ -290,18 +294,13 @@
 # `name` is the variable that holds it, where it was met in one: a table the
 # earlier run knew by that name is then not one that is gone.
 .pl_followable <- function(s, value, what, name = NULL) {
-  # A list whose class is not in memory cannot be asked whether it is a
-  # table. It is put on record like a table of which nothing can be read:
-  # that it is none is not known.
-  if (.pl_class_in_memory(value)) {
-    if (!is.data.frame(value)) return(FALSE)
-    if (.pl_attributes_in_memory(value)) return(TRUE)
-  } else if (!is.list(value)) {
-    return(FALSE)
-  }
-  at <- paste(rlang::obj_address(value), what)
-  if (!at %in% s$unreadable_at && length(s$unreadable) < 200L) {
-    s$unreadable_at <- c(s$unreadable_at, at)
+  if (!.pl_any_table(value)) return(FALSE)
+  # A list whose class is not in memory is put on record like a table of which
+  # nothing can be read: that it is none is not known.
+  if (.pl_attributes_in_memory(value)) return(TRUE)
+  addr <- rlang::obj_address(value)
+  if (!what %in% s$unreadable_at[[addr]] && length(s$unreadable) < 200L) {
+    s$unreadable_at[[addr]] <- c(s$unreadable_at[[addr]], what)
     # How many columns, without asking the class for a method of its own.
     s$unreadable[[length(s$unreadable) + 1L]] <- list(
       stmt = s$stmt, what = what, ncol = length(unclass(value)), name = name
@@ -309,6 +308,9 @@
   }
   FALSE
 }
+
+# TRUE when the table at this address was met, and not followed.
+.pl_unfollowed <- function(s, addr) !is.null(s$unreadable_at[[addr]])
 
 .pl_note_foreign <- function(s, key, value) {
   s$foreign_n <- s$foreign_n + 1L
@@ -737,12 +739,21 @@
 }
 
 # The tables passed through `...`, in the order they were written: each data
-# frame that can be read, with one level of lists flattened, and NULL in the
-# place of an argument written as an expression (`x |> filter(...)`,
-# `read_csv(f)`), whose value cannot be read back.
+# frame that can be read, with one level of lists flattened. In the place of
+# one that is not followed there is FALSE, and NULL in that of an argument
+# written as an expression (`x |> filter(...)`, `read_csv(f)`), whose value
+# cannot be read back.
 .pl_dots_slots <- function(s, rec) {
   out <- list()
   what <- paste0("an input of ", .pl_specs[[rec$key]]$fn, "()")
+  add <- function(table) {
+    if (.pl_followable(s, table, what)) {
+      out[[length(out) + 1L]] <<- table
+    } else {
+      .pl_away("one of the tables it was given")
+      out[[length(out) + 1L]] <<- FALSE
+    }
+  }
   for (arg in .pl_dots_read(rec)) {
     val <- arg$value
     if (.pl_is_away(val)) {
@@ -750,25 +761,16 @@
       next
     } else if (.pl_is_missing(val)) {
       out[length(out) + 1L] <- list(NULL)
-    } else if (.pl_is_df(val)) {
-      # One of which nothing can be read is an input that cannot be read back.
-      if (.pl_followable(s, val, what)) {
-        out[[length(out) + 1L]] <- val
-      } else {
-        .pl_away("one of the tables it was given")
-        out[length(out) + 1L] <- list(NULL)
-      }
+    } else if (.pl_any_table(val)) {
+      add(val)
     } else if (.pl_plain_list(val)) {
       # A list of tables. Its elements are taken one by one, which reads
       # neither them nor the names of the list: those may be a vector that
-      # is not in memory, and the tables in it are inputs all the same.
-      for (k in seq_along(val)) {
+      # is not in memory, and the tables in it are inputs all the same. How
+      # many there are is not asked of a class of the script's.
+      for (k in seq_along(unclass(val))) {
         el <- .subset2(val, k)
-        if (.pl_followable(s, el, what)) {
-          out[[length(out) + 1L]] <- el
-        } else if (.pl_is_df(el)) {
-          .pl_away("one of the tables it was given")
-        }
+        if (.pl_any_table(el)) add(el)
       }
     } else if (is.list(val)) {
       # A list in a form the audit does not take elements of.
@@ -846,7 +848,7 @@
         if (.pl_followable(s, val, paste0("an input of ", spec$fn, "()"))) {
           inputs[[arg]] <- val
           exprs[[arg]] <- .pl_arg_expr(rec, orig, arg)
-        } else if (.pl_is_df(val) || .pl_maybe_table(val)) {
+        } else if (.pl_any_table(val)) {
           # The step ran on a table of which nothing could be read: what it
           # did was not worked out, and its record says so.
           .pl_away(arg)
@@ -925,7 +927,8 @@
 # off in order. When the numbers do not agree (the expression was a plain
 # subset, say, or returned a list of tables) nothing is paired: whatever is
 # waiting is attached where the first such argument stands, and the step
-# records that it does not know all of its inputs.
+# records that it does not know all of its inputs. It does so too when it was
+# given a table that is not followed.
 #
 # Returns the parents the graph draws (at most `max_parents`), their roles,
 # how many inputs there were, and what is known of every one of them: rows and
@@ -934,10 +937,11 @@
   slots <- .pl_dots_slots(s, rec)
   n <- length(slots)
   unread <- vapply(slots, is.null, logical(1L))
+  lost <- vapply(slots, isFALSE, logical(1L))
   limit <- s$opts$max_parents
   ids <- rep(NA_character_, n)
   known <- vector("list", n)
-  for (k in which(!unread)) {
+  for (k in which(!unread & !lost)) {
     known[[k]] <- list(nrow = nrow(slots[[k]]), names = names(slots[[k]]))
     if (k <= limit) ids[[k]] <- .pl_resolve(s, slots[[k]], rec = rec)
   }
@@ -975,7 +979,7 @@
   roles <- roles[keep]
   for (id in parents) assign(id, TRUE, envir = s$consumed)
   list(parents = parents, roles = roles, n = n, known = known,
-       unread = if (paired) 0L else sum(unread))
+       unread = sum(lost) + if (paired) 0L else sum(unread))
 }
 
 .pl_count_op <- function(s, fn) {
@@ -1639,21 +1643,21 @@
   live <- character()
   for (nm in .pl_env_names(env)) {
     value <- get0(nm, envir = env, inherits = FALSE)
-    # A table, or a list whose class is not in memory, which may be one
-    # (.pl_followable()). Asked of every variable after every statement.
-    if (.pl_class_in_memory(value)) {
-      if (!is.data.frame(value)) next
-    } else if (!is.list(value)) {
+    # Asked of every variable after every statement.
+    if (!.pl_any_table(value)) next
+    addr <- rlang::obj_address(value)
+    cur <- s$bound[[nm]]
+    # Present before auditing started and still the same object: a table to
+    # account for once a step was given it. One that can be followed is bound
+    # to its name then, and one that cannot is on record.
+    if (is.null(cur) && identical(s$seen[[nm]], addr) && !.pl_unfollowed(s, addr)) {
+      live <- c(live, nm)
       next
     }
     # A table of which nothing can be read is put on record and not followed:
     # the name no longer holds a table the audit knows.
     if (!.pl_followable(s, value, paste0("`", nm, "`"), name = nm)) next
     live <- c(live, nm)
-    addr <- rlang::obj_address(value)
-    cur <- s$bound[[nm]]
-    # Present before auditing started and still the same object.
-    if (is.null(cur) && identical(s$seen[[nm]], addr)) next
     # Every table the script holds is asked, after every statement, whether
     # it is one the audit knows: a look that enters no list column.
     fp <- .pl_fp(value, deep = FALSE)
@@ -1838,7 +1842,7 @@
   if (!.pl_is_df(value) && is.symbol(expr) && is.environment(rec$caller)) {
     value <- .pl_safe_value(expr, rec$caller, raw = TRUE)
   }
-  if (.pl_is_df(value) || .pl_maybe_table(value)) {
+  if (.pl_any_table(value)) {
     # A table of which nothing can be read is not followed into the file.
     if (!.pl_followable(s, value, paste0("what ", spec$fn, "() wrote"))) return(NULL)
     id <- .pl_resolve(s, value, rec = rec, hint = expr)

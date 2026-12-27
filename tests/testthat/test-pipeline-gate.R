@@ -278,6 +278,89 @@ test_that("code and objects that hold nothing deferred are readable", {
   expect_false(gate_ok(list(1, compiler::compile(quote(1 + 1)))))
 })
 
+test_that("an expression is taken with a marker for each value that is not in memory", {
+  taken <- tidyaudit:::.pl_taken_expr
+  away <- tidyaudit:::.pl_is_away
+  # With everything in memory it comes back as it is.
+  for (whole in list(quote(f(x, a = 1, , g(y)[["b"]], function(z = 2) z)), quote(x), y ~ x + 1,
+                     rlang::quo(x > 1), 3, NULL)) {
+    expect_identical(taken(whole), whole)
+  }
+
+  skip_if_not_installed("readr")
+  num <- gate_lazy()$num
+  name <- gate_lazy(1L)$txt
+  call <- quote(f(x, a = 1, , .data[["b"]] > 2))
+  call$a <- num
+  call[[5L]][[2L]][[3L]] <- name
+  model <- y ~ x
+  model[[3L]] <- num
+  quo <- rlang::new_quosure(call("sum", num), globalenv())
+  fun <- quote(function(x = 1) x)
+  fun[[2L]]$x <- num
+  held <- eval(fun)
+  gate_strict({
+    got <- taken(call)
+    expect_true(gate_ok(got))
+    expect_identical(names(got), names(call))
+    expect_identical(got[[2L]], quote(x))
+    expect_true(rlang::is_missing(got[[4L]]))
+    expect_true(away(got$a))
+    # What is known of a value without reading it: of what kind it is.
+    expect_identical(got$a[c("type", "constant", "ordinary", "shown")],
+                     list(type = "double", constant = FALSE, ordinary = TRUE, shown = "<value>"))
+    key <- got[[5L]][[2L]][[3L]]
+    expect_true(away(key))
+    expect_identical(key[c("type", "constant")], list(type = "character", constant = TRUE))
+    # The call it was taken from is as it was, and still holds the values.
+    expect_false(gate_ok(call))
+    expect_identical(typeof(call$a), "double")
+
+    # A formula and a quosure stay what they are.
+    got <- taken(model)
+    expect_s3_class(got, "formula")
+    expect_identical(environment(got), environment(model))
+    expect_true(away(got[[3L]]))
+    got <- taken(quo)
+    expect_true(rlang::is_quosure(got))
+    expect_identical(rlang::quo_get_env(got), globalenv())
+    expect_true(away(rlang::quo_get_expr(got)[[2L]]))
+    # The default of an argument, and a function that was put into the call.
+    expect_true(away(taken(fun)[[2L]]$x))
+    got <- taken(as.call(list(held, 1)))
+    expect_true(away(got[[1L]]))
+    expect_identical(got[[1L]]$shown, "<function>")
+
+    # A table stays: its columns are asked about one by one.
+    table <- data.frame(i = 1:100, v = I(num))
+    expect_true(is.data.frame(taken(as.call(list(quote(nrow), table)))[[2L]]))
+    # What an expression carries can be out of memory, and then it is as a whole.
+    noted <- structure(quote(f(x)), note = num)
+    expect_true(away(taken(noted)))
+  })
+  # Nested deeper than R can follow, it is one of which nothing is known.
+  deep <- quote(x)
+  for (i in 1:20000) deep <- call("(", deep)
+  expect_true(away(taken(deep)))
+  long <- quote(x)
+  for (i in 1:300) long <- call("+", long, 1)
+  expect_identical(taken(long), long)
+})
+
+test_that("a function that holds a value that is not in memory is known by nothing", {
+  # Telling one function from another compares what is written in them.
+  skip_if_not_installed("readr")
+  num <- gate_lazy()$num
+  env <- new.env()
+  env$between <- function(x, left, right) NULL
+  formals(env$between)$left <- num
+  env$plain <- function(x) x
+  gate_strict({
+    expect_true(tidyaudit:::.pl_is_missing(tidyaudit:::.pl_find_fn("between", env)))
+    expect_identical(tidyaudit:::.pl_find_fn("plain", env), env$plain)
+  })
+})
+
 test_that("an environment is not entered, and neither is what a pointer keeps", {
   skip_if_not_installed("readr")
   # Nothing the audit does with a value goes into an environment: one is the

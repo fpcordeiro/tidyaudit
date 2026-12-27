@@ -237,7 +237,7 @@
 .pl_lookup <- function(name, env) {
   from <- parent.env(env)
   val <- get0(name, envir = from, inherits = TRUE, ifnotfound = .pl_missing)
-  if (inherits(val, "tidyaudit_missing")) {
+  if (.pl_is_missing(val)) {
     # Whatever defined the name when the shims went up is gone since.
     stop(sprintf("object '%s' not found", name), call. = FALSE)
   }

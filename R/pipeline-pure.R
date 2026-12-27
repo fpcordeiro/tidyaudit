@@ -59,18 +59,25 @@
   "matrix", "array"
 )
 
-# An ordinary vector: nothing that could have a method of the user's, and
-# nothing whose values are not in memory, since what is judged here is whether
-# an expression can be worked out a second time, and that reads what it names
-# (pipeline-gate.R). With `bare`, nothing that has a class at all.
-.pl_plain <- function(v, bare = FALSE) {
+# An ordinary vector by its kind: nothing that could have a method of the
+# user's. With `bare`, nothing that has a class at all. A vector whose class is
+# not in memory is not in memory either, and that is what stands in the way.
+# The marker for a value that was not taken answers for the value.
+.pl_ordinary <- function(v, bare = FALSE) {
   if (is.null(v)) return(TRUE)
-  if (!is.atomic(v) || isS4(v) || !.pl_in_memory(v)) return(FALSE)
+  if (.pl_is_away(v)) return(if (bare) v$bare else v$ordinary)
+  if (!is.atomic(v) || isS4(v)) return(FALSE)
+  if (!.pl_class_in_memory(v)) return(TRUE)
   cls <- oldClass(v)
   if (is.null(cls)) return(TRUE)
   if (bare) return(FALSE)
   any(vapply(.pl_plain_classes, identical, logical(1L), cls))
 }
+
+# An ordinary vector whose values are in memory. What is judged here is whether
+# an expression can be worked out a second time, and that reads what it names
+# (pipeline-gate.R).
+.pl_plain <- function(v, bare = FALSE) .pl_ordinary(v, bare) && .pl_in_memory(v)
 
 # What `pkg` provides under `name`, without loading the package.
 .pl_pkg_fn <- function(pkg, name) {
@@ -90,13 +97,15 @@
 # The function a call to `name` made in `env` reaches, found without running
 # anything. R skips bindings that are not functions, and has to evaluate a
 # promise or an active binding to know: the search stops at one, and returns
-# the `tidyaudit_missing` marker. NULL when no function has that name.
+# the `tidyaudit_missing` marker. So it does at a function that holds a value
+# that is not in memory, since telling a function by what it is compares what
+# is written in it. NULL when no function has that name.
 .pl_find_fn <- function(name, env) {
   while (is.environment(env) && !identical(env, emptyenv())) {
     if (exists(name, envir = env, inherits = FALSE)) {
       if (!.pl_readable(env, name)) return(.pl_missing)
       val <- get(name, envir = env, inherits = FALSE)
-      if (is.function(val)) return(val)
+      if (is.function(val)) return(if (.pl_in_memory(val)) val else .pl_missing)
     }
     env <- parent.env(env)
   }
@@ -324,7 +333,8 @@
 
 # Can `exprs` be evaluated again without running code of the user's?
 #
-#   exprs  one expression, or a list of quosures
+#   exprs  one expression, or a list of quosures, each as the audit may have
+#          it (.pl_taken_expr())
 #   env    where a bare expression was written (a quosure brings its own)
 #   fns    the functions it may call
 #   data   the data frame whose columns are in front of `env`, if any
@@ -332,43 +342,62 @@
 #
 # Returns TRUE, or a short text naming the first thing that stands in the way:
 # the bare name of a function, or a description of anything else.
+#
+# When nothing does but values that are not in memory, the text says so in its
+# attributes: `column` names those that are columns of the data, and `away` the
+# others, such as a variable or a value written into the expression. The checks
+# that wanted the expression put them on record. Anything else that stands in
+# the way does so whatever is in memory, and is the reason to give.
 .pl_pure <- function(exprs, env, fns, data = NULL, bare = FALSE) {
   cols <- names(data)
   envs <- list(env)
+  left <- character()
+  gone <- character()
 
-  # A value that is not in memory stands in the way like any other, and is
-  # put on record: as a column of the data that the condition reads, or as
-  # something else the step was given (.pl_away()).
+  # NULL for a value that can be read, or could be if it were in memory.
   value <- function(v, what, column = NULL) {
-    if (.pl_plain(v, bare)) return(NULL)
-    if (!.pl_in_memory(v)) {
-      if (!is.null(column)) return(structure(what, column = column))
-      .pl_away(what)
+    if (!.pl_ordinary(v, bare)) return(what)
+    if (.pl_is_away(v)) {
+      gone <<- c(gone, v$what)
+    } else if (!.pl_in_memory(v)) {
+      if (is.null(column)) gone <<- c(gone, what) else left <<- c(left, column)
     }
-    what
+    NULL
   }
   column <- function(name) {
     if (!name %in% cols) return(sprintf("`%s`", name))
     value(.subset2(data, name), sprintf("column `%s`", name), column = name)
   }
   variable <- function(sym, env) {
-    v <- .pl_safe_value(sym, env)
-    if (inherits(v, "tidyaudit_missing")) return(sprintf("`%s`", as.character(sym)))
+    v <- .pl_safe_value(sym, env, raw = TRUE)
+    if (.pl_is_missing(v)) return(sprintf("`%s`", as.character(sym)))
     value(v, sprintf("`%s`", as.character(sym)))
   }
   # `x$name` and `x[["name"]]`, where x is the data, the calling environment
-  # or a plain list or data frame held in a variable.
+  # or a plain list or data frame held in a variable. `name` can be the marker
+  # for a name that is not in memory: which element it is is then not known.
   element <- function(container, name, env) {
     if (!is.symbol(container)) return("a part of an object")
     holder <- as.character(container)
-    if (identical(holder, ".data") && !is.null(cols)) return(column(name))
-    if (identical(holder, ".env") && !is.null(cols)) return(variable(as.name(name), env))
+    unnamed <- .pl_is_away(name)
+    if (holder %in% c(".data", ".env") && !is.null(cols)) {
+      if (unnamed) return(value(name))
+      return(if (identical(holder, ".data")) column(name) else variable(as.name(name), env))
+    }
     what <- sprintf("`%s`", holder)
     if (holder %in% cols) return(what)
-    v <- .pl_safe_value(container, env)
-    if (inherits(v, "tidyaudit_missing") || !is.list(v) || isS4(v)) return(what)
+    v <- .pl_safe_value(container, env, raw = TRUE)
+    if (.pl_is_missing(v) || !is.list(v) || isS4(v)) return(what)
+    # Finding the element reads the class and the names of what holds it, and
+    # nothing of its other elements.
+    if (!.pl_attributes_in_memory(v)) {
+      gone <<- c(gone, what)
+      return(NULL)
+    }
     tables <- c("data.frame", "tbl_df", "tbl", "grouped_df", "rowwise_df", "data.table")
-    if (!all(oldClass(v) %in% tables) || !name %in% names(v)) return(what)
+    if (!all(oldClass(v) %in% tables)) return(what)
+    if (unnamed) return(value(name))
+    if (!name %in% names(v)) return(what)
     value(.subset2(v, name), sprintf("`%s$%s`", holder, name))
   }
   walk <- function(e, env) {
@@ -398,9 +427,12 @@
     if (name %in% c("$", "[[") && length(e) == 3L) {
       part <- e[[3L]]
       if (identical(name, "$") && is.symbol(part)) part <- as.character(part)
-      if (is.character(part) && length(part) == 1L && !is.na(part)) {
-        return(element(e[[2L]], part, env))
+      named <- if (.pl_is_away(part)) {
+        part$constant && identical(part$type, "character")
+      } else {
+        is.character(part) && length(part) == 1L && !is.na(part)
       }
+      if (named) return(element(e[[2L]], part, env))
     }
     formulas <- identical(name, "case_when")
     for (i in seq_along(e)[-1L]) {
@@ -432,7 +464,9 @@
     if (is.na(registered)) return("registered methods that could not be read")
     if (registered) return("a method defined in the script")
   }
-  TRUE
+  if (!length(left) && !length(gone)) return(TRUE)
+  structure(if (length(left)) sprintf("column `%s`", left[[1L]]) else gone[[1L]],
+            column = unique(left), away = unique(gone))
 }
 
 # The conditions of a finished call, as they ran, without running anything.
@@ -467,9 +501,13 @@
 # wanted it is reported as not made. Being wrong about a form costs a check;
 # it cannot run code, because nothing here evaluates.
 #
-# `quos` are the conditions captured without injection, each with the
-# environment it was written in. Returns `quos`, a list of quosures ready to
-# be judged by .pl_pure(), or `why`, the operator that stood in the way.
+# A value that is not in memory is injected as the marker for it, which is what
+# .pl_pure() then comes upon (pipeline-gate.R).
+#
+# `quos` are the conditions captured without injection (.pl_capture()), each
+# with the environment it was written in. Returns `quos`, a list of quosures
+# ready to be judged by .pl_pure(), or `why`, the operator that stood in the
+# way.
 .pl_conditions <- function(quos) {
   why <- NULL
   stop_at <- function(op) {
@@ -514,7 +552,16 @@
     e[i] <- list(value)
     e
   }
-  constant <- function(v) is.null(v) || .pl_plain(v)
+  # What `!!!` makes of the variable `sym`: the elements of what it holds, taken
+  # one by one. A vector that is not in memory is one thing that is not known.
+  spread <- function(sym, env) {
+    v <- .pl_safe_value(sym, env, raw = TRUE)
+    if (.pl_in_memory(v)) return(as.list(v))
+    if (!is.list(v) || !.pl_attributes_in_memory(v)) {
+      return(list(.pl_not_taken(v, as.character(sym))))
+    }
+    lapply(as.list(v), .pl_taken_expr, what = as.character(sym))
+  }
 
   # `under` is how tightly the operator binds that `e` is an operand of, or
   # Inf where nothing does: an argument, a condition of its own, parentheses.
@@ -564,7 +611,7 @@
             !.pl_bound(operand, env, splice = TRUE)) {
           return(stop_at("!!"))
         }
-        out <- c(out, as.list(.pl_safe_value(operand, env)))
+        out <- c(out, spread(operand, env))
         next
       }
       tight <- if (i > 1L && !is.na(inside)) inside else Inf
@@ -590,8 +637,10 @@
   # The subscript of `.data[[ ]]` is evaluated as the condition is captured.
   subscript <- function(index, env) {
     if (bang(index) && bang(index[[2L]])) index <- index[[2L]][[2L]]
-    name <- function(v) (is.character(v) || is.numeric(v)) && length(v) == 1L &&
-      is.null(attributes(v))
+    name <- function(v) {
+      if (.pl_is_away(v)) return(v$constant && v$type %in% c("character", "integer", "double"))
+      (is.character(v) || is.numeric(v)) && length(v) == 1L && is.null(attributes(v))
+    }
     if (name(index)) return(index)
     if (!is.symbol(index) || !.pl_bound(index, env)) return(stop_at(".data[["))
     value <- .pl_safe_value(index, env)
@@ -614,12 +663,10 @@
         # Reading an active binding runs its function.
         if (state[[1L]]) return(stop_at("{{"))
         if (!state[[2L]]) {
-          # A value, or an argument that was evaluated: asked nothing unless
-          # it is in memory.
+          # A value, or an argument that was evaluated.
           value <- .pl_taken(get(name, envir = env, inherits = FALSE), name)
-          if (inherits(value, "tidyaudit_missing")) return(stop_at("{{"))
           if (rlang::is_quosure(value)) return(value)
-          if (constant(value)) return(rlang::new_quosure(value, emptyenv()))
+          if (.pl_plain(value)) return(rlang::new_quosure(value, emptyenv()))
           return(stop_at("{{"))
         }
         # An argument nobody evaluated: the expression it was given, worked
@@ -628,7 +675,7 @@
                           error = function(e) NULL)
         if (!rlang::is_quosure(given)) return(stop_at("{{"))
         from <- rlang::quo_get_env(given)
-        inner <- expand(rlang::quo_get_expr(given), from, depth + 1L)
+        inner <- expand(.pl_taken_expr(rlang::quo_get_expr(given)), from, depth + 1L)
         if (!is.null(why)) return(NULL)
         return(if (rlang::is_quosure(inner)) inner else rlang::new_quosure(inner, from))
       }
@@ -648,13 +695,13 @@
     }
     operand <- e[[2L]][[2L]][[2L]]
     if (!is.symbol(operand) || !.pl_bound(operand, env, splice = TRUE)) return(stop_at("!!"))
-    parts <- .pl_safe_value(operand, env)
+    parts <- spread(operand, env)
     # A name on a condition is something no filter takes.
     if (any(nzchar(names(parts) %||% ""))) return(stop_at("!!"))
-    lapply(unname(as.list(parts)), function(el) {
+    lapply(unname(parts), function(el) {
       if (rlang::is_quosure(el)) return(el)
       if (is.symbol(el) || is.call(el)) return(rlang::new_quosure(el, env))
-      if (constant(el)) return(rlang::new_quosure(el, emptyenv()))
+      if (.pl_plain(el)) return(rlang::new_quosure(el, emptyenv()))
       stop_at("!!")
     })
   }
@@ -679,6 +726,9 @@
 # would be the first to run it. With `splice` the value is to be taken apart
 # by `!!!`, which is only free for a list or a vector without a class, and
 # for the list of quosures rlang itself makes.
+#
+# It goes by the kind of thing the variable holds. Whether that is in memory is
+# asked where it is fetched.
 .pl_bound <- function(sym, env, splice = FALSE) {
   name <- as.character(sym)
   if (!nzchar(name) || grepl("^\\.\\.[0-9.]", name)) return(FALSE)
@@ -686,14 +736,10 @@
     if (exists(name, envir = env, inherits = FALSE)) {
       if (!.pl_readable(env, name)) return(FALSE)
       v <- get(name, envir = env, inherits = FALSE)
-      # Injecting a value takes it apart or puts it where it will be read.
-      if (!.pl_in_memory(v)) {
-        .pl_away(name)
-        return(FALSE)
-      }
-      bare_list <- is.list(v) && (is.null(oldClass(v)) || inherits(v, "quosures"))
-      if (splice) return(bare_list || .pl_plain(v, bare = TRUE))
-      return(is.symbol(v) || is.call(v) || rlang::is_quosure(v) || .pl_plain(v) || bare_list)
+      bare_list <- is.list(v) && (!.pl_class_in_memory(v) || is.null(oldClass(v)) ||
+                                    inherits(v, "quosures"))
+      if (splice) return(bare_list || .pl_ordinary(v, bare = TRUE))
+      return(is.symbol(v) || is.call(v) || .pl_ordinary(v) || bare_list)
     }
     env <- parent.env(env)
   }

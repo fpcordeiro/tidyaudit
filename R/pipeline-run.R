@@ -1236,7 +1236,7 @@ audit_last <- function() .pl$last
   tryCatch({
     # Statements run by .pl_tag_stmt() report their own failure. An error in
     # the statement audit_on() was called in is only seen from here.
-    if (inherits(value, "tidyaudit_missing") && !isTRUE(s$failed)) {
+    if (.pl_is_missing(value) && !isTRUE(s$failed)) {
       .pl_fail(s, .pl_errmsg_text(s))
     }
     .pl_end(s)

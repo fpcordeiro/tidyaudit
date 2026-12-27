@@ -197,7 +197,7 @@
   s$stack <- s$stack[seq_len(i - 1L)]
   # What a call returned is asked for its class only if the class is in
   # memory, here and below (.pl_is_df()).
-  if (.pl_class_in_memory(value) && inherits(value, "tidyaudit_missing")) {
+  if (.pl_is_missing(value)) {
     .pl_abandon(s, rec$seq0)
     .pl_read_stopped(s, rec)
     return(invisible(NULL))
@@ -265,8 +265,10 @@
   spec <- .pl_specs[[rec$key]]
   orig <- .pl$shims[[rec$key]]$orig
   if (!identical(spec$class, "read") || is.null(orig)) return(invisible(NULL))
-  file <- tryCatch(.pl_path_info(.pl_io_path(rec, spec, rec$frame, orig)),
-                   error = function(e) NULL)
+  file <- tryCatch({
+    rec$call <- .pl_taken_expr(rec$call)
+    .pl_path_info(.pl_io_path(rec, spec, rec$frame, orig))
+  }, error = function(e) NULL)
   if (!is.null(file)) s$stopped[[length(s$stopped) + 1L]] <- file
   invisible(NULL)
 }
@@ -356,8 +358,7 @@
       return(e)
     }
     if (is.symbol(e)) return(e)
-    if (is.function(e)) return(quote(`<function>`))
-    if (.pl_is_df(e)) return(quote(`<data>`))
+    if (.pl_is_away(e)) return(as.name(e$shown))
     # A value put into the call is shown only if it is in memory: showing one
     # that is not would read it (pipeline-gate.R).
     if (is.atomic(e) && .pl_in_memory(e) && is.null(attributes(e))) {
@@ -368,8 +369,7 @@
         return(e)
       }
     }
-    if (is.atomic(e) || is.list(e)) return(quote(`<value>`))
-    quote(`<object>`)
+    as.name(.pl_placeholder(e))
   }
   txt <- tryCatch(
     paste(deparse(scrub(expr), width.cutoff = 500L), collapse = " "),
@@ -433,6 +433,7 @@
   if (!length(at)) return(call)
   given <- tryCatch(as.list(substitute(list(...), caller))[-1L], error = function(e) NULL)
   if (is.null(given)) return(call)
+  given <- lapply(given, .pl_taken_expr)
   parts <- as.list(call)
   out <- list()
   for (i in seq_along(parts)) {
@@ -473,7 +474,8 @@
   .pl_deparse(matched, 300L)
 }
 
-# Unevaluated expression supplied for a formal, or NULL.
+# Unevaluated expression supplied for a formal, or NULL. The call it is taken
+# from holds a marker for each value that is not in memory (.pl_record()).
 .pl_arg_expr <- function(rec, fn, arg) {
   matched <- .pl_match_call(fn, rec$call)
   if (is.null(matched) || !arg %in% names(matched)) return(NULL)
@@ -498,9 +500,9 @@
 # One that is not in memory comes back as the marker for that (.pl_taken()).
 #
 # With `raw` the value comes back as the frame holds it. That is for the
-# places that look for a table among the arguments, and nothing else: what
-# they get is asked whether it is a data frame, and handed to
-# .pl_followable().
+# places that look for a table among the arguments, or ask no more than
+# whether one was given: what they get is asked whether it is a data frame,
+# and handed to .pl_followable(), or whether it is NULL.
 .pl_frame_get <- function(frame, name, raw = FALSE) {
   if (is.null(frame) || is.null(name)) return(NULL)
   if (!exists(name, envir = frame, inherits = FALSE)) return(NULL)
@@ -511,7 +513,7 @@
 
 # TRUE when the formal `name` of a finished call was given as TRUE, by a value
 # that is in memory.
-.pl_frame_flag <- function(frame, name) isTRUE(.pl_frame_get(frame, name))
+.pl_frame_flag <- function(frame, name) isTRUE(.pl_noted(.pl_frame_get(frame, name)))
 
 # Value of an argument expression when it can be had for free: a constant, a
 # variable that is already evaluated, or literals combined with c()/list().
@@ -519,8 +521,8 @@
 # that is not in memory (.pl_taken()).
 #
 # With `raw` what a variable holds comes back as it is. That is for the places
-# that look for a table, and nothing else: what they get is asked whether it
-# is a data frame, and handed to .pl_followable().
+# that look for a table, or for one element of a list, and that ask the gate
+# themselves about whatever else they come upon.
 .pl_safe_value <- function(expr, env, raw = FALSE) {
   if (missing(expr)) return(.pl_missing)
   if (is.symbol(expr)) {
@@ -539,24 +541,27 @@
     return(.pl_missing)
   }
   if (is.call(expr)) {
-    if (.pl_is_literal(expr)) {
-      return(tryCatch(eval(expr, baseenv()), error = function(e) .pl_missing))
-    }
-    return(.pl_missing)
+    if (!.pl_is_literal(expr)) return(.pl_missing)
+    # Combining constants reads them, so not one of them may be a value that
+    # was put there and is not in memory.
+    expr <- .pl_taken_expr(expr)
+    gone <- .pl_gone(expr)
+    if (length(gone)) return(.pl_not_taken(expr, gone[[1L]]))
+    return(tryCatch(eval(expr, baseenv()), error = function(e) .pl_missing))
   }
   # A value put into the call where a constant would be written.
-  if (raw) expr else .pl_taken(expr, "a value placed in the call")
+  if (raw) expr else .pl_taken(expr)
 }
 
 # TRUE for constants as the parser writes them, combined with c(), list(), `-`
 # and `:` and nothing else. A value that was put into a call afterwards (by
-# do.call() or bquote(), say) does not count: an object with a class could
-# hand c() over to a method of the user's.
+# do.call() or bquote(), say) does not count unless it could have been written
+# there: an object with a class could hand c() over to a method of the user's.
 .pl_is_literal <- function(expr) {
   if (missing(expr)) return(FALSE)
   if (!is.call(expr)) {
-    return(is.null(expr) ||
-             (is.atomic(expr) && length(expr) == 1L && is.null(attributes(expr))))
+    if (.pl_is_away(expr)) return(expr$constant)
+    return(is.null(expr) || .pl_is_constant(expr))
   }
   head <- expr[[1L]]
   if (!is.symbol(head) || !as.character(head) %in% c("c", "list", "-", ":")) return(FALSE)
@@ -582,7 +587,7 @@
 .pl_io_path <- function(rec, spec, frame, orig) {
   if (identical(spec$class, "read")) {
     given <- function(arg) {
-      (arg %in% names(formals(orig)) && !is.null(.pl_frame_get(frame, arg))) ||
+      (arg %in% names(formals(orig)) && !is.null(.pl_frame_get(frame, arg, raw = TRUE))) ||
         !is.null(.pl_arg_expr(rec, orig, arg))
     }
     if (given("text")) return(.pl_not_file("inline"))
@@ -601,7 +606,7 @@
   }
   # A path given by a value that is not in memory stays one that was not
   # read, whatever the reader has made of its argument since.
-  if (inherits(val, "tidyaudit_away")) return(val)
+  if (.pl_is_away(val)) return(val)
   val <- .pl_bare_path(val)
   if (is.character(val) && length(val) == 1L) val else path
 }
@@ -617,21 +622,31 @@
 # Stands for an input that is not a file: "inline" or "command".
 .pl_not_file <- function(kind) structure(list(kind = kind), class = "tidyaudit_source")
 
-# Unevaluated `...` of a finished call, as a list of expressions. A trailing
-# comma, as in `filter(d, x > 1, )`, leaves an empty argument that the verbs
-# ignore; it is dropped here so that nothing downstream has to expect it.
+# Unevaluated `...` of a finished call, as a list of expressions, each as the
+# audit may have it (.pl_taken_expr()). A trailing comma, as in
+# `filter(d, x > 1, )`, leaves an empty argument that the verbs ignore; it is
+# dropped here so that nothing downstream has to expect it.
 .pl_dots_exprs <- function(frame) {
   exprs <- tryCatch(as.list(substitute(list(...), frame))[-1L],
                     error = function(e) list())
-  exprs[!vapply(exprs, .pl_is_empty_arg, logical(1L))]
+  lapply(exprs[!vapply(exprs, .pl_is_empty_arg, logical(1L))], .pl_taken_expr)
+}
+
+# What `.by` was given in a finished call, as it was written and as the audit
+# may have it, or NULL.
+.pl_by_expr <- function(frame) {
+  by <- tryCatch(substitute(.by, frame), error = function(e) NULL)
+  if (!is.null(by) && !identical(by, quote(.by))) .pl_taken_expr(by)
 }
 
 # TRUE for the empty argument a stray comma leaves in a call.
 .pl_is_empty_arg <- function(x) identical(x, quote(expr = ))
 
-# The `...` of a finished call, one entry for each argument: its name, the
-# expression it was written as, and its value when that can be had for free
-# (the `tidyaudit_missing` marker when it cannot).
+# The `...` of a finished call, one entry for each argument: its name, and its
+# value when that can be had for free (the `tidyaudit_missing` marker when it
+# cannot). The values are as the script holds them, since a table may be among
+# them: whoever takes one asks the gate about it (.pl_dots_values(),
+# .pl_dots_slots()).
 #
 # An argument is not always written where the call is. A helper hands its own
 # `...` on, and what stands behind them was written by the helper's caller,
@@ -649,7 +664,7 @@
   written <- tryCatch(as.list(substitute(list(...), frame))[-1L],
                       error = function(e) list())
   if (!length(written)) return(list())
-  quos <- .pl_capture(frame)
+  quos <- .pl_capture(frame, raw = TRUE)
   scoped <- is.list(quos) && length(quos) == length(written)
   labels <- names(written) %||% rep("", length(written))
   out <- list()
@@ -678,7 +693,7 @@
     } else if (!is.symbol(expr)) {
       value <- .pl_safe_value(expr, emptyenv(), raw = TRUE)
     }
-    out[[length(out) + 1L]] <- list(name = labels[[i]], expr = expr, value = value)
+    out[[length(out) + 1L]] <- list(name = labels[[i]], value = value)
   }
   out
 }
@@ -702,12 +717,12 @@
     # A value that is not in memory is one that cannot be read back, like an
     # argument written as an expression (pipeline-gate.R). A table among the
     # arguments is an input, and is read as one (.pl_dots_slots()).
-    gone <- !inherits(arg$value, "tidyaudit_missing") && !.pl_in_memory(arg$value)
+    gone <- .pl_is_away(arg$value) || !.pl_in_memory(arg$value)
     if (gone && !.pl_is_df(arg$value)) {
       .pl_away(if (nzchar(arg$name)) arg$name else "an argument")
       away <- c(away, arg$name)
     }
-    if (inherits(arg$value, "tidyaudit_missing") || gone) {
+    if (gone || .pl_is_missing(arg$value)) {
       complete <- FALSE
       unread <- c(unread, arg$name)
       next
@@ -728,7 +743,10 @@
   what <- paste0("an input of ", .pl_specs[[rec$key]]$fn, "()")
   for (arg in .pl_dots_read(rec)) {
     val <- arg$value
-    if (inherits(val, "tidyaudit_missing")) {
+    if (.pl_is_away(val)) {
+      # Constants combined with c() or list(): no table is among them.
+      next
+    } else if (.pl_is_missing(val)) {
       out[length(out) + 1L] <- list(NULL)
     } else if (.pl_is_df(val)) {
       # One of which nothing can be read is an input that cannot be read back.
@@ -771,6 +789,9 @@
   # step is: see .pl_away().
   s$away <- character()
   on.exit(s$away <- NULL, add = TRUE)
+  # The call is taken apart to label the step and to find what its arguments
+  # were given, and may hold values as well as names.
+  rec$call <- .pl_taken_expr(rec$call)
   # Without `values`, labels and conditions show no constant that is not
   # written in the statement itself.
   if (!isTRUE(s$opts$values)) {
@@ -823,7 +844,7 @@
         if (.pl_followable(s, val, paste0("an input of ", spec$fn, "()"))) {
           inputs[[arg]] <- val
           exprs[[arg]] <- .pl_arg_expr(rec, orig, arg)
-        } else if (.pl_is_df(val)) {
+        } else if (.pl_is_df(val) || .pl_maybe_table(val)) {
           # The step ran on a table of which nothing could be read: what it
           # did was not worked out, and its record says so.
           .pl_away(arg)
@@ -869,7 +890,7 @@
     node$file <- f$id
     # Read from a file the audit cannot name: what is said of the files of
     # a run was not looked at for this one.
-    if (inherits(path, "tidyaudit_away")) node$path_away <- TRUE
+    if (.pl_is_away(.pl_noted(path))) node$path_away <- TRUE
     s$nodes[[id]] <- node
     s$io[[length(s$io) + 1L]] <- list(
       type = "read", op = spec$fn, node = id, file = f$id, stmt = s$stmt,
@@ -1529,6 +1550,9 @@
                           line2 = NA_integer_, calls = NULL) {
   # Nothing has run since the last statement ended, so nothing was missed.
   if (identical(.pl$session, s)) tryCatch(.pl_reseat_shims(), error = function(e) NULL)
+  # What is kept to go by is not what runs: a statement can hold values that
+  # are not in memory (.pl_taken_expr()).
+  expr <- .pl_taken_expr(expr)
   s$stmt_seq <- s$stmt_seq + 1L
   id <- paste0("s", s$stmt_seq)
   s$stmts[[id]] <- list(
@@ -1553,8 +1577,8 @@
   if (is.null(id)) return(invisible(NULL))
   stmt <- s$stmts[[id]]
   if (!is.null(expr) && is.null(stmt$expr)) {
-    stmt$expr <- expr
-    stmt$code <- .pl_deparse(expr, 2000L)
+    stmt$expr <- .pl_taken_expr(expr)
+    stmt$code <- .pl_deparse(stmt$expr, 2000L)
   }
   stmt$duration <- .pl_now() - stmt$t0
   s$stmts[[id]] <- stmt
@@ -1753,13 +1777,13 @@
 # taken for the same file because they happen to be the same kind of thing.
 .pl_path_info <- function(path) {
   other <- function(display, kind = "other") list(key = NULL, display = display, kind = kind)
+  # What a reader was pointed at is asked nothing unless it is in memory.
+  if (.pl_is_away(path)) return(other(paste0("<", path$type, ">")))
+  if (!.pl_in_memory(path)) return(other(paste0("<", typeof(path), ">")))
   if (inherits(path, "tidyaudit_source")) {
     return(other(if (identical(path$kind, "command")) "<command>" else "<inline data>",
                  path$kind))
   }
-  # What a reader was pointed at is asked nothing unless it is in memory.
-  if (inherits(path, "tidyaudit_away")) return(other(paste0("<", path$type, ">")))
-  if (!.pl_in_memory(path)) return(other(paste0("<", typeof(path), ">")))
   # readr and its relatives read `I()`, raw bytes and any text holding a line
   # break as the data itself; no file is named by text with a line break in it.
   if (is.raw(path) || inherits(path, "AsIs") ||
@@ -1846,7 +1870,7 @@
   # A path given by a value that is not in memory is not read: the table went
   # to a file the audit cannot name, and what is said of files (one written
   # twice, an input overwritten) was not looked at for it.
-  if (inherits(path, "tidyaudit_away")) {
+  if (.pl_is_away(path)) {
     node <- s$nodes[[id]]
     node$wrote_away <- unique(c(node$wrote_away, spec$fn))
     s$nodes[[id]] <- node

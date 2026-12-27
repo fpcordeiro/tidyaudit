@@ -79,10 +79,16 @@
 # NULL when the keys are not plain equalities, or cannot be read back from the
 # call. FALSE when they were given by a value that is not in memory: the join
 # has keys, and the audit does not know them.
-.pl_join_by <- function(spec, x, y, frame, dots, unread = character(), away = character()) {
+.pl_join_by <- function(spec, x, y, frame, dots, unread = character()) {
   implicit <- FALSE
+  # Keys given by a value that is not in memory are not read, and not guessed.
+  # Nearly all that is said of a join rests on them.
+  unknown <- function(...) {
+    gone <- unique(unlist(lapply(list(...), .pl_gone)))
+    .pl_away(gone, .pl_value_codes$joins)
+    length(gone) > 0L
+  }
   if (identical(spec$fn, "merge")) {
-    if (any(c("by", "by.x", "by.y") %in% away)) return(FALSE)
     # Keys given as an expression cannot be read, and are not guessed.
     if (any(c("by", "by.x", "by.y") %in% unread)) return(NULL)
     by_x <- dots[["by.x"]] %||% dots[["by"]]
@@ -91,13 +97,13 @@
       by_x <- by_y <- intersect(names(x), names(y))
       implicit <- is.null(dots[["by"]])
     }
+    if (unknown(by_x, by_y)) return(FALSE)
     if (!is.character(by_x) || !is.character(by_y) ||
         length(by_x) != length(by_y) || !length(by_x)) return(NULL)
     return(list(x = by_x, y = by_y, implicit = implicit))
   }
-  by <- .pl_noted(.pl_frame_get(frame, "by"))
-  # Keys given by a value that is not in memory are not read, and not guessed.
-  if (.pl_is_missing(by)) return(FALSE)
+  by <- .pl_frame_get(frame, "by")
+  if (unknown(by)) return(FALSE)
   if (is.null(by)) {
     common <- intersect(names(x), names(y))
     if (!length(common)) return(NULL)
@@ -125,23 +131,31 @@
   dots <- read$values
   unread <- read$unread
   given <- function(name) name %in% names(dots)
+  # What says which rows without a match are kept, when it is not in memory.
+  keeping <- character()
   if (identical(spec$fn, "merge")) {
+    all_x <- dots[[if (given("all.x")) "all.x" else "all"]]
+    all_y <- dots[[if (given("all.y")) "all.y" else "all"]]
     if (any(c("all", "all.x", "all.y") %in% unread)) {
       # Which rows are kept was written as an expression: not known.
       diag$type <- "merge"
+    } else if (length(keeping <- unique(c(.pl_gone(all_x), .pl_gone(all_y))))) {
+      diag$type <- "merge"
     } else {
-      all <- isTRUE(dots[["all"]])
-      all_x <- if (given("all.x")) isTRUE(dots[["all.x"]]) else all
-      all_y <- if (given("all.y")) isTRUE(dots[["all.y"]]) else all
+      all_x <- isTRUE(all_x)
+      all_y <- isTRUE(all_y)
       diag$type <- if (all_x && all_y) "merge (full)" else if (all_x) "merge (left)"
                    else if (all_y) "merge (right)" else "merge (inner)"
     }
   } else if (is.character(dots[["relationship"]])) {
     diag$declared <- dots[["relationship"]][[1L]]
+  } else if (.pl_is_away(dots[["relationship"]])) {
+    # Declared, and not read: NA.
+    diag$declared <- NA_character_
   }
   if (identical(spec$fn, "cross_join")) return(diag)
 
-  by <- .pl_join_by(spec, x, y, frame, dots, unread, read$away)
+  by <- .pl_join_by(spec, x, y, frame, dots, unread)
   if (isFALSE(by)) {
     # Not a join without keys to match: one whose keys were not read. The
     # step's record says which value that was (.pl_away()).
@@ -199,7 +213,8 @@
   # Whether a missing key matches a missing key. dplyr says so with
   # `na_matches`, merge() with `incomparables`; both match them by default.
   how <- if (identical(spec$fn, "merge")) "incomparables" else "na_matches"
-  na_matches <- if (how %in% unread) {
+  gone <- .pl_gone(dots[[how]])
+  na_matches <- if (how %in% unread || length(gone)) {
     NA_character_
   } else if (identical(spec$fn, "merge")) {
     if (given(how) && anyNA(dots[[how]])) "never" else "na"
@@ -216,6 +231,7 @@
     if (both_na()) {
       diag$note <- "How missing keys are matched could not be read from the call; match rates are not computed."
       diag$why <- "how missing keys are matched could not be read from the call"
+      .pl_away(gone, setdiff(.pl_value_codes$joins, c("join_suffix", "join_float_key", "join_key_type")))
       return(diag)
     }
     na_matches <- "na"
@@ -257,6 +273,21 @@
   diag$y_dups    <- vj$duplicates$y_has_dups
   diag$n_dup_keys_x <- nrow(vj$duplicates$x_dupe_keys)
   diag$n_dup_keys_y <- nrow(vj$duplicates$y_dupe_keys)
+  # Whether repeated matches added rows, and what became of the rows without
+  # one, is told by which of those are kept. A right join is the one that adds
+  # none when each row of `y` has its match. Where no key matched, that is all
+  # there is to say.
+  if (length(keeping) && diag$relation != "no matches") {
+    may <- function(flag, value) .pl_is_away(flag) || isTRUE(flag) == value
+    .pl_away(keeping, c(
+      character(),
+      switch(diag$relation,
+             "many-to-many" = "join_many_to_many",
+             "one-to-many" = if (may(all_x, TRUE) || may(all_y, FALSE)) "join_row_growth",
+             "many-to-one" = if (may(all_x, FALSE) && may(all_y, TRUE)) "join_row_growth"),
+      if (diag$n_only_x > 0) c(if (may(all_x, TRUE)) "join_unmatched", if (may(all_x, FALSE)) "join_rows_lost")
+    ))
+  }
 
   if (isTRUE(s$opts$values)) {
     diag$only_x <- .pl_key_values(vj$keys_only_in_x, by$x)
@@ -403,7 +434,7 @@
   }
   if (length(gone)) {
     diag$na_unchecked <- as.vector(why)
-    .pl_away(gone)
+    .pl_away(gone, "filter_na")
     return(diag)
   }
   names(quos) <- paste0(".pl_p", seq_along(quos))
@@ -475,7 +506,9 @@
     # position; unless the rows were sorted first, that choice is arbitrary.
     cols <- .pl_dots_exprs(frame)
     diag$by <- vapply(cols, .pl_deparse, character(1L), max = 60L)
-    diag$keep_all <- length(cols) > 0L && isTRUE(.pl_frame_flag(frame, ".keep_all"))
+    keep_all <- length(cols) > 0L && .pl_frame_flag(frame, ".keep_all")
+    if (is.na(keep_all)) .pl_away(".keep_all", c("distinct", "distinct_arbitrary"))
+    diag$keep_all <- isTRUE(keep_all)
     parent <- s$nodes[[node$parents[[1L]]]]
     diag$sorted <- identical(parent$class, "arrange")
     # Dropping an exact copy loses nothing. Only rows that differ from the
@@ -660,8 +693,9 @@
   x <- inputs[[1L]]
   if (is.null(x)) return(NULL)
   px <- s$nodes[[node$parents[[1L]]]]
-  keys <- .pl_noted(.pl_summary_keys(spec, x, value, frame))
-  if (.pl_is_away(keys)) keys <- NULL
+  keys <- .pl_summary_keys(spec, x, value, frame)
+  gone <- .pl_gone(keys)
+  if (length(gone)) keys <- NULL
   diag <- list(n_in = nrow(x), n_out = nrow(value), keys = keys %||% character())
   if (is.null(keys)) diag$keys_unknown <- TRUE
 
@@ -679,7 +713,7 @@
       if (!is.null(hit$gone)) {
         # Whether any were skipped is not known, of a column that has some or
         # may have.
-        if (.pl_is_unexamined(p) || isTRUE(n > 0)) .pl_away(hit$gone)
+        if (.pl_is_unexamined(p) || isTRUE(n > 0)) .pl_away(hit$gone, "na_rm", hit$column)
         next
       }
       # How many missing values `na.rm = TRUE` skipped is not known of a
@@ -700,8 +734,19 @@
   if (length(unknown)) diag$rm_unexamined <- unknown
 
   # Without knowing which columns are groups, a missing value cannot be put
-  # down to a group or to a result.
-  if (is.null(keys)) return(diag)
+  # down to a group or to a result, and a value written in two ways not to a
+  # group.
+  if (is.null(keys)) {
+    has <- function(count) {
+      Filter(function(col) {
+        p <- .pl_col_prof(s, node, col)
+        !.pl_is_unexamined(p) && isTRUE(p[[count]] > 0)
+      }, names(value))
+    }
+    .pl_away(gone, c("summary_na", "na_group"), has("n_na"))
+    .pl_away(gone, "split_groups", has("n_variant_groups"))
+    return(diag)
+  }
   na_keys <- list()
   na_results <- list()
   for (col in names(value)) {
@@ -757,9 +802,8 @@
     val <- tryCatch(get(nm, envir = frame, inherits = FALSE),
                     error = function(e) .pl_missing)
     if (.pl_is_missing(val)) next
-    # One that is not in memory is handed back as the marker for that, which
-    # is not plain data (.pl_inert()): the call is then not repeated.
-    out[nm] <- list(.pl_noted(.pl_taken(val, nm)))
+    # One that is not in memory is handed back as the marker for that.
+    out[nm] <- list(.pl_taken(val, nm))
   }
   out
 }
@@ -793,22 +837,43 @@
     # read.table() takes `colClasses` itself. read.csv() and its like pass it
     # on in `...`, and one written as an expression is still one that was given.
     dots <- .pl_dots_values(rec)
-    given <- .pl_noted(.pl_frame_get(frame, "colClasses")) %||% dots$values[["colClasses"]]
+    given <- .pl_frame_get(frame, "colClasses") %||% dots$values[["colClasses"]]
+    gone <- .pl_gone(given)
     # One with a class is asked nothing: is.na() of it is a method, and a
-    # script can write that method.
-    diag$types_declared <- "colClasses" %in% dots$unread ||
-      (!is.null(given) && (!.pl_inert(given) || !all(is.na(given))))
+    # script can write that method. One that is not in memory may leave every
+    # type to be guessed: NA.
+    diag$types_declared <- if (length(gone)) NA else {
+      "colClasses" %in% dots$unread ||
+        (!is.null(given) && (!.pl_inert(given) || !all(is.na(given))))
+    }
+    .pl_away(gone, "types_guessed")
   }
   text_reader <- (identical(spec$pkg, "readr") &&
                     spec$fn %in% c("read_csv", "read_csv2", "read_tsv", "read_delim")) ||
     identical(spec$pkg, "utils")
-  # Only a file that stays where it is can be read a second time: what came
-  # down a pipe is gone, and opening one again waits for somebody to write.
-  if (text_reader && identical(.pl_path_info(path)$kind, "file") &&
-      .pl_regular_file(path) && node$nrow > 0L && !isTRUE(diag$types_declared)) {
+  # The text of the file says more of a column that was made a number, for
+  # which it has to be read a second time. `unsaid` puts on record what kept
+  # that from being done, for all of them but the ones that were found there.
+  # Where the types were guessed, the columns that is said of are not known then
+  # either: one that lost its zeros is not among them.
+  unsaid <- function(gone, but = character()) {
+    number <- function(col) .pl_numeric_column(.pl_col_prof(s, node, col))
+    cols <- Filter(number, setdiff(node$col_names, but))
+    .pl_away(gone, c("leading_zeros", "big_int"), cols)
+    if (length(cols)) .pl_away(gone, "types_guessed")
+  }
+  if (!text_reader || node$nrow == 0L || isTRUE(diag$types_declared)) {
+    # Not wanted.
+  } else if (is.na(diag$types_declared)) {
+    unsaid(gone)
+  } else if (.pl_is_away(path)) {
+    unsaid(path$what)
+  } else if (identical(.pl_path_info(path)$kind, "file") && .pl_regular_file(path)) {
+    # Only a file that stays where it is can be read a second time: what came
+    # down a pipe is gone, and opening one again waits for somebody to write.
     raw <- tryCatch(
       suppressWarnings(suppressMessages(
-        .pl_peek_text(spec, frame, rec, orig, path, rows = node$nrow)
+        .pl_peek_text(spec, frame, rec, orig, path, rows = node$nrow, unsaid = unsaid)
       )),
       error = function(e) {
         .pl_note(s, paste0("could not read the input of ", spec$fn, "() a second time"), e)
@@ -837,19 +902,30 @@
 # plain data (a function, a call, an object with methods) is not handed back
 # at all, and neither is one that could not be read: the file is then left
 # alone, because reading it with one option missing is reading another file.
-.pl_peek_text <- function(spec, frame, rec, orig, path, rows) {
+# When all that is in the way is an option that is not in memory, `unsaid` is
+# told what it is called.
+.pl_peek_text <- function(spec, frame, rec, orig, path, rows, unsaid) {
   limit <- min(2000, rows)
+  repair <- NULL
+  # TRUE when these options, some of which are known to be `fine`, can be
+  # handed back.
+  plain <- function(args, fine = character()) {
+    gone <- lapply(args, .pl_gone)
+    known <- args[!lengths(gone) & !names(args) %in% fine]
+    if (!all(vapply(known, .pl_inert, logical(1L)))) return(FALSE)
+    unsaid(unlist(gone))
+    !any(lengths(gone))
+  }
   if (identical(spec$pkg, "readr")) {
     args <- .pl_frame_args(frame, orig)
     # Set below, whatever the call said.
     args[c("col_types", "col_select", "n_max", "show_col_types", "progress", "lazy")] <- NULL
     # A function that repairs names is the user's code, and only the names
     # depend on it: the file is read without it.
-    if (!.pl_inert(args$name_repair)) args$name_repair <- NULL
-    plain <- vapply(args, .pl_inert, logical(1L))
+    repair <- args$name_repair
+    if (!.pl_inert(repair)) args$name_repair <- NULL
     # readr's own description of a locale, as locale() returns it.
-    plain[names(args) == "locale"] <- identical(oldClass(args$locale), "locale")
-    if (!all(plain)) return(NULL)
+    if (!plain(args, if (identical(oldClass(args$locale), "locale")) "locale")) return(NULL)
     ns <- asNamespace("readr")
     args$col_types <- get("cols", ns)(.default = get("col_character", ns)())
     args$n_max <- limit
@@ -867,17 +943,20 @@
     } else {
       args <- .pl_frame_args(frame, orig)
       extra <- .pl_dots_values(rec)
-      if (!extra$complete || !all(nzchar(names(extra$values)))) return(NULL)
+      if (length(extra$unread) || !all(nzchar(names(extra$values)))) return(NULL)
       args <- c(args, extra$values)
       args <- args[!duplicated(names(args))]
     }
     args[c("colClasses", "nrows")] <- NULL
-    if (!all(vapply(args, .pl_inert, logical(1L)))) return(NULL)
+    if (!plain(args)) return(NULL)
     args$colClasses <- "character"
     args$nrows <- limit
   }
   args[[spec$path]] <- path
-  do.call(orig, args, quote = TRUE)
+  raw <- do.call(orig, args, quote = TRUE)
+  # A column that goes by another name there is not found.
+  unsaid(.pl_gone(repair), but = names(raw))
+  raw
 }
 
 # TRUE for a value that is data and nothing else: using it cannot run code.
@@ -892,9 +971,10 @@
 }
 
 # The arguments of a finished call as they were written, each one that can be
-# had for free: a constant, or a variable that already holds a value. NULL as
-# soon as one of them is anything else, so that a call is never repeated with
-# an argument missing. `skip` names arguments the caller supplies itself.
+# had for free: a constant, or a variable that already holds a value, or the
+# marker for one that is not in memory. NULL as soon as one of them is
+# anything else, so that a call is never repeated with an argument missing.
+# `skip` names arguments the caller supplies itself.
 .pl_call_values <- function(rec, fn, skip = character()) {
   matched <- .pl_match_call(fn, rec$call)
   if (is.null(matched)) return(NULL)
@@ -904,8 +984,8 @@
   for (i in seq_along(args)) {
     if (nms[[i]] %in% skip) next
     if (!nzchar(nms[[i]])) return(NULL)
-    value <- .pl_noted(.pl_safe_value(args[[i]], rec$caller))
-    if (.pl_is_missing(value)) return(NULL)
+    value <- .pl_safe_value(args[[i]], rec$caller)
+    if (.pl_is_missing(value) && !.pl_is_away(value)) return(NULL)
     out[nms[[i]]] <- list(value)
   }
   out

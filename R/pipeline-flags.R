@@ -361,7 +361,9 @@
     cancelled <- if (d$n_out <= d$n_x) {
       " The row count hides it, because other rows were dropped at the same step."
     } else ""
-    expected <- !is.null(declared) && (!both || identical(declared, "many-to-many"))
+    # A join that is not what its `relationship` says is one dplyr stops. So one
+    # that was declared, by a value the audit did not read (NA), is as declared.
+    expected <- !is.null(declared) && (!both || declared %in% c("many-to-many", NA))
     add(node, if (expected) "info" else "high",
         if (both) "join_many_to_many" else "join_row_growth", "joins",
         sprintf("%s added %s row%s through repeated matches on %s (%s in, %s out)",
@@ -1465,15 +1467,19 @@
 # only gone, or new, if that run looked.
 .pl_unchecked <- function(x) {
   out <- list()
-  add <- function(node, kind, areas, what, why, columns = NULL, paths = NULL) {
+  # Most kinds of check are known by their name to raise certain findings
+  # (.pl_check_of). For a value that was not in memory it is the record that
+  # says which could not be looked for: `unsaid`, as .pl_away() put it down, and
+  # `paths`, the codes of those that are about the files of the run. It is the
+  # path of a file that was not read then, and what is said of the files of a
+  # run was not looked for in all of them.
+  add <- function(node, kind, areas, what, why, columns = NULL, unsaid = NULL, paths = NULL) {
     out[[length(out) + 1L]] <<- list(
       node = node$id, table = .pl_valid_text(.pl_node_title(x, node$id)),
       where = .pl_where(x, node), kind = kind, area = areas[[1L]], areas = areas,
       what = what, why = why,
       columns = if (length(columns)) .pl_valid_text(columns),
-      # TRUE when it is the path of a file that was not read: what is said of
-      # the files of a run was then not looked at for all of them.
-      paths = paths
+      unsaid = unsaid, paths = if (length(paths)) paths
     )
     invisible(NULL)
   }
@@ -1500,33 +1506,43 @@
         add(node, "key", "keys", "the declared key", why_of(key$valid), key$columns)
       }
     }
-    # A value the step was given, or names, that was not in memory: whatever
-    # the audit works out from what a step was told is then not worked out
-    # in full, whichever check that is.
+    # A value the step was given, or names, that was wanted and was not in
+    # memory (.pl_away()).
     if (length(node$away)) {
       # The name of an argument or a variable, or a few words for what has
       # none.
-      given <- unique(gsub("`", "", .pl_valid_text(node$away), fixed = TRUE))
+      given <- unlist(lapply(node$away, `[[`, "what"))
+      given <- unique(gsub("`", "", .pl_valid_text(given), fixed = TRUE))
+      why <- if (length(given) == 1L) "was" else "were"
       given <- paste(ifelse(grepl(" ", given, fixed = TRUE), given, paste0("`", given, "`")),
                      collapse = ", ")
-      add(node, "given", .pl_class_areas[[node$class]] %||% "values",
+      codes <- unlist(lapply(node$away, `[[`, "codes"))
+      about <- vapply(.pl_value_codes, function(area) any(area %in% codes), logical(1L))
+      add(node, "given",
+          c(names(about)[about],
+            if (.pl_all_unsaid(node)) .pl_class_areas[[node$class]] %||% "values"),
           sprintf("what %s() did, as far as that depends on %s", node$op, given),
-          sprintf("%s %s not in memory when the audit looked", given,
-                  if (length(node$away) == 1L) "was" else "were"),
-          paths = if (isTRUE(node$path_away)) TRUE)
+          sprintf("%s %s not in memory when the audit looked", given, why),
+          unsaid = lapply(node$away, function(a) {
+            if (!is.null(a$columns)) a$columns <- .pl_valid_text(a$columns)
+            a
+          }),
+          paths = intersect(.pl_resting_on$paths, codes))
     }
+    # What was done with a table is not what was done to it: where it went is
+    # said of the files of the run, and of nothing else.
     if (length(node$wrote_away)) {
       add(node, "given", "files",
           sprintf("where %s wrote the table", paste0(node$wrote_away, "()", collapse = ", ")),
           "the path depends on a value that was not in memory when the audit looked",
-          paths = TRUE)
+          paths = .pl_resting_on$paths)
     }
     if (length(node$append_away)) {
       add(node, "given", "files",
           sprintf("whether %s replaced what its file held",
                   paste0(node$append_away, "()", collapse = ", ")),
           "`append` was given by a value that was not in memory when the audit looked",
-          paths = TRUE)
+          unsaid = list(list(codes = "written_twice")))
     }
     if (node$class %in% .pl_generic_classes && length(node$changes$nas_left)) {
       add(node, "changes", "missing", "missing values that appeared at the step",
@@ -1583,7 +1599,7 @@
                      .pl_s(e$ncol)),
       why = "its names or other attributes were not in memory when the audit looked",
       # A table that was not followed may have been written anywhere.
-      columns = NULL, paths = TRUE, named = !is.null(e$name)
+      columns = NULL, paths = .pl_resting_on$paths, named = !is.null(e$name)
     )
   }
   out
@@ -1599,7 +1615,7 @@
 # rests on what a step did, as worked out from what it was given (`step`).
 #
 # When two runs are compared, this is what says which of the checks that were
-# not made could have found it (.pl_not_made()). It is read off the code and is
+# not made could have found it (.pl_left_out()). It is read off the code and is
 # not kept with a finding, so that it holds for an audit saved by any version.
 .pl_resting_on <- list(
   table = c("empty_result", "key_absent", "key_invalid", "duplicate_rows", "pivot_list",
@@ -1617,6 +1633,27 @@
     if (f$code %in% .pl_resting_on[[basis]]) return(basis)
   }
   "step"
+}
+
+# The findings that can rest on a value a step was given, by the area of the
+# report they belong to: what .pl_away() puts on record that it was wanted for.
+.pl_value_codes <- list(
+  joins = c("join_suffix", "join_float_key", "join_key_type", "join_na_keys", "join_recoverable",
+            "join_row_growth", "join_many_to_many", "join_no_match", "join_unmatched",
+            "join_rows_lost"),
+  keys = c("distinct", "distinct_arbitrary"),
+  missing = c("filter_na", "summary_na", "na_group", "na_rm"),
+  types = c("types_guessed", "leading_zeros", "big_int"),
+  values = "split_groups",
+  files = c("raw_overwritten", "written_twice"),
+  repro = "absolute_paths"
+)
+
+# TRUE for a step that was given something of which it is not known what the
+# audit would have made of it, such as one of its tables: all it has to say of
+# what the step did is then left unsaid.
+.pl_all_unsaid <- function(node) {
+  any(vapply(node$away, function(a) is.null(a$codes), logical(1L)))
 }
 
 # The areas of the report a step's own checks belong to, by its class.
@@ -1640,6 +1677,7 @@
   # Said of a changed type when nothing worse was found.
   factor_codes = "edit", type_changed = "edit",
   na_rm = "na_rm", missing_rose = "changes", parse_problems = "problems",
+  leading_zeros = "text", big_int = "text",
   key_invalid = "key", duplicate_rows = "rows",
   summary_na = "columns", na_group = "columns", split_groups = "columns",
   all_missing = "columns", constant = "columns", category_variants = "columns",
@@ -1653,7 +1691,11 @@
 # The checks that look at each column on its own: a finding is then about its
 # column. The others look at a step once, and the columns are a detail of what
 # they find.
-.pl_by_column <- c("columns", "edit", "na_rm")
+.pl_by_column <- c("columns", "edit", "na_rm", "text")
+
+# The findings about the table a step left that are read off the one it was
+# given as well.
+.pl_from_input <- c("empty_result", "missing_rose", "pivot_list")
 
 # TRUE when the check that raises finding `f` is the one the record `u` says
 # was not made, both being about the same step.
@@ -1661,9 +1703,14 @@
   # Of a table that was not followed nothing was checked. It has no step, and
   # is known by its name.
   if (identical(u$kind, "table")) return(identical(.pl_unversioned(u$table), .pl_unversioned(f$table)))
-  # Of a step that was given a value that was not in memory, nothing that
-  # rests on what the step did.
-  if (identical(u$kind, "given")) return(!.pl_basis(f) %in% c("table", "column"))
+  # A value that was not in memory was wanted for certain findings, or else for
+  # all that is said of what the step did.
+  if (identical(u$kind, "given")) {
+    return(any(vapply(u$unsaid, function(a) {
+      if (is.null(a$codes)) return(.pl_basis(f) == "step" || f$code %in% .pl_from_input)
+      f$code %in% a$codes && (is.null(a$columns) || any(unlist(f$columns) %in% a$columns))
+    }, logical(1L))))
+  }
   if (!identical(u$kind, .pl_check_of[[f$code]])) return(FALSE)
   !u$kind %in% .pl_by_column || any(unlist(f$columns) %in% u$columns)
 }
@@ -1703,7 +1750,7 @@
   n_lost <- length(x$drift$unconfirmed)
   n_away <- sum(vapply(x$drift$tables, function(t) identical(t$status, "unexamined"), logical(1L)))
   # A path that was not read: what is said of where the files of a run are.
-  n_paths <- sum(vapply(left, function(u) isTRUE(u$paths) && !identical(u$kind, "table"),
+  n_paths <- sum(vapply(left, function(u) length(u$paths) > 0L && !identical(u$kind, "table"),
                         logical(1L)))
   parts <- list(
     joins = c(say(count("joins", "join"), "join", "joins"), apart("joins")),

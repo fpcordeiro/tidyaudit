@@ -125,8 +125,7 @@
 # nothing could be read, or a step that was given something that was not in
 # memory, which may have been one of its tables.
 .pl_adrift <- function(x) {
-  length(x$unreadable) > 0L ||
-    any(vapply(x$nodes, function(n) length(n$away) > 0L, logical(1L)))
+  length(x$unreadable) > 0L || any(vapply(x$nodes, .pl_all_unsaid, logical(1L)))
 }
 
 .pl_compare_states <- function(x, baseline, new, old) {
@@ -328,6 +327,10 @@
 #
 # What agrees on more is paired first. So a step added in the middle of a
 # script leaves the others where they were.
+#
+# A call can hold a value that is not shown (.pl_placeholder()), where that of
+# the other run shows one. The two are taken for the same after the ones that
+# are the same as they stand.
 .pl_line_up <- function(now, then) {
   a <- now$steps
   b <- then$steps
@@ -357,10 +360,25 @@
       to[[i]] <<- setdiff(same, to)[1L]
     }
   }
-  for (file in list("file", NULL)) {
-    pair(c("title", "op", "call", file))
-    pair(c("op", "call", file), from = !a$named)
-    pair(c("op", "call", file), into = !b$named)
+  by_call <- function() {
+    for (file in list("file", NULL)) {
+      pair(c("title", "op", "call", file))
+      pair(c("op", "call", file), from = !a$named)
+      pair(c("op", "call", file), into = !b$named)
+    }
+  }
+  by_call()
+  if (any(.pl_hides(c(a$call, b$call)))) {
+    for (what in c("call", "does")) {
+      text <- c(a[[what]], b[[what]])
+      shape <- .pl_shape(text)
+      open <- shape %in% shape[.pl_hides(text)]
+      text[open] <- shape[open]
+      a[[what]] <- utils::head(text, length(a$id))
+      b[[what]] <- utils::tail(text, length(b$id))
+    }
+    done <- paste(b$up, b$op, b$does, sep = "\r")
+    by_call()
   }
   follow()
   then_on <- function(...) {
@@ -378,6 +396,45 @@
   stats::setNames(b$id[to], a$id)
 }
 
+# TRUE for the text of a call that holds a value which is not shown.
+.pl_hides <- function(text) grepl("<value>", text, fixed = TRUE)
+
+# The text of a call as it is when none of the values in it are shown.
+.pl_shape <- function(text) {
+  hide <- function(e) {
+    if (identical(e, as.name("<value>"))) return("<value>")
+    for (i in if (is.call(e)) seq_along(e)[-1L]) {
+      if (!rlang::is_missing(e[[i]])) e[[i]] <- hide(e[[i]])
+    }
+    # Of a vector or a list of values all of it is one.
+    if (.pl_is_literal(e)) "<value>" else e
+  }
+  # What is done in a loop is there many times over.
+  one <- unique(text)
+  shape <- vapply(one, function(t) {
+    tryCatch({
+      # What a verb is told has no verb.
+      e <- str2lang(if (startsWith(t, "(")) paste0("f", t) else t)
+      paste(deparse(hide(e), width.cutoff = 500L), collapse = " ")
+    }, error = function(e) t)
+  }, character(1L), USE.NAMES = FALSE)
+  shape[match(text, one)]
+}
+
+# TRUE when two calls are the same by their text. NA when that cannot be told,
+# because one of them holds a value that is not shown and they differ in no more
+# than the values, or in a part that was cut off.
+.pl_same_text <- function(a, b) {
+  if (is.na(a) || is.na(b)) return(FALSE)
+  if (a == b) return(TRUE)
+  if (!any(.pl_hides(c(a, b)))) return(FALSE)
+  if (.pl_shape(a) == .pl_shape(b) || any(endsWith(c(a, b), "\u2026"))) NA else FALSE
+}
+
+# TRUE when two files are the same by what they are called. NA when that cannot
+# be told, because the path of one of them was not read.
+.pl_one_file <- function(a, b) if ("<unread>" %in% c(a, b)) NA else a == b
+
 # What the files of two runs are called when the two are compared: a file that
 # both of them have has one name in both. It is the file in the same place, or
 # else in the same place as seen from where the run began, for a project can be
@@ -385,7 +442,8 @@
 # known by its path from the session's own directory for them.
 #
 # A name in angle brackets does not say which file it is: that of a connection,
-# of data in the script itself, of a temporary file that R made up a name for.
+# of data in the script itself, of a temporary file that R made up a name for,
+# or of one whose path was not read.
 .pl_called_files <- function(now, then) {
   runs <- lapply(list(now = now, then = then), function(x) {
     files <- c(x$files, x$stopped)
@@ -394,7 +452,7 @@
     }
     at <- text("key")
     at[!text("kind") %in% c("file", "url")] <- NA
-    called <- text("display")
+    called <- replace(text("display"), text("kind") == "unread", "<unread>")
     session <- "^.*/Rtmp[[:alnum:]]{6}/"
     temp <- grep(session, at)
     called[temp] <- gsub("[0-9a-f]{9,}", "*", sub(session, "", at[temp]))
@@ -429,8 +487,9 @@
     x = x, steps = .pl_steps(x, files),
     left = split(x$unchecked[nzchar(at)], at[nzchar(at)]),
     lost = x$unchecked[!nzchar(at)],
-    # TRUE when a path of a file was not read.
-    paths = any(vapply(x$unchecked, function(u) isTRUE(u$paths), logical(1L))),
+    # The findings about the files of the run that were not looked for in all of
+    # them, a path of one of them not having been read.
+    paths = unlist(lapply(x$unchecked, `[[`, "paths")),
     adrift = .pl_adrift(x), apart = new.env(hash = TRUE, parent = emptyenv())
   )
   stopped <- files[!nzchar(names(files))]
@@ -496,30 +555,35 @@
 # The steps at which a run had each of the problems `flags` are about, for
 # .pl_ask() to look up: where it raised the finding, where it met the problem
 # again further down, and, further up, where it did not examine the column but
-# has the same values in it. Kept with and without the columns.
+# has the same values in it. Kept with and without the columns, each with the
+# columns of the finding.
 .pl_found <- function(side, flags) {
-  keys <- unique(unlist(lapply(flags, function(f) {
+  found <- unlist(lapply(unname(flags), function(f) {
     at <- unlist(c(f$node, f$also_at))
     keys <- if (length(at)) c(.pl_env_key(at, f$code), .pl_env_key(at, f$code, .pl_flag_cols(f)))
     id <- f$node
+    cols <- unlist(f$columns)
     while (.pl_about_column(f) && .pl_keeps(side$x, id, f$columns) &&
            length(up <- .pl_unseen_above(side, f, id))) {
       id <- names(up)[[1L]]
       f$columns <- up[[1L]]
       keys <- c(keys, .pl_env_key(id, f$code, f$columns))
     }
-    keys
-  })))
-  list2env(stats::setNames(rep(list(TRUE), length(keys)), keys), hash = TRUE, parent = emptyenv())
+    stats::setNames(rep(list(cols), length(keys)), keys)
+  }), recursive = FALSE)
+  list2env(as.list(found[!duplicated(names(found))]), hash = TRUE, parent = emptyenv())
 }
 
-# TRUE when the check that raises finding `f` was not made at step `id` of a
-# run. Without a step it is asked of the run as a whole.
-.pl_not_made <- function(side, f, id = NA_character_) {
-  # What is said of the files of a run rests on their paths.
-  if (identical(.pl_basis(f), "paths")) return(side$paths)
+# The columns that the check which raises finding `f` left out at step `id` of a
+# run: none when it was made in full, and NA when it was not made, or not in a
+# way that says which. Without a step it is asked of the run as a whole.
+.pl_left_out <- function(side, f, id = NA_character_) {
+  # What is said of the files of a run rests on the paths of all of them.
+  if (f$code %in% side$paths) return(NA_character_)
   records <- c(if (length(id) && !is.na(id)) side$left[[id]], side$lost)
-  any(vapply(records, .pl_covers, logical(1L), f = f))
+  unlist(lapply(Filter(function(u) .pl_covers(u, f), records), function(u) {
+    if (identical(u$kind, "changes")) u$columns else NA_character_
+  }))
 }
 
 # TRUE for a finding about the values in one column.
@@ -569,22 +633,30 @@
 # What a run says of the problem of finding `f`, a finding of the other run, at
 # step `id` of its own: that it was `there`, that it was `clear`, that it was
 # `unasked` (the check was not made), or that there is `no step` to ask, which
-# is also said of a step whose table does not have the column. `full` is FALSE
-# when the other run did not examine all that its finding is about.
-.pl_ask <- function(side, f, id, full = TRUE) {
+# is also said of a step whose table does not have the column. `left` is what
+# the other run left out where it raised the finding (.pl_left_out()).
+.pl_ask <- function(side, f, id, left = NULL) {
   if (is.na(id)) return("no step")
   if (identical(.pl_basis(f), "column") &&
       !all(unlist(f$columns) %in% .pl_valid_text(side$x$nodes[[id]]$col_names))) {
     return("no step")
   }
-  unasked <- .pl_not_made(side, f, id)
-  codes <- c(f$code, if (!full) .pl_also_called[[f$code]])
+  unseen <- .pl_left_out(side, f, id)
+  either <- c(unseen, left)
+  if (length(either) && !anyNA(either)) {
+    # The columns in which missing values appeared at a step: it is another
+    # finding when they are not the same among those that both runs looked at.
+    both <- function(cols) setdiff(unlist(cols), either)
+    if (!setequal(both(side$found[[.pl_env_key(id, f$code)]]), both(f$columns))) return("clear")
+    return(if (any(unlist(f$columns) %in% unseen)) "unasked" else "there")
+  }
+  codes <- c(f$code, if (length(left)) .pl_also_called[[f$code]])
   # What a step did is one finding, and the columns are a detail of it: it is
   # the same finding when one of the runs could not say all of them.
-  loose <- (unasked || !full) && !isTRUE(.pl_check_of[[f$code]] %in% .pl_by_column)
+  loose <- length(either) > 0L && !isTRUE(.pl_check_of[[f$code]] %in% .pl_by_column)
   keys <- if (loose) .pl_env_key(id, codes) else .pl_env_key(id, codes, .pl_flag_cols(f))
   if (any(vapply(keys, exists, logical(1L), envir = side$found, inherits = FALSE))) return("there")
-  if (unasked) "unasked" else "clear"
+  if (length(unseen)) "unasked" else "clear"
 }
 
 # TRUE when step `id` of a run left the table it was given all its rows, and
@@ -609,12 +681,13 @@
 # place. That is the same part of one file, such as a sheet of a workbook,
 # whatever it was read with. Of anything else the call has to be the same, and
 # more than its verb on record, as it is not for `data.frame()`. A variable says
-# nothing: it can hold one thing today and another tomorrow.
+# nothing: it can hold one thing today and another tomorrow. NA when it cannot
+# be told, because one of the runs did not read the path, or which part it was.
 .pl_same_source <- function(a, b) {
   told <- function(step) {
     if (grepl("\\(\\)$", step$call)) return(NA_character_)
     expr <- tryCatch(str2lang(gsub("[[:alnum:]._]+:{2,3}", "", step$call)), error = function(e) NULL)
-    if (is.call(expr) && step$reads && !startsWith(step$file, "<")) {
+    if (is.call(expr) && step$reads && (!startsWith(step$file, "<") || step$file == "<unread>")) {
       args <- as.list(expr)[-1L]
       given <- names(args) %||% character(length(args))
       plain <- !nzchar(given)
@@ -622,14 +695,16 @@
       if (!any(c("file", "path", "input") %in% given)) plain[which(plain)[1L]] <- FALSE
       expr <- as.call(c(quote(read), args[plain | given %in% .pl_part_args]))
     }
-    if (!is.call(expr) || length(all.vars(expr))) return(NA_character_)
+    if (!is.call(expr) || length(setdiff(all.vars(expr), "<value>"))) return(NA_character_)
     paste(deparse(expr), collapse = "")
   }
-  isTRUE(a$file == b$file) && isTRUE(told(a) == told(b))
+  ours <- told(a)
+  .pl_same_text(ours, told(b)) && .pl_one_file(a$file, b$file) && (!.pl_hides(ours) || NA)
 }
 
 # TRUE when step `id` of the run `one` did not, and the step of the run `two`
-# that stands for it, which `map` gives, does something else.
+# that stands for it, which `map` gives, does something else. NA when it cannot
+# be told whether it does.
 #
 # Of a table that goes by one name in both runs it is enough that it was read
 # from the same file. One by another name can be another table: it has to come
@@ -639,15 +714,17 @@
   a <- lapply(one$steps, `[`, match(id, one$steps$id))
   b <- lapply(two$steps, `[`, match(map[id], two$steps$id))
   one_name <- isTRUE(a$table == b$table)
-  alike <- if (is.na(a$up) && !one_name) {
+  alike <- if (is.na(b$id)) {
+    FALSE
+  } else if (is.na(a$up) && !one_name) {
     .pl_same_source(a, b)
   } else if (a$reads) {
-    a$file == b$file
+    .pl_one_file(a$file, b$file)
   } else {
-    a$op == b$op && ((a$call == b$call && (one_name || !grepl("^$|\\(\\)$", a$call))) ||
-                       (nzchar(a$does) && a$does == b$does))
+    a$op == b$op && ((.pl_same_text(a$call, b$call) && (one_name || !grepl("^$|\\(\\)$", a$call))) ||
+                       (nzchar(a$does) && .pl_same_text(a$does, b$does)))
   }
-  !isTRUE(alike) && !.pl_keeps(one$x, id, col)
+  !alike && !.pl_keeps(one$x, id, col)
 }
 
 # TRUE when the table of step `id` of the run `one` goes by the same name in the
@@ -658,19 +735,21 @@
 }
 
 # TRUE when a step on the way to the table of step `id` parts the two runs,
-# down from the last table that goes by the same name in both. Kept for every
-# step on the way (`apart`): the findings of a run lie on a few such ways.
+# down from the last table that goes by the same name in both, and NA when one
+# may. Kept for every step on the way (`apart`): the findings of a run lie on a
+# few such ways.
 .pl_went_apart <- function(one, two, map, id, col) {
   met <- character()
+  parts <- logical()
   out <- FALSE
-  while (!out && !is.na(id) && !.pl_same_name(one, two, map, id)) {
+  while (!any(parts %in% TRUE) && !is.na(id) && !.pl_same_name(one, two, map, id)) {
     key <- .pl_env_key(id, col)
     if (!is.null(one$apart[[key]])) {
       out <- one$apart[[key]]
       break
     }
     met <- c(met, key)
-    out <- .pl_parts(one, two, map, id, col)
+    parts <- c(parts, .pl_parts(one, two, map, id, col))
     up <- .pl_inputs(one$x, id)
     if (!is.null(col)) {
       called <- vapply(up, .pl_called_above, character(1L), x = one$x, id = id, col = col)
@@ -679,13 +758,17 @@
     }
     id <- c(up, NA_character_)[1L]
   }
-  for (key in met) assign(key, out, envir = one$apart)
+  for (i in rev(seq_along(met))) {
+    out <- out || parts[[i]]
+    assign(met[[i]], out, envir = one$apart)
+  }
   out
 }
 
 # TRUE when what the run `other` says at a step is an answer for step `id` of
-# the run `mine`, which that one stands for: it speaks of the same table. `map`
-# gives the step of `other` for each of `mine`, and `back` the other way round.
+# the run `mine`, which that one stands for: it speaks of the same table. NA
+# when it cannot be told whether it does. `map` gives the step of `other` for
+# each of `mine`, and `back` the other way round.
 #
 # A table is known by its name. One by another name is the same table when it
 # came about in the same way: `east` and `west` can be made of one table by the
@@ -697,8 +780,12 @@
   if (.pl_same_name(mine, other, map, id)) {
     return(said != "clear" || !.pl_parts(other, mine, back, to, col))
   }
-  !.pl_went_apart(other, mine, back, to, col) &&
+  same <- !.pl_went_apart(other, mine, back, to, col) &&
     !(said == "there" && .pl_went_apart(mine, other, map, id, col))
+  # Where that cannot be told, one problem in two tables of the same title is
+  # one, as it is for .pl_flag_key().
+  title <- function(side, id) side$steps$title[match(id, side$steps$id)]
+  if (is.na(same) && said == "there" && title(mine, id) == title(other, to)) TRUE else same
 }
 
 # What the other run says of `f`, a finding of the run `mine` at a step it does
@@ -737,33 +824,48 @@
 .pl_answer <- function(f, mine, other, map, back) {
   # Asks at the step that stands for step `id`, where the column goes by the
   # name `col`. What is said of another table is no answer.
-  ask <- function(id, col = f$columns, full = TRUE) {
+  ask <- function(id, col = f$columns, left = NULL) {
     f$columns <- col
-    said <- .pl_ask(other, f, if (length(id)) unname(map[id]) else NA_character_, full)
+    said <- .pl_ask(other, f, if (length(id)) unname(map[id]) else NA_character_, left)
     if (identical(said, "no step")) return(said)
     same <- .pl_same_table(mine, other, map, back, id, if (.pl_about_column(f)) col, said)
-    if (same) said else "no step"
+    # Of a table that may be the same one, a problem it has and one that was not
+    # looked for are no more than not known to be new, or gone.
+    if (isTRUE(same)) said else if (is.na(same) && said != "clear") "unasked" else "no step"
   }
-  said <- ask(f$node, full = !.pl_not_made(mine, f, f$node))
+  said <- ask(f$node, left = .pl_left_out(mine, f, f$node))
   if (identical(said, "no step")) {
     said <- .pl_answer_above(f, mine, ask)
     # A finding about the run as a whole, or about a table it did not follow,
     # or one in the data of a file whose read stopped there.
     file <- if (length(f$node)) mine$steps$file[match(f$node, mine$steps$id)]
-    if (identical(said, "clear") && (.pl_not_made(other, f) || isTRUE(file %in% other$cut_off))) {
+    if (identical(said, "clear") && (length(.pl_left_out(other, f)) || .pl_cut_off(other, file))) {
       said <- "unasked"
     }
   }
   said
 }
 
+# TRUE when the read of `file`, or of one that may be it, stopped in a run.
+.pl_cut_off <- function(side, file) {
+  length(file) > 0L && !is.na(file) && nzchar(file) &&
+    !all(vapply(side$cut_off, .pl_one_file, logical(1L), file) %in% FALSE)
+}
+
 # For each step of the two runs, the file its data comes from when it is a step
 # of a loop over files, and "" when it is not. In such a loop one name stands
 # for another table in every turn, and does not say which of them a finding is
-# about.
+# about. When the path of one of them was not read, in either run, the turns are
+# told apart by their order.
 .pl_turns <- function(now, then) {
   sides <- list(now = now$steps, then = then$steps)
   does <- lapply(sides, function(at) paste(at$op, at$call, sep = "\r"))
+  unread <- unlist(Map(function(at, what) what[at$file == "<unread>"], sides, does))
+  sides <- Map(function(at, what) {
+    turn <- stats::ave(seq_along(what), what, FUN = seq_along)
+    at$file <- ifelse(what %in% unread, paste("<unread>", turn), at$file)
+    at
+  }, sides, does)
   # What is done more than once in one run, to the data of more than one file.
   looped <- unlist(Map(function(at, what) {
     what[duplicated(what) & !duplicated(paste(what, at$file, sep = "\r"))]

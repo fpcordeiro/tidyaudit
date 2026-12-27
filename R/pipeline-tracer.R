@@ -514,7 +514,7 @@
 # TRUE when the formal `name` of a finished call was given as TRUE. NA when it
 # may have been: a flag that is not in memory.
 .pl_frame_flag <- function(frame, name) {
-  value <- .pl_noted(.pl_frame_get(frame, name))
+  value <- .pl_frame_get(frame, name)
   if (.pl_is_away(value) && identical(value$type, "logical")) NA else isTRUE(value)
 }
 
@@ -712,34 +712,33 @@
   bang(expr) && bang(expr[[2L]]) && bang(expr[[2L]][[2L]])
 }
 
-# Values of `...` that can be read safely. `complete` says whether all could,
-# and `unread` names the arguments that could not ("" for one without a name),
-# so that a caller never takes "not readable" for "not given". `away` names
-# those of them that were given by a value that is not in memory.
+# Values of `...` that can be read safely. One that is not in memory is the
+# marker for that, by the name of its argument. `unread` names the arguments
+# that could not be read back ("" for one without a name), so that a caller
+# never takes "not readable" for "not given".
 .pl_dots_values <- function(rec) {
   values <- list()
-  complete <- TRUE
   unread <- character()
-  away <- character()
   for (arg in .pl_dots_read(rec)) {
-    # A value that is not in memory is one that cannot be read back, like an
-    # argument written as an expression (pipeline-gate.R). A table among the
-    # arguments is an input, and is read as one (.pl_dots_slots()).
-    gone <- .pl_is_away(arg$value) || !.pl_in_memory(arg$value)
-    if (gone && !.pl_is_df(arg$value)) {
-      .pl_away(if (nzchar(arg$name)) arg$name else "an argument")
-      away <- c(away, arg$name)
+    value <- arg$value
+    if (.pl_is_away(value) || !.pl_in_memory(value)) {
+      # A table among the arguments is an input, and is read as one
+      # (.pl_dots_slots()).
+      value <- if (.pl_is_df(value)) .pl_missing else {
+        away <- if (.pl_is_away(value)) value else .pl_not_taken(value, "an argument")
+        if (nzchar(arg$name)) away$what <- arg$name
+        away
+      }
     }
-    if (gone || .pl_is_missing(arg$value)) {
-      complete <- FALSE
+    if (.pl_is_missing(value) && !.pl_is_away(value)) {
       unread <- c(unread, arg$name)
       next
     }
     # Kept as a one-element list so that a NULL value is still an entry.
-    values[length(values) + 1L] <- list(arg$value)
+    values[length(values) + 1L] <- list(value)
     names(values)[length(values)] <- arg$name
   }
-  list(values = values, complete = complete, unread = unread, away = away)
+  list(values = values, unread = unread)
 }
 
 # The tables passed through `...`, in the order they were written: each data
@@ -793,9 +792,9 @@
   frame <- rec$frame
   orig  <- .pl$shims[[rec$key]]$orig
   if (is.null(s$stmt) || is.null(orig)) return(invisible(NULL))
-  # What the step was given that is not in memory is put on record while the
-  # step is: see .pl_away().
-  s$away <- character()
+  # What was wanted of what the step was given, and is not in memory, is put on
+  # record while the step is: see .pl_away().
+  s$away <- list()
   on.exit(s$away <- NULL, add = TRUE)
   # The call is taken apart to label the step and to find what its arguments
   # were given, and may hold values as well as names.
@@ -896,10 +895,10 @@
     s$files[[f$key]] <- f
     node <- s$nodes[[id]]
     node$file <- f$id
-    # Read from a file the audit cannot name: what is said of the files of
-    # a run was not looked at for this one.
-    if (.pl_is_away(.pl_noted(path))) node$path_away <- TRUE
     s$nodes[[id]] <- node
+    # Read from a file the audit cannot name: it may be one that is written
+    # over later, or be given by a path that only exists here.
+    .pl_away(.pl_gone(path), c("raw_overwritten", "absolute_paths"))
     s$io[[length(s$io) + 1L]] <- list(
       type = "read", op = spec$fn, node = id, file = f$id, stmt = s$stmt,
       script = s$script, nrow = node$nrow, ncol = node$ncol
@@ -1785,9 +1784,10 @@
 # taken for the same file because they happen to be the same kind of thing.
 .pl_path_info <- function(path) {
   other <- function(display, kind = "other") list(key = NULL, display = display, kind = kind)
-  # What a reader was pointed at is asked nothing unless it is in memory.
-  if (.pl_is_away(path)) return(other(paste0("<", path$type, ">")))
-  if (!.pl_in_memory(path)) return(other(paste0("<", typeof(path), ">")))
+  # What a reader was pointed at is asked nothing unless it is in memory. It is
+  # then not known which file that was.
+  if (.pl_is_away(path)) return(other(paste0("<", path$type, ">"), "unread"))
+  if (!.pl_in_memory(path)) return(other(paste0("<", typeof(path), ">"), "unread"))
   if (inherits(path, "tidyaudit_source")) {
     return(other(if (identical(path$kind, "command")) "<command>" else "<inline data>",
                  path$kind))

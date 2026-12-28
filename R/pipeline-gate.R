@@ -35,6 +35,60 @@
 # of such a vector it knows still.
 .pl_gate_closing <- function(on) .Call(C_pl_closing, on)
 
+# TRUE when the function `fn` is the function `known`, which is R's, a
+# package's or the audit's own. A function is told by what it is, and that
+# compares everything written in it and everything it carries. One of the
+# script's that holds a value that is not in memory is none of those, and is
+# not compared.
+.pl_is_fn <- function(fn, known) .pl_in_memory(fn) && identical(fn, known)
+
+# TRUE when `a` and `b` are one environment. identical() says so too, but goes
+# through what hangs on the two before it does, and a script can hang anything
+# on an environment of its own. For the ones that carry nothing, such as the
+# global and the empty one, identical() is as good.
+.pl_same_env <- function(a, b) rlang::is_reference(a, b)
+
+# TRUE when what is made in the environment `env` is made by the code of the
+# namespace `ns`: `env` is the namespace itself, or was made inside it and in
+# no other package. topenv() finds the same, and reads the name of every
+# environment on its way.
+.pl_env_within <- function(env, ns) {
+  while (is.environment(env) && !identical(env, emptyenv())) {
+    if (.pl_same_env(env, ns)) return(TRUE)
+    if (identical(env, globalenv()) || isNamespace(env)) return(FALSE)
+    env <- parent.env(env)
+  }
+  FALSE
+}
+
+# TRUE when the lists `x` and `y` hold the very same objects in the same
+# places, told without looking into any of them (src/gate.c).
+.pl_same_objects <- function(x, y) .Call(C_pl_same_objects, x, y)
+
+# TRUE when the call in frame `k` of the call stack runs base's own function
+# `name`.
+#
+# sys.function() would hand over the function that runs there. It makes a copy
+# to do so, of all that hangs on the function as well, and that reads a value
+# that is not in memory. So the function is told by its frame, which shows that
+# it was made in base and has the arguments of the one it is taken for. A copy
+# of that one that a script made its own changes to shows the same. It is
+# found by the name it was called by, where that name can be looked up without
+# running anything.
+.pl_runs <- function(k, name) {
+  known <- get(name, envir = baseenv())
+  frame <- sys.frame(k)
+  if (!.pl_same_env(parent.env(frame), .BaseNamespaceEnv) ||
+      !all(names(formals(known)) %in% names(frame))) {
+    return(FALSE)
+  }
+  fn <- sys.call(k)[[1L]]
+  if (is.symbol(fn)) {
+    fn <- .pl_find_fn(as.character(fn), sys.frame(sys.parents()[[k]]), raw = TRUE)
+  }
+  !is.function(fn) || .pl_is_fn(fn, known)
+}
+
 # What stands for a value of the script's that the audit came to, in a
 # variable, in an argument or inside an expression, and did not take because
 # it is not in memory. It counts as a value that cannot be had
@@ -101,10 +155,20 @@
 
 .pl_marked <- function(expr, what) {
   if (.pl_in_memory(expr)) return(expr)
+  # A quosure is an expression and the environment it was written in. What
+  # hangs on that environment, a name the script gave it for one, is nothing
+  # anybody reads of a quosure, and does not keep the expression from being
+  # taken. What is taken of one is always a quosure: when its expression could
+  # not be gone through, one that holds the marker.
+  if (.pl_class_in_memory(expr) && rlang::is_quosure(expr)) {
+    if (rlang::quo_is_missing(expr)) return(expr)
+    return(rlang::new_quosure(.pl_taken_expr(rlang::quo_get_expr(expr), what),
+                              rlang::quo_get_env(expr)))
+  }
   if (!is.call(expr) && !is.pairlist(expr)) return(.pl_taken(expr, what))
   if (!.pl_attributes_in_memory(expr)) return(.pl_not_taken(expr, what))
-  # A formula and a quosure are calls with a class, and a class can have
-  # methods for taking them apart. It is put back when that is done.
+  # A formula is a call with a class, and a class can have methods for taking
+  # it apart. It is put back when that is done.
   cls <- oldClass(expr)
   oldClass(expr) <- NULL
   for (i in seq_along(expr)) {

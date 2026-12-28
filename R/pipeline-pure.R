@@ -137,6 +137,9 @@
 .pl_user_env <- function(env) {
   if (identical(env, globalenv())) return(TRUE)
   if (identical(env, baseenv()) || isNamespace(env)) return(FALSE)
+  # The names R and packages give are in memory. Any other is the user's, and
+  # is not read.
+  if (!.pl_attributes_in_memory(env)) return(TRUE)
   name <- environmentName(env)
   !grepl("^(package|imports|tools):", name) &&
     !name %in% c("base", "Autoloads", .pl_shim_name)
@@ -157,7 +160,7 @@
   seen <- list()
   for (env in envs) {
     while (is.environment(env) && !identical(env, emptyenv())) {
-      if (any(vapply(seen, identical, logical(1L), env))) break
+      if (any(vapply(seen, .pl_same_env, logical(1L), env))) break
       seen[[length(seen) + 1L]] <- env
       if (.pl_user_env(env)) {
         nms <- ls(env, all.names = TRUE)
@@ -185,12 +188,14 @@
 # so most of what the tables hold has never been evaluated, and evaluating it
 # here would load code R has not loaded, or run whatever a script left
 # waiting there. What is registered is read as it stands (.pl_registered()),
-# and judged again only when that reading is not the one judged last.
+# and judged again only when that reading is not the one judged last. The two
+# are compared by the objects they found, not by what is in them: a method can
+# hold anything a script put there.
 .pl_registered_methods <- function() {
   tryCatch({
     seen <- .pl_registered()
     known <- .pl$registered
-    if (is.null(known) || !identical(known$seen, seen)) {
+    if (is.null(known) || !.pl_same_objects(known$seen, seen)) {
       known <- list(seen = seen, found = .pl_registered_user(seen))
       .pl$registered <- known
     }
@@ -242,7 +247,7 @@
         listed <- as.call(c(list(quote(list)), k$syms[lazy]))
         code <- as.list(eval(call("substitute", listed), table))[-1L]
       }
-      if (!identical(k$code, code)) {
+      if (is.null(k$code) || !.pl_same_objects(k$code, code)) {
         k$code <- code
         k$by_name <- which(!vapply(code, .pl_fetched_by_r, logical(1L)))
       }

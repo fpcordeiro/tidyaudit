@@ -276,6 +276,10 @@
     if (.pl_library_running()) return(val)
     .pl$transparent <- FALSE
   }
+  # What is followed is told by being that very function. One that holds a
+  # value that is not in memory is the script's own, and is not compared with
+  # any (.pl_is_fn()).
+  if (!.pl_in_memory(val)) return(val)
   if (name %in% .pl_attachers && .pl_is_attacher(name, val)) {
     return(.pl_attacher_for(name, val))
   }
@@ -302,9 +306,8 @@
 # path when they finish, so the shims have to go back on top after them too.
 .pl_is_attacher <- function(name, fn) {
   if (identical(fn, get(name, envir = baseenv()))) return(TRUE)
-  if (!is.function(fn) || is.primitive(fn)) return(FALSE)
-  home <- tryCatch(environmentName(topenv(environment(fn))), error = function(e) "")
-  identical(home, "conflicted")
+  is.function(fn) && !is.primitive(fn) && isNamespaceLoaded("conflicted") &&
+    .pl_env_within(environment(fn), asNamespace("conflicted"))
 }
 
 .pl_attacher_for <- function(name, fn) {
@@ -396,6 +399,8 @@
   invisible(env)
 }
 
+# Taking something off the search path goes through its names: R's detach()
+# reads those of everything attached, and there is no other way.
 .pl_detach_shims <- function() {
   while (.pl_shim_name %in% search()) {
     detach(.pl_shim_name, character.only = TRUE)
@@ -420,7 +425,7 @@
   s <- .pl$session
   if (is.null(s) || .pl$attaching > 0L) return(invisible(NULL))
   .pl_own_code(s, "warning while a package was attached", tryCatch({
-    if (!identical(match(.pl_shim_name, search()), 2L)) {
+    if (!.pl_same_env(parent.env(globalenv()), .pl$shim_env)) {
       .pl_detach_shims()
       .pl_attach_shims()
     }
@@ -431,9 +436,8 @@
 
 # TRUE while a call to base R's own library() is on the stack.
 .pl_library_running <- function() {
-  lib <- get("library", envir = baseenv())
   for (k in seq_len(sys.nframe())) {
-    if (identical(sys.function(k), lib)) return(TRUE)
+    if (.pl_runs(k, "library")) return(TRUE)
   }
   FALSE
 }
@@ -444,21 +448,21 @@
 # shims are therefore put back on top at every statement boundary. Returns the
 # tracked names that were masked in the meantime, so that the gap can be
 # reported; character(0) when nothing was hidden.
+#
+# This is asked twice for every statement, and goes by what is attached and not
+# by how it is called: a script can give what it attaches any name.
 .pl_reseat_shims <- function() {
   if (is.null(.pl$session) || .pl$attaching > 0L) return(character())
-  path <- search()
-  pos <- match(.pl_shim_name, path)
-  if (identical(pos, 2L)) return(character())
+  env <- parent.env(globalenv())
+  if (.pl_same_env(env, .pl$shim_env)) return(character())
   masked <- character()
-  if (is.na(pos)) {
-    # Detached altogether: nothing was being followed.
-    masked <- "every tracked function"
-  } else {
-    tracked <- names(.pl_by_name)
-    for (k in seq.int(2L, pos - 1L)) {
-      masked <- c(masked, intersect(tracked, ls(pos.to.env(k), all.names = TRUE)))
-    }
+  tracked <- names(.pl_by_name)
+  while (!identical(env, emptyenv()) && !.pl_same_env(env, .pl$shim_env)) {
+    masked <- c(masked, intersect(tracked, ls(env, all.names = TRUE)))
+    env <- parent.env(env)
   }
+  # Detached altogether: nothing was being followed.
+  if (identical(env, emptyenv())) masked <- "every tracked function"
   .pl_detach_shims()
   .pl_attach_shims()
   unique(masked)
@@ -487,7 +491,7 @@
   .pl$transparent <- FALSE
   for (pkg in c(.pl_tracked_pkgs(), "tidyverse")) {
     event <- packageEvent(pkg, "attach")
-    hooks <- Filter(function(h) !identical(h, .pl_reattach_hook), getHook(event))
+    hooks <- Filter(function(h) !.pl_is_fn(h, .pl_reattach_hook), getHook(event))
     setHook(event, hooks, action = "replace")
   }
   # Clones close over nothing session-specific, but dropping them releases the

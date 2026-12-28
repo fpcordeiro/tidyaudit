@@ -347,6 +347,34 @@ test_that("an expression is taken with a marker for each value that is not in me
   expect_identical(taken(long), long)
 })
 
+test_that("what hangs on the environment of a quosure does not keep it from being taken", {
+  skip_if_not_installed("readr")
+  num <- gate_lazy()$num
+  env <- new.env()
+  attr(env, "name") <- num
+  taken <- function(expr) tidyaudit:::.pl_taken_expr(expr)
+  gate_strict({
+    quo <- rlang::new_quosure(quote(a > 1), env)
+    expect_false(gate_ok(quo))
+    expect_true(rlang::is_quosure(taken(quo)))
+    expect_identical(rlang::quo_get_expr(taken(quo)), quote(a > 1))
+    expect_true(tidyaudit:::.pl_same_env(rlang::quo_get_env(taken(quo)), env))
+    # A value in it is still one that is not taken.
+    held <- rlang::new_quosure(call("f", num), env)
+    expect_true(tidyaudit:::.pl_is_away(rlang::quo_get_expr(taken(held))[[2L]]))
+    none <- rlang::new_quosure(quote(expr = ), env)
+    expect_true(rlang::quo_is_missing(taken(none)))
+  })
+  # One with an expression that cannot be gone through is a quosure too: who
+  # asked for a condition is given one. Nested as deep as here, R gives up.
+  deep <- num
+  for (i in 1:20000) deep <- call("(", deep)
+  got <- taken(rlang::new_quosure(deep, env))
+  expect_true(rlang::is_quosure(got))
+  expect_true(tidyaudit:::.pl_is_away(rlang::quo_get_expr(got)))
+  expect_false(tidyaudit:::.pl_in_memory(num))
+})
+
 test_that("a function that holds a value that is not in memory is known by nothing", {
   # Telling one function from another compares what is written in them.
   skip_if_not_installed("readr")
@@ -358,6 +386,59 @@ test_that("a function that holds a value that is not in memory is known by nothi
   gate_strict({
     expect_true(tidyaudit:::.pl_is_missing(tidyaudit:::.pl_find_fn("between", env)))
     expect_identical(tidyaudit:::.pl_find_fn("plain", env), env$plain)
+  })
+})
+
+test_that("a function is compared with another only when what it holds is in memory", {
+  skip_if_not_installed("readr")
+  # A copy that a script made of R's own function, with a default of its own.
+  copy <- base::library
+  formals(copy)$pos <- gate_lazy()$num
+  noted <- structure(base::library, note = gate_lazy()$num)
+  gate_strict({
+    expect_false(tidyaudit:::.pl_is_fn(copy, base::library))
+    expect_false(tidyaudit:::.pl_is_fn(noted, base::library))
+    expect_false(tidyaudit:::.pl_is_fn(base::require, base::library))
+    expect_true(tidyaudit:::.pl_is_fn(base::library, base::library))
+  })
+  # The same objects in the same places are told without a look at any.
+  held <- function(...) list(at = c("a", "b"), fns = list(f = copy, ...), none = NULL)
+  same <- tidyaudit:::.pl_same_objects
+  gate_strict({
+    expect_true(same(held(), held()))
+    expect_false(same(held(), held(noted)))
+    expect_false(same(held(noted), held(copy)))
+    expect_false(same(list(a = copy), list(b = copy)))
+    expect_false(same(list("a"), list("b")))
+    expect_false(same(list(copy), copy))
+  })
+  # Two readings of the methods registered in this session are the same one.
+  expect_true(same(tidyaudit:::.pl_registered(), tidyaudit:::.pl_registered()))
+})
+
+test_that("an environment is told by being that one, whatever hangs on it", {
+  skip_if_not_installed("readr")
+  num <- gate_lazy()$num
+  one <- new.env()
+  other <- new.env()
+  attr(one, "name") <- num
+  attr(other, "name") <- num
+  ns <- asNamespace("tidyaudit")
+  within <- tidyaudit:::.pl_env_within
+  gate_strict({
+    expect_true(tidyaudit:::.pl_same_env(one, one))
+    expect_false(tidyaudit:::.pl_same_env(one, other))
+    expect_false(within(one, ns))
+    expect_true(within(ns, ns))
+    inside <- new.env(parent = ns)
+    attr(inside, "name") <- num
+    expect_true(within(inside, ns))
+    expect_true(within(new.env(parent = inside), ns))
+    expect_false(within(asNamespace("stats"), ns))
+    expect_false(within(globalenv(), ns))
+    expect_false(within(emptyenv(), ns))
+    # A function made there is the user's, by whatever name the place goes.
+    expect_true(tidyaudit:::.pl_user_env(one))
   })
 })
 

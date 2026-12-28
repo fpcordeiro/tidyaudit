@@ -609,6 +609,33 @@ SEXP tidyaudit_look(SEXP x, SEXP deep) {
   return out;
 }
 
+static int pl_same(SEXP x, SEXP y, int depth) {
+  if (x == y) return 1;
+  if (depth > PL_MAX_DEPTH || TYPEOF(x) != TYPEOF(y) || ALTREP(x) || ALTREP(y)) return 0;
+  if (TYPEOF(x) != VECSXP && TYPEOF(x) != STRSXP) return 0;
+  R_xlen_t n = XLENGTH(x);
+  if (XLENGTH(y) != n) return 0;
+  if (TYPEOF(x) == STRSXP) {
+    for (R_xlen_t i = 0; i < n; i++) {
+      if (STRING_ELT(x, i) != STRING_ELT(y, i)) return 0;
+    }
+    return 1;
+  }
+  if (!pl_same(getAttrib(x, R_NamesSymbol), getAttrib(y, R_NamesSymbol), depth + 1)) return 0;
+  for (R_xlen_t i = 0; i < n; i++) {
+    if (!pl_same(VECTOR_ELT(x, i), VECTOR_ELT(y, i), depth + 1)) return 0;
+  }
+  return 1;
+}
+
+/* TRUE when the lists `x` and `y` hold the very same objects in the same
+   places. Lists in them are gone through and text is compared; anything else
+   has to be one and the same object, which is told without looking into it.
+   FALSE says only that it was not seen to be so. */
+SEXP tidyaudit_same_objects(SEXP x, SEXP y) {
+  return ScalarLogical(pl_same(x, y, 0));
+}
+
 static const R_CallMethodDef pl_routines[] = {
   {"pl_in_memory", (DL_FUNC) &tidyaudit_in_memory, 1},
   {"pl_attributes_in_memory", (DL_FUNC) &tidyaudit_attributes_in_memory, 1},
@@ -621,6 +648,7 @@ static const R_CallMethodDef pl_routines[] = {
   {"pl_plain_list", (DL_FUNC) &tidyaudit_plain_list, 1},
   {"pl_class_in_memory", (DL_FUNC) &tidyaudit_class_in_memory, 1},
   {"pl_closing", (DL_FUNC) &tidyaudit_closing, 1},
+  {"pl_same_objects", (DL_FUNC) &tidyaudit_same_objects, 2},
   {NULL, NULL, 0}
 };
 

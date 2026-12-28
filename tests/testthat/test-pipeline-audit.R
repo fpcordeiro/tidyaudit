@@ -5774,6 +5774,88 @@ test_that("a value written into an expression is read only when it is in memory"
   }
 })
 
+test_that("what a function, an environment or a condition holds is not read to know what it is", {
+  skip_if_not_installed("readr")
+  skip_if_not_installed("vroom")
+  # The audit has to tell R's own functions from others, a package from the
+  # script, and what a condition says. `bad` hangs on, or is written in, what it
+  # asks about, and nothing these scripts run comes to it.
+  x <- "x <- data.frame(i = 1:4, g = c('u', NA, 'v', 'w'))"
+  table <- .BaseNamespaceEnv[[".__S3MethodsTable__."]]
+  forget <- function() rm(list = intersect("format.pl_noted", names(table)), envir = table)
+  on.exit(forget(), add = TRUE)
+  cases <- list(
+    # A copy of a verb with a default of the script's own, found by its name.
+    verb = c(x, "near <- list(filter = dplyr::filter)", "formals(near$filter)$.preserve <- bad",
+             "attach(near, name = 'pl_near', warn.conflicts = FALSE)",
+             "kept <- filter(x, i > 1, .preserve = FALSE)", "detach('pl_near')"),
+    # One of a function that attaches a package.
+    attaching = c("near <- list(library = base::library)", "formals(near$library)$pos <- bad",
+                  "attach(near, name = 'pl_near', warn.conflicts = FALSE)",
+                  "library(stats4, pos = 3)", "detach('pl_near')",
+                  "found <- 'package:stats4' %in% search()", "detach('package:stats4')"),
+    # The name of the environment a helper was made in.
+    named = c(x, "e <- new.env()", "attr(e, 'name') <- bad",
+              "keep <- function(t) dplyr::filter(t, i > 1, g != 'w')", "environment(keep) <- e",
+              "kept <- keep(x)"),
+    # A method registered twice, which has the audit compare the two.
+    method = c(x, "show_as <- function(digits) {",
+               "  method <- function(x, digits, ...) format(unclass(x), ...)",
+               "  formals(method)$digits <- digits",
+               "  registerS3method('format', 'pl_noted', method, envir = baseenv())", "}",
+               "show_as(2)", "one <- dplyr::filter(x, i > 1, g != 'w')",
+               "show_as(bad)", "two <- dplyr::filter(x, i > 1, g != 'w')"),
+    # What a condition says, signalled for its class alone.
+    signalled = "invisible(signalCondition(simpleWarning(bad)))",
+    stopped = c("step <- tempfile(fileext = '.R')",
+                "writeLines(\"stop(errorCondition(bad, class = 'over_limit'))\", step)",
+                "how <- tryCatch(source(step, local = TRUE), over_limit = function(e) 'stopped')",
+                "unlink(step)"),
+    warned = c("step <- tempfile(fileext = '.R')",
+               "writeLines(\"warning(warningCondition(bad, class = 'over_limit'))\", step)",
+               "how <- tryCatch(source(step, local = TRUE), over_limit = function(w) 'stopped')",
+               "unlink(step)")
+  )
+  cases <- lapply(cases, c, pl_reject)
+  for (name in names(cases)) {
+    expect_as_plain(cases[name], before = pl_bad)
+    forget()
+    expect_identical(pl_strict_run(cases[[name]], "plain", before = pl_bad)$total, "rejected",
+                     label = name)
+    forget()
+  }
+  # What the audit has to say is said all the same.
+  got <- pl_strict_run(cases$named, "pipeline", before = pl_bad)
+  expect_identical(pl_named(got$audit, "kept")$diag$na_dropped, 1L)
+  got <- pl_strict_run(cases$stopped, "pipeline", before = pl_bad)
+  said <- unlist(lapply(got$audit$statements, `[[`, "error"))
+  expect_identical(unname(said), rep(tidyaudit:::.pl_unread_text, length(said)))
+  expect_gte(length(said), 1L)
+})
+
+test_that("a condition says what it says in one text", {
+  s <- list(opts = list(values = TRUE))
+  said <- function(cnd) tidyaudit:::.pl_cnd_text(s, cnd)
+  own <- function(message, ...) structure(class = c("pl_own", "condition"), list(message = message, ...))
+  expect_identical(said(simpleError("no such month")), "no such month")
+  expect_identical(said(own(c("one", "two"))), "one\ntwo")
+  expect_identical(said(own(NULL)), "")
+  expect_identical(said(own(NA_character_)), "NA")
+  expect_identical(said(own(12)), "12")
+  s$opts$values <- FALSE
+  expect_identical(tidyaudit:::.pl_cnd_text(s, own("private")), tidyaudit:::.pl_withheld)
+  s$opts$values <- TRUE
+  skip_if_not_installed("readr")
+  skip_if_not_installed("vroom")
+  # One that holds a value that is not in memory is asked for no more than its
+  # message, and for that only if it is there.
+  bad <- eval(parse(text = sub("^bad <- ", "", pl_bad)))
+  expect_identical(said(own("over the limit", limit = bad)), "over the limit")
+  expect_identical(said(own(bad)), tidyaudit:::.pl_unread_text)
+  expect_identical(said(own(as.character(bad))), tidyaudit:::.pl_unread_text)
+  expect_false(tidyaudit:::.pl_in_memory(bad))
+})
+
 test_that("a step whose call holds a value that is not in memory is recorded as not fully checked", {
   skip_if_not_installed("readr")
   # The verb reads the value it was given and leaves it where it was. What the

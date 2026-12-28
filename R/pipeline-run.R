@@ -872,13 +872,29 @@ audit_last <- function() .pl$last
   out
 }
 
-# What a condition says, as the audit keeps it. Messages quote data freely
-# ("In group 1: `patient = ...`"), so without `values` the text is withheld.
+# What a condition says, as the audit keeps it: always one text. Messages quote
+# data freely ("In group 1: `patient = ...`"), so without `values` the text is
+# withheld.
+#
+# conditionMessage() asks the class of the condition what it says, and that can
+# read anything the condition holds. A script can put a value of its data into
+# one and never look at it: signalled for its class alone, or caught by it. So
+# the class is asked only when all of the condition is in memory. Otherwise
+# what stands as its message is taken as it is, if that is in memory.
 .pl_cnd_text <- function(s, cnd) {
-  if (isTRUE(s$opts$values)) .pl_valid_text(conditionMessage(cnd)) else .pl_withheld
+  if (!isTRUE(s$opts$values)) return(.pl_withheld)
+  text <- if (.pl_in_memory(cnd)) {
+    conditionMessage(cnd)
+  } else if (is.list(cnd) || is.environment(cnd)) {
+    .pl_taken(.subset2(cnd, "message"), "message")
+  }
+  if (.pl_is_away(text)) return(.pl_unread_text)
+  text <- .pl_valid_text(as.character(text))
+  if (length(text) == 1L && !is.na(text)) text else paste(text, collapse = "\n")
 }
 
 .pl_withheld <- "(text withheld: the audit was run with values = FALSE)"
+.pl_unread_text <- "(the text was not in memory when the audit looked)"
 
 # Different warnings kept for one statement, and for one step.
 .pl_max_warnings <- 100L
@@ -1101,7 +1117,7 @@ audit_last <- function() .pl$last
 .pl_source_frame <- function() {
   n <- sys.nframe()
   for (k in rev(seq_len(n))) {
-    if (identical(sys.function(k), base::source)) return(sys.frame(k))
+    if (.pl_runs(k, "source")) return(sys.frame(k))
   }
   NULL
 }
@@ -1370,7 +1386,7 @@ audit_last <- function() .pl$last
 .pl_only_ours <- function() {
   ns <- topenv(environment(.pl_only_ours))
   for (k in seq_len(sys.nframe())) {
-    if (!identical(topenv(environment(sys.function(k))), ns)) return(FALSE)
+    if (!.pl_env_within(parent.env(sys.frame(k)), ns)) return(FALSE)
   }
   TRUE
 }
@@ -1383,7 +1399,7 @@ audit_last <- function() .pl$last
 # TRUE for each handler of the session that is one of the audit's.
 .pl_watching <- function() {
   vapply(globalCallingHandlers(), function(h) {
-    identical(h, .pl_on_error) || identical(h, .pl_on_probe)
+    .pl_is_fn(h, .pl_on_error) || .pl_is_fn(h, .pl_on_probe)
   }, logical(1L))
 }
 

@@ -549,10 +549,10 @@
     return(.pl_missing)
   }
   if (is.call(expr)) {
-    if (!.pl_is_literal(expr)) return(.pl_missing)
     # Combining constants reads them, so not one of them may be a value that
     # was put there and is not in memory.
     expr <- .pl_taken_expr(expr)
+    if (!.pl_is_literal(expr)) return(.pl_missing)
     gone <- .pl_gone(expr)
     if (length(gone)) return(.pl_not_taken(expr, gone[[1L]]))
     return(tryCatch(eval(expr, baseenv()), error = function(e) .pl_missing))
@@ -568,8 +568,8 @@
 .pl_is_literal <- function(expr) {
   if (missing(expr)) return(FALSE)
   if (!is.call(expr)) {
-    if (.pl_is_away(expr)) return(expr$constant)
-    return(is.null(expr) || .pl_is_constant(expr))
+    if (.pl_is_away(expr)) return(expr$bare)
+    return(is.null(expr) || (is.atomic(expr) && is.null(attributes(expr)) && length(expr) == 1L))
   }
   head <- expr[[1L]]
   if (!is.symbol(head) || !as.character(head) %in% c("c", "list", "-", ":")) return(FALSE)

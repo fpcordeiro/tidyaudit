@@ -89,14 +89,14 @@
 # NULL, so that an argument that was given is not taken for one that was not.
 #
 # It says what the value is called (`what`), which is what goes on record
-# (.pl_away()), and what is known of it without reading it: its type, what
-# kind of value it is (.pl_is_constant(), .pl_ordinary()) and what a call
-# shows in its place (.pl_deparse()).
+# (.pl_away()), and what is known of it without asking it anything: its type,
+# what kind of value it is (.pl_ordinary()) and what a call shows in its place
+# (.pl_deparse()). How long it is can take reading it, and the package that keeps
+# it may be past answering when the session ends.
 .pl_not_taken <- function(value, what = "a value placed in the call") {
   structure(
-    list(what = what, type = typeof(value), constant = .pl_is_constant(value),
-         ordinary = .pl_ordinary(value), bare = .pl_ordinary(value, bare = TRUE),
-         shown = .pl_placeholder(value)),
+    list(what = what, type = typeof(value), ordinary = .pl_ordinary(value),
+         bare = .pl_ordinary(value, bare = TRUE), shown = .pl_placeholder(value)),
     class = c("tidyaudit_away", "tidyaudit_missing")
   )
 }
@@ -181,9 +181,6 @@
     if (!missing(part)) .pl_gone(part)
   })))
 }
-
-# TRUE for a constant as the parser writes them: one value and nothing else.
-.pl_is_constant <- function(x) is.atomic(x) && is.null(attributes(x)) && length(x) == 1L
 
 # What a deparsed call shows for a value that is not written out.
 .pl_placeholder <- function(x) {

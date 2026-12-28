@@ -7990,7 +7990,18 @@ test_that("what was made of a table that could not be followed is not new, or go
     then <- words("n/a", lazy[[2L]], first)
     expect_identical(pl_compared(then, but = "d")$new, "na_words")
     expect_identical(pl_compared(words("b", lazy[[2L]], then), but = "d")$gone, 1L)
+    # A table that both have by its name is none of those that were not followed,
+    # and what a step that was added does to it is new.
+    steps <- c("n <- data.frame(id = 1:2, txt = c('a', 'b'))", "n <- dplyr::mutate(n, txt = replace(txt, id == 2, 'n/a'))")
+    first <- pl_run_beside("id = c(1, 2)", steps[1L], lazy[[1L]])
+    then <- pl_run_beside("id = c(1, 2)", steps, lazy[[2L]], first)
+    expect_identical(pl_compared(then, but = "d")$new, "na_words")
   }
+  # And of two runs that followed every table all of it is known, when one of
+  # them has a table that the other has not.
+  first <- pl_run("e <- data.frame(id = 1:3, v = c(1, 2, 3))")
+  then <- pl_run(c("a <- data.frame(id = 1:2, v = c(1, 2))", "e <- dplyr::bind_rows(a, data.frame(id = 3L))"), baseline = first)
+  expect_true(isTRUE(pl_flag(then, "missing_rose")$new))
 })
 
 test_that("a table without a name that was followed is not known to be the one that was not", {
@@ -8257,10 +8268,13 @@ test_that("a flag that was not in memory is wanted for what it decides, and for 
   merged <- "j <- merge(l, r, by = 'id', all.x = keep)"
   sums <- "s <- rlang::inject(dplyr::summarise(l, t = sum(v, na.rm = !!keep), m = max(w, na.rm = TRUE), .by = id))"
   cases <- list(
-    list(merged, files(), c("join_many_to_many", "join_unmatched"), open = 2L),
-    list(merged, files(same = TRUE), character(), open = 0L),
-    list("u <- dplyr::distinct(l, id, .keep_all = keep)", files(), "distinct_arbitrary", open = 1L),
-    list(sums, files(), "na_rm", open = 0L)
+    list(merged, files(), c("join_many_to_many", "join_unmatched"), open = 2L, records = 1L),
+    list(merged, files(same = TRUE), character(), open = 0L, records = 0L),
+    list("u <- dplyr::distinct(l, id, .keep_all = keep)", files(), "distinct_arbitrary", open = 1L, records = 1L),
+    # Of rows that were sorted first it decides nothing.
+    list("u <- dplyr::distinct(dplyr::arrange(l, id), id, .keep_all = keep)", files(), "distinct",
+         open = 0L, records = 0L),
+    list(sums, files(), "na_rm", open = 0L, records = 1L)
   )
   for (case in cases) {
     told <- run(case[[1L]], FALSE, files = case[[2L]])
@@ -8270,7 +8284,7 @@ test_that("a flag that was not in memory is wanted for what it decides, and for 
     expect_setequal(codes, case[[3L]])
     expect_identical(pl_compared(untold), pl_says(open = case$open), label = case[[1L]])
     given <- Filter(function(u) identical(u$kind, "given"), untold$unchecked)
-    expect_length(given, if (length(codes)) 1L else 0L)
+    expect_length(given, case$records)
     back <- pl_compared(run(case[[1L]], FALSE, run(case[[1L]], TRUE, files = case[[2L]]), files = case[[2L]]))
     expect_identical(back$new, character(), label = case[[1L]])
     expect_identical(back$gone, 0L)
@@ -8278,7 +8292,7 @@ test_that("a flag that was not in memory is wanted for what it decides, and for 
   # A sum over a column that has no missing values skipped none, and is known to.
   whole <- list(l.csv = c("id,g,v,w", "1,a,10,1", "2,b,30,4"), r.csv = files()$r.csv)
   now <- run(sums, FALSE, run(sums, TRUE, files = whole), files = files())
-  expect_setequal(pl_compared(now)$new, c("na_rm", "na_rm"))
+  expect_identical(pl_compared(now), pl_says(new = c("na_rm", "na_rm")))
 
   # And next to one that did, what was skipped in the other column is new.
   half <- list(l.csv = c("id,g,v,w", "1,a,10,1", "1,b,NA,3", "2,b,30,4"), r.csv = files()$r.csv)
@@ -8381,7 +8395,8 @@ test_that("whether a write added to its file is not guessed", {
   # Which file it was is known: one that is an input no more is written over no more.
   first <- run(c("d <- utils::read.csv('in.csv')", "readr::write_csv(x, 'in.csv')"), FALSE)
   expect_true("raw_overwritten" %in% pl_codes(first))
-  after <- run(c("d <- utils::read.csv('in.csv')", "readr::write_csv(x, 'out.csv', append = more)"), TRUE, first)
+  after <- run(c("d <- utils::read.csv('in.csv')", twice[1:2]), TRUE, first)
+  expect_length(Filter(function(u) identical(u$kind, "given"), after$unchecked), 1L)
   expect_identical(pl_compared(after), pl_says(gone = 1L))
 
   # Over an input it is said that it was written to, and not what became of it.

@@ -27,6 +27,14 @@
 # the gate does not.
 .pl_in_memory <- function(x) .Call(C_pl_in_memory, x)
 
+# Says that the session is closing, or that it is not after all, and returns
+# what was said before. From then on nothing in a form some package gave it is
+# in memory, whatever it was: by the time an audit is finished on the way out,
+# the packages have let go of the data their vectors stand for, and asking one
+# of them for it can take the process down (src/gate.c). What the audit knew
+# of such a vector it knows still.
+.pl_gate_closing <- function(on) .Call(C_pl_closing, on)
+
 # What stands for a value of the script's that the audit came to, in a
 # variable, in an argument or inside an expression, and did not take because
 # it is not in memory. It counts as a value that cannot be had

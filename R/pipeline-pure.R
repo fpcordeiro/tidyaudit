@@ -99,13 +99,14 @@
 # promise or an active binding to know: the search stops at one, and returns
 # the `tidyaudit_missing` marker. So it does at a function that holds a value
 # that is not in memory, since telling a function by what it is compares what
-# is written in it. NULL when no function has that name.
-.pl_find_fn <- function(name, env) {
+# is written in it. With `raw` that one is handed back like any other, for the
+# place that only calls it. NULL when no function has that name.
+.pl_find_fn <- function(name, env, raw = FALSE) {
   while (is.environment(env) && !identical(env, emptyenv())) {
     if (exists(name, envir = env, inherits = FALSE)) {
       if (!.pl_readable(env, name)) return(.pl_missing)
       val <- get(name, envir = env, inherits = FALSE)
-      if (is.function(val)) return(if (.pl_in_memory(val)) val else .pl_missing)
+      if (is.function(val)) return(if (raw || .pl_in_memory(val)) val else .pl_missing)
     }
     env <- parent.env(env)
   }

@@ -1006,9 +1006,11 @@
 # through what it left on the table for the purpose, which outlives the table:
 # a file read and used inside one expression is gone when the statement ends.
 # The audit asks at the end of the statement that read the file, and when it
-# ends. What it learns is one-sided: `n` problems met are at least `n`, and
-# none met says nothing of what nobody read. So only a count above zero is
-# kept (`met_problems`), next to the count that was not taken (`problems`).
+# ends. (A reader that has let go of it all by then, as the session closes,
+# answers with an error.) What it learns is one-sided: `n` problems met are at
+# least `n`, and none met says nothing of what nobody read. So only a count
+# above zero is kept (`met_problems`), next to the count that was not taken
+# (`problems`).
 .pl_met_problems <- function(s, id) {
   node <- s$nodes[[id]]
   if (is.null(node) || !.pl_is_unexamined(node$diag$problems)) return(invisible(NULL))

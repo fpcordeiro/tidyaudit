@@ -141,7 +141,7 @@
   for (id in stmt$nodes) {
     node <- s$nodes[[id]]
     if (is.null(node) || !is.null(node$nested_in) || isTRUE(node$abandoned) ||
-        !node$class %in% c("read", "source", "collect")) next
+        !node$class %in% .pl_entry_classes) next
     left <- sum(vapply(node$cols, function(cid) .pl_is_unexamined(s$colprof[[cid]]), logical(1L)))
     if (left > 0L) {
       put("info", sprintf(

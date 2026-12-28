@@ -1041,7 +1041,11 @@ audit_last <- function() .pl$last
 # which file is run, because a script that ran must never be replaced by the
 # report, and where it runs, because the scripts of audit_pipeline() share an
 # environment of their own and not the global one. Whatever else the call
-# says is left for source() to evaluate, if and when it would.
+# says is left for source() to evaluate, if and when it would. source() looks
+# at `local` first, then at `echo`, and stops there if it can make nothing of
+# them; and it does not look at `file` at all when it is given `exprs`. So it
+# is done here in the same order, and a call that will not come to `file` is
+# handed on with that not evaluated.
 .pl_source <- function(file, local = FALSE, echo = FALSE, chdir = FALSE) {
   given <- names(match.call(expand.dots = FALSE))[-1L]
   s <- .pl$session
@@ -1054,8 +1058,11 @@ audit_last <- function() .pl$last
            else if (!isFALSE(local)) local
            else if (identical(s$mode, "pipeline")) s$env
            else globalenv()
+  flag <- function(x) isTRUE(x) || isFALSE(x)
+  goes_on <- is.environment(where) && (!"echo" %in% given || flag(echo))
+  reads <- goes_on && "file" %in% given && !"exprs" %in% given
   script <- NULL
-  if ("file" %in% given) {
+  if (reads) {
     # Where source() keeps the name of the file it is running, for the scripts
     # that look it up there (`sys.frame(1)$ofile`).
     ofile <- file
@@ -1064,22 +1071,25 @@ audit_last <- function() .pl$last
       script <- plain
     }
   }
-  followed <- !s$paused && !is.null(script) && is.environment(where)
-  if (followed && all(given %in% c("file", "local", "echo", "chdir"))) {
+  followed <- !s$paused && !is.null(script)
+  simple <- followed && all(given %in% c("file", "local", "echo", "chdir"))
+  if (simple && (!"chdir" %in% given || flag(chdir))) {
     return(invisible(.pl_run_script(s, script, where, echo = echo, chdir = chdir,
                                     call = sys.call())))
   }
 
-  # Handed on: the call as it was written, with the two things worked out
-  # above in place of the expressions that gave them, so that neither is
-  # evaluated a second time. A file given as a constant needs no replacing.
-  # `local` is replaced whenever it was given: an expression that came to
-  # FALSE here may not come to FALSE again. Anything but an environment for
-  # it is for source() to refuse, in its own words.
+  # Handed on: the call as it was written, with what was worked out above in
+  # place of the expressions that gave it, so that none is evaluated a second
+  # time. A constant needs no replacing. `local` is replaced whenever it was
+  # given: an expression that came to FALSE here may not come to FALSE again.
+  # Anything but an environment for it is for source() to refuse, in its own
+  # words, and so is an `echo` or a `chdir` that is neither TRUE nor FALSE.
   written <- sys.call()
   call <- match.call(expand.dots = FALSE)
   call[[1L]] <- quote(source)
-  if ("file" %in% given && is.language(call$file)) call["file"] <- list(.pl_inline(file))
+  if (reads && is.language(call$file)) call["file"] <- list(.pl_inline(file))
+  if (is.environment(where) && is.language(call$echo)) call["echo"] <- list(.pl_inline(echo))
+  if (simple && is.language(call$chdir)) call["chdir"] <- list(.pl_inline(chdir))
   if ("local" %in% given || !identical(where, globalenv())) {
     call["local"] <- list(.pl_inline(where))
   }

@@ -5898,6 +5898,70 @@ test_that("a class of the script's own is not asked how large its table is", {
   expect_true(node$key$valid)
 })
 
+test_that("source() is given what it would come to, in its own order, and no more", {
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  on.exit(options(pl_ran = NULL), add = TRUE)
+  child <- file.path(dir, "child.R")
+  writeLines(c("options(pl_ran = basename(getwd()))", "2 + 2"), child)
+  broken <- file.path(dir, "broken.R")
+  writeLines("one <-", broken)
+  file <- sprintf("say('file', '%s')", child)
+  calls <- c(
+    file,
+    # Refused before the file is looked at.
+    paste0(file, ", local = say('local', 'here')"),
+    paste0(file, ", local = say('local', NULL)"),
+    paste0(file, ", local = say('local', c(TRUE, TRUE))"),
+    paste0(file, ", local = say('local', TRUE), echo = say('echo', 'yes')"),
+    paste0(file, ", echo = say('echo', 1)"),
+    paste0(file, ", echo = say('echo', NA)"),
+    paste0(file, ", echo = say('echo', c(TRUE, FALSE))"),
+    paste0(file, ", exprs = say('exprs', quote(3 + 3))"),
+    # Taken, each argument once.
+    "exprs = say('exprs', quote(3 + 3))",
+    paste0(file, ", echo = say('echo', FALSE), local = say('local', FALSE)"),
+    paste0(file, ", chdir = say('chdir', TRUE)"),
+    paste0(file, ", chdir = say('chdir', 1)"),
+    paste0(file, ", chdir = say('chdir', 'TRUE')"),
+    paste0(file, ", chdir = say('chdir', 'no')"),
+    paste0(file, ", local = say('local', TRUE), spaced = say('spaced', FALSE)"),
+    # Files there is nothing to read from.
+    sprintf("say('file', '%s')", broken), "say('file', '')", "say('file', character())",
+    "say('file', 7)", ""
+  )
+  lines <- c(
+    "asked <- list(); got <- list(); now <- character()",
+    "say <- function(what, value) { now <<- c(now, what); value }",
+    unlist(lapply(seq_along(calls), function(i) c(
+      "now <- character(); options(pl_ran = NULL)",
+      sprintf("got[[%d]] <- tryCatch(source(%s), error = function(e) conditionMessage(e))", i, calls[[i]]),
+      sprintf("asked[[%d]] <- c(now, ran = getOption('pl_ran'))", i)
+    )))
+  )
+  plain <- pl_counted(lines, audited = FALSE)
+  env <- pl_counted(lines)
+  expect_length(plain$asked, length(calls))
+  for (i in seq_along(calls)) {
+    expect_identical(env$asked[[i]], plain$asked[[i]], label = calls[[i]])
+    expect_identical(env$got[[i]], plain$got[[i]], label = calls[[i]])
+  }
+  expect_identical(plain$asked[[2L]], "local")
+  expect_named(plain$asked[[12L]], c("", "", "ran"))
+
+  # What is not in memory of a file that R does not come to is not read.
+  skip_if_not_installed("readr")
+  skip_if_not_installed("vroom")
+  refused <- function(rest) {
+    c("key <- as.character(bad)",
+      sprintf("how <- tryCatch(source(key, %s), error = function(e) 'refused')", rest), pl_reject)
+  }
+  cases <- list(local = refused("local = 'here'"), echo = refused("echo = 'yes'"),
+                exprs = refused("exprs = quote(1)"))
+  expect_as_plain(cases, before = pl_bad)
+  expect_identical(pl_strict_run(cases$local, "plain", before = pl_bad)$total, "rejected")
+})
+
 test_that("a step whose call holds a value that is not in memory is recorded as not fully checked", {
   skip_if_not_installed("readr")
   # The verb reads the value it was given and leaves it where it was. What the

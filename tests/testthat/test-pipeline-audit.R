@@ -5556,7 +5556,15 @@ test_that("a session with arrow's columns about closes as it does without the au
     data.frame(id = 1:3, v = c(10, NA, 3), s = c("a", NA, "b"), code = c(3L, NA, 1L)), file
   )
   read <- sprintf("arrow::read_parquet('%s')", file)
+  # The script's own code can run after arrow let go of its columns, with the
+  # audit still on: withr::defer() in a script leaves it to a finalizer.
+  later <- function(code) {
+    c(sprintf("invisible(reg.finalizer(globalenv(), function(e) %s, onexit = TRUE))", code),
+      sprintf("d <- %s", read))
+  }
   cases <- list(
+    ended = later("tidyaudit::audit_off()"),
+    verb = later("print(ncol(dplyr::select(d, id)))"),
     stopped = c(sprintf("d <- %s", read), "r <- dplyr::filter(d, id > 1)", "stop('no such month')"),
     left = c(sprintf("d <- %s", read), "quit(status = 5)"),
     status = c(sprintf("code <- %s$code", read), "r <- data.frame(id = 1:3)", "quit(status = code)"),
@@ -5564,8 +5572,9 @@ test_that("a session with arrow's columns about closes as it does without the au
     inside = c("{", sprintf("  z <- dplyr::filter(%s, id > 1)", read), sprintf("  w <- %s", read),
                "  total <- sum(w$v, na.rm = TRUE)", "  quit(status = 4)", "}")
   )
-  left <- c(stopped = 1L, left = 5L, status = 3L, inside = 4L)
-  steps <- list(stopped = c("read_parquet", "filter"), left = "read_parquet",
+  left <- c(ended = 0L, verb = 0L, stopped = 1L, left = 5L, status = 3L, inside = 4L)
+  steps <- list(ended = "read_parquet", verb = c("read_parquet", "select"),
+                stopped = c("read_parquet", "filter"), left = "read_parquet",
                 status = c("read_parquet", "data.frame"),
                 inside = c("read_parquet", "filter", "read_parquet"))
   for (name in names(cases)) {
@@ -5582,7 +5591,7 @@ test_that("a session with arrow's columns about closes as it does without the au
     expect_length(audit$notes, 0L)
     expect_identical(unname(vapply(audit$nodes, `[[`, "", "op")), steps[[name]], label = name)
     # What was given as the status was gone by then, and is not guessed.
-    expect_identical(audit$failed, name != "status", label = name)
+    expect_identical(audit$failed, !name %in% c("ended", "verb", "status"), label = name)
     expect_identical(audit$exit_unread, name == "status", label = name)
   }
 })

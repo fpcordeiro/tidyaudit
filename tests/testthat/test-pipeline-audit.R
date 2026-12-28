@@ -8213,6 +8213,11 @@ test_that("a table that has another name may be the same one when a path was not
     # A table that kept its name is known by it, and is not the one that has another.
     kept <- says(read(a = "p", b = "q"), read(a = "p", b = "q", more = "'a.csv'"), files(words), files(words), lazy)
     expect_identical(kept, pl_says(new = c("na_words", guessed(1L))), label = label)
+    # Nor is a table the one that another verb made: each of them brought in what it has.
+    made <- says(c(read(one = "p"), "two <- dplyr::bind_rows(one, data.frame(id = 9L, txt = 'n/a'))"),
+                 c(read(three = "p"), "four <- dplyr::mutate(three, txt = replace(txt, id == 2, 'n/a'))"),
+                 files(), files(), lazy)
+    expect_identical(made[c("new", "gone")], list(new = "na_words", gone = 1L), label = label)
   }
 })
 

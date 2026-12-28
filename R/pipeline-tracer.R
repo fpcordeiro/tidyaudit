@@ -68,10 +68,14 @@
   s$fault      <- NULL
   s$failed     <- FALSE
   # How the session is ending, when it ends with the audit still running: the
-  # status the script called quit() with, and the message of an error that
-  # nothing handled (kept only where R reports statements as they complete).
+  # status the script called quit() with, whether that could be read, and the
+  # message of an error that nothing handled (kept only where R reports
+  # statements as they complete). `closing` once R is on its way out, when
+  # packages have let go of what they made.
   s$exit       <- NULL
+  s$exit_unread <- FALSE
   s$top_error  <- NULL
+  s$closing    <- FALSE
   # Parent id -> ids of the nodes built from it, kept as nodes are added.
   s$children   <- new.env(hash = TRUE, parent = emptyenv())
   # Calls that returned a table which is not a data frame (a database query,
@@ -1109,6 +1113,8 @@
 # keeps none, or let go of it when the column was read, as arrow does. It is
 # then known by where it lives, its form and its length, and by its first and
 # its last value from the first time they were seen in memory (.pl_ends()).
+# While the session is closing neither can be looked at any more
+# (.pl_gate_closing()), and where it lives has to do.
 #
 # Without a `form` the column is in none that is a package's. It has a number
 # only if it is a copy or a text of R's own that held a deferred column when
@@ -1129,8 +1135,13 @@
   }
   handle <- .pl_handle_is(col, rec$ref)
   ends <- if (is.na(handle) || length(rec$ends) < 2L) .pl_ends(col, n)
+  agree <- if (is.na(handle)) {
+    (isTRUE(s$closing) && !length(ends)) || .pl_ends_agree(rec$ends, ends)
+  } else {
+    handle
+  }
   same <- !is.null(rec) && identical(rec$form, form) && identical(rec$own, own) &&
-    identical(rec$n, n) && (if (is.na(handle)) .pl_ends_agree(rec$ends, ends) else handle)
+    identical(rec$n, n) && agree
   if (!same) {
     if (let_go) return(NULL)
     s$stamp_seq <- s$stamp_seq + 1L
@@ -1645,6 +1656,12 @@
     value <- get0(nm, envir = env, inherits = FALSE)
     # Asked of every variable after every statement.
     if (!.pl_any_table(value)) next
+    # A table that is itself in a form of some package's has no column to look
+    # at once the session is closing. It is left as it was last seen.
+    if (isTRUE(s$closing) && !.pl_plain_list(value)) {
+      live <- c(live, nm)
+      next
+    }
     addr <- rlang::obj_address(value)
     cur <- s$bound[[nm]]
     # Present before auditing started and still the same object: a table to

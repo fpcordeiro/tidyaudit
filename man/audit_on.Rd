@@ -106,9 +106,10 @@ ends or when the \code{Rscript} session exits. At the console, call
 \code{audit_off()} to finish. A script that stops with an error leaves an audit
 as well, marked as failed. So does one that ends the session itself, with
 \code{quit()} or through its own \code{options(error = )}: that audit is marked as
-failed when an error went unhandled or the exit status is not 0. The same
-holds when the script calls \code{audit_off()} on its way out, from its error
-option or from \code{.Last()}.
+failed when an error went unhandled or the exit status is not 0. (A status
+that a reader had deferred is not read to find out: \code{coverage} then says
+that the outcome is not known.) The same holds when the script calls
+\code{audit_off()} on its way out, from its error option or from \code{.Last()}.
 
 To see errors that nothing handles, \code{audit_on()} written as a statement of
 its own in a script run with \code{Rscript} registers a handler for the session

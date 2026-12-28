@@ -14,7 +14,8 @@
  *     readable. Such a vector computes from what is in its two slots and from
  *     nothing else, so both are looked at, whatever each is used for;
  *   - a vector in any other deferred form, only once R can hand out its data
- *     without work: its values are in memory;
+ *     without work: its values are in memory. Never while the session is
+ *     closing, when what it is made of may be gone;
  *   - a list or an expression vector, when every element is readable, at any
  *     depth;
  *   - a call, a formula, a pair list, when everything written into it is;
@@ -77,6 +78,16 @@ typedef struct {
   size_t looked;
   pl_set met;
 } pl_seen;
+
+/* Set while the session is closing (see tidyaudit_closing()). */
+static int pl_closing = 0;
+
+/* TRUE when the values of `x`, a vector in a package's deferred form, are in
+   memory. Asking calls the package, which a session that is closing may have
+   told to let go of what `x` is made of: nothing is asked then. */
+static int pl_made(SEXP x) {
+  return !pl_closing && DATAPTR_OR_NULL(x) != NULL;
+}
 
 static pl_seen pl_fresh(void) {
   pl_seen seen;
@@ -235,7 +246,7 @@ static void pl_look_deferred(SEXP x, int depth, pl_seen *seen) {
     pl_raise(seen, PL_UNKNOWN);
     return;
   }
-  if (DATAPTR_OR_NULL(x) == NULL) pl_raise(seen, PL_DEFERRED);
+  if (!pl_made(x)) pl_raise(seen, PL_DEFERRED);
 }
 
 static int pl_pairs(SEXP x) {
@@ -341,6 +352,22 @@ static void pl_form(const pl_seen *seen, char *into, size_t size) {
   } else {
     snprintf(into, size, "%s::%s", seen->package, seen->name);
   }
+}
+
+/* Says whether the session is closing, and returns what was said before.
+ *
+ * An audit that is still running when its session closes is finished by a
+ * function R runs on the way out. R runs those newest first, and so before
+ * this one the ones by which packages free what they made during the audit:
+ * the data behind every column they have not converted yet. A column of arrow
+ * asked for its data after that takes the whole process down, and nothing
+ * can catch it. So from then on no vector in a package's deferred form is
+ * said to be in memory, and nobody asks it for anything.
+ */
+SEXP tidyaudit_closing(SEXP on) {
+  int was = pl_closing;
+  pl_closing = asLogical(on) == TRUE;
+  return ScalarLogical(was);
 }
 
 /* TRUE when everything in `x` is readable. */
@@ -461,7 +488,7 @@ SEXP tidyaudit_values_in_memory(SEXP x) {
   if (!ALTREP(x)) return ScalarLogical(1);
   const char *package = pl_class_package(x);
   if (pl_own_form(package, pl_class_name(x))) return ScalarLogical(1);
-  return ScalarLogical(strcmp(package, "base") != 0 && DATAPTR_OR_NULL(x) != NULL);
+  return ScalarLogical(strcmp(package, "base") != 0 && pl_made(x));
 }
 
 /* TRUE when the values of the column `x` are text that was made from numbers
@@ -593,6 +620,7 @@ static const R_CallMethodDef pl_routines[] = {
   {"pl_text_alone", (DL_FUNC) &tidyaudit_text_alone, 1},
   {"pl_plain_list", (DL_FUNC) &tidyaudit_plain_list, 1},
   {"pl_class_in_memory", (DL_FUNC) &tidyaudit_class_in_memory, 1},
+  {"pl_closing", (DL_FUNC) &tidyaudit_closing, 1},
   {NULL, NULL, 0}
 };
 

@@ -77,6 +77,8 @@
     values = isTRUE(s$opts$values),
     keys = s$opts$keys,
     failed = isTRUE(s$failed),
+    # The script ended the session with a status the audit could not read.
+    exit_unread = isTRUE(s$exit_unread),
     error = NULL,
     foreign = s$foreign,
     foreign_n = s$foreign_n,

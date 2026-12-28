@@ -262,9 +262,10 @@ audit_pipeline <- function(scripts, name = NULL, report = NULL,
 #' `audit_off()` to finish. A script that stops with an error leaves an audit
 #' as well, marked as failed. So does one that ends the session itself, with
 #' `quit()` or through its own `options(error = )`: that audit is marked as
-#' failed when an error went unhandled or the exit status is not 0. The same
-#' holds when the script calls `audit_off()` on its way out, from its error
-#' option or from `.Last()`.
+#' failed when an error went unhandled or the exit status is not 0. (A status
+#' that a reader had deferred is not read to find out: `coverage` then says
+#' that the outcome is not known.) The same holds when the script calls
+#' `audit_off()` on its way out, from its error option or from `.Last()`.
 #'
 #' To see errors that nothing handles, `audit_on()` written as a statement of
 #' its own in a script run with `Rscript` registers a handler for the session
@@ -370,6 +371,7 @@ audit_off <- function() {
   # with the audit still running.
   end <- .pl_exit_verdict(.pl_exit_facts(s, closing = FALSE))
   if (end$failed) .pl_fail(s, end$message, end$status)
+  s$exit_unread <- end$unread
   invisible(.pl_end(s))
 }
 
@@ -1309,12 +1311,13 @@ audit_last <- function() .pl$last
 # error halts a script. While a script is audited under Rscript the audit's
 # own environment on the search path provides a `.Last()` that leaves a mark.
 # One defined in the global environment takes precedence over it, as it always
-# does; one further along the search path is called from here.
+# does; one further along the search path is called from here, whatever it
+# holds: nothing is asked of it but to run.
 .pl_last <- function() {
   s <- .pl$session
   if (!is.null(s)) s$clean_exit <- TRUE
   env <- .pl$shim_env
-  nxt <- if (is.null(env)) NULL else .pl_find_fn(".Last", parent.env(env))
+  nxt <- if (is.null(env)) NULL else .pl_find_fn(".Last", parent.env(env), raw = TRUE)
   if (is.function(nxt)) nxt()
   invisible(NULL)
 }
@@ -1427,18 +1430,26 @@ audit_last <- function() .pl$last
 
 # quit() and q() were called from the script; `exit` holds the status and
 # whether `.Last()` is to run, or NULL when the session did not end after all.
+# What the status says is worked out now. It is wanted when the session is
+# closing, and a column given as the status may be gone by then.
 .pl_quitting <- function(exit) {
   s <- .pl$session
-  if (!is.null(s)) s$exit <- exit
+  if (is.null(s)) return(invisible(NULL))
+  if (!is.null(exit)) exit$status <- .pl_exit_status(exit)
+  s$exit <- exit
   invisible(NULL)
 }
 
 # The session is closing with the audit still running.
 .pl_session_exit <- function(s) {
   if (!identical(.pl$session, s)) return(invisible(NULL))
+  was <- .pl_gate_closing(TRUE)
+  on.exit(.pl_gate_closing(was), add = TRUE)
+  s$closing <- TRUE
   try({
     end <- .pl_exit_verdict(.pl_exit_facts(s))
     if (end$failed) .pl_fail(s, end$message, end$status)
+    s$exit_unread <- end$unread
     .pl_end(s, open = FALSE)
   }, silent = TRUE)
   invisible(NULL)
@@ -1475,7 +1486,9 @@ audit_last <- function() .pl$last
 # 1. An error that nothing handled ends the run as failed, whatever the
 #    script's error option did next and whatever status it left with.
 # 2. A script that ends the session itself says how with the status: anything
-#    but 0 is a failure.
+#    but 0 is a failure. A status that was not in memory when the script gave
+#    it says nothing: the run is called neither, and `unread` tells the report
+#    to say so.
 # 3. The rest is for a session that closes with the audit still running, in
 #    the middle of a statement the audit does not run itself. Under Rscript a
 #    session that R closed in good order ran `.Last()`, and one it halted did
@@ -1484,10 +1497,11 @@ audit_last <- function() .pl$last
 #    error.
 .pl_exit_verdict <- function(f) {
   failed <- function(message, status = NULL) {
-    list(failed = TRUE, message = message, status = status)
+    list(failed = TRUE, message = message, status = status, unread = FALSE)
   }
-  fine <- list(failed = FALSE, message = NULL, status = NULL)
+  fine <- list(failed = FALSE, message = NULL, status = NULL, unread = FALSE)
   if (!is.null(f$error)) return(failed(f$error))
+  if (.pl_is_away(f$status)) return(list(failed = FALSE, unread = TRUE))
   if (!is.null(f$status)) {
     if (f$status == 0L) return(fine)
     text <- sprintf("The script ended the session with status %d.", f$status)
@@ -1506,10 +1520,14 @@ audit_last <- function() .pl$last
 }
 
 # The status quit() was called with, the way R reads it: anything that is not
-# a number counts as 0. NULL when the script did not call quit().
+# a number counts as 0. NULL when the script did not call quit(), and the
+# marker for a value that was not taken when it is not in memory.
 .pl_exit_status <- function(exit) {
   if (is.null(exit)) return(NULL)
-  status <- tryCatch(suppressWarnings(as.integer(exit$status)[1L]), error = function(e) NA)
+  status <- .pl_taken(exit$status, "status")
+  if (.pl_is_away(status)) return(status)
+  if (!is.atomic(status)) return(0L)
+  status <- tryCatch(suppressWarnings(as.integer(unclass(status))[1L]), error = function(e) NA)
   if (length(status) != 1L || is.na(status)) 0L else status
 }
 

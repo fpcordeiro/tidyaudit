@@ -1352,6 +1352,9 @@
           .pl_stmt_where(x, x$statements[[e$stmt %||% ""]])
         }, character(1L))))
   }
+  if (isTRUE(x$exit_unread)) {
+    add("exit_status", "The script ended the session with a status that was not in memory when the audit looked. Whether that status says the run succeeded is not known.")
+  }
   hidden <- length(x$nodes) - length(visible)
   if (hidden) {
     add("nested", sprintf("%d call%s made inside another verb (in a lambda or an expression) are recorded but not drawn.",

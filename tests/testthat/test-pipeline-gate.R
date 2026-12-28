@@ -481,6 +481,27 @@ test_that("a table R keeps in a wrapper is looked at like any other", {
   expect_null(tidyaudit:::.pl_look(NULL))
 })
 
+test_that("nothing a package deferred is in memory once the session is closing", {
+  skip_if_not_installed("readr")
+  closing <- tidyaudit:::.pl_gate_closing
+  on.exit(closing(FALSE), add = TRUE)
+  d <- readr::read_csv(I("a,b\n1,2\n3,4\n"), col_types = "dd", lazy = TRUE)
+  invisible(d$a + d$b)
+  own <- data.frame(id = 1:3, t = as.character(c(1.5, 2.5, 3.5)))
+  expect_true(gate_ok(d))
+  expect_false(closing(TRUE))
+  # The values are there. What they are made of may not be, by then, and only
+  # the package could say.
+  expect_false(gate_ok(d$a))
+  expect_false(tidyaudit:::.pl_values_in_memory(d$a))
+  expect_identical(tidyaudit:::.pl_look(d)$ok, c(FALSE, FALSE))
+  # What R keeps itself is as it was.
+  expect_true(gate_ok(own))
+  expect_true(tidyaudit:::.pl_values_in_memory(own$t))
+  expect_true(closing(FALSE))
+  expect_true(gate_ok(d))
+})
+
 test_that("the class of a value is asked about before it is read", {
   skip_if_not_installed("readr")
   # A class is text, and text can be kept in a vector that is not in memory.

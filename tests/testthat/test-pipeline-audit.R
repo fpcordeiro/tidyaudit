@@ -1278,21 +1278,23 @@ test_that("under Rscript a run that fails is reported as failed, and one that en
   expect_match(read("quit.html"), '"failed":false', fixed = TRUE)
 })
 
+# What audit_on() sets up under Rscript, without the session it would close.
+pl_as_rscript <- function() {
+  s <- tidyaudit:::.pl_start("exit", mode = "tags", env = pl_env(),
+                             opts = tidyaudit:::.pl_opts())
+  s$quiet <- TRUE
+  tidyaudit:::.pl_script_begin(s, "<session>", n_stmts = NA_integer_)
+  tidyaudit:::.pl_stmt_begin(s)
+  s$callback <- TRUE
+  s$watch_exit <- TRUE
+  s$errmsg <- geterrmessage()
+  tidyaudit:::.pl_watch_exit()
+  s
+}
+
 test_that("the way a session ends decides whether a script under Rscript failed", {
   on.exit(pl_end(), add = TRUE)
-  # What audit_on() sets up under Rscript, without the session it would close.
-  begin <- function() {
-    s <- tidyaudit:::.pl_start("exit", mode = "tags", env = pl_env(),
-                               opts = tidyaudit:::.pl_opts())
-    s$quiet <- TRUE
-    tidyaudit:::.pl_script_begin(s, "<session>", n_stmts = NA_integer_)
-    tidyaudit:::.pl_stmt_begin(s)
-    s$callback <- TRUE
-    s$watch_exit <- TRUE
-    s$errmsg <- geterrmessage()
-    tidyaudit:::.pl_watch_exit()
-    s
-  }
+  begin <- pl_as_rscript
   # R ran `.Last()`: the script reached its end.
   s <- begin()
   expect_true(is.function(get0(".Last", envir = as.environment("tidyaudit:shims"),
@@ -1399,9 +1401,13 @@ test_that("the way a session ends decides whether a script under Rscript failed"
   expect_equal(flying(3L), "noted")
   expect_null(flying(3L, unwound_at = 5L))
   expect_equal(flying(7L, unwound_at = 5L), "noted")
-  # R reads a status that is not a number as 0.
+  # R reads a status that is not a number as 0, and the first value of one that
+  # has more.
   expect_equal(tidyaudit:::.pl_exit_status(list(status = "x")), 0L)
   expect_equal(tidyaudit:::.pl_exit_status(list(status = 2)), 2L)
+  expect_equal(tidyaudit:::.pl_exit_status(list(status = c(3, NA))), 3L)
+  expect_equal(tidyaudit:::.pl_exit_status(list(status = list(3))), 0L)
+  expect_equal(tidyaudit:::.pl_exit_status(list(status = NULL)), 0L)
   expect_null(tidyaudit:::.pl_exit_status(NULL))
 
   # The message R reports is kept without its wrapping, or not at all.
@@ -5532,18 +5538,131 @@ test_that("columns arrow has not converted yet are left as they are", {
 })
 
 
-# -- What a review of the gate found ------------------------------------------
+# -- When a session closes with columns that were not read ---------------------
 #
-# The gate walked lists and attributes, and took everything else for readable.
-# What the audit took from a variable or an argument was read wherever its
-# use forgot to ask. And a check that was not made for a reason nobody had
-# thought of left no record, so that its finding read as one that went away.
+# An audit that is still running when its session closes is finished by a
+# function R runs on the way out, after the ones by which packages let go of
+# what they made during the audit. A column of arrow asked for its data after
+# that takes the process down, and with it the exit status of the script.
+
+test_that("a session with arrow's columns about closes as it does without the audit", {
+  skip_on_cran()
+  skip_if_not_installed("arrow")
+  if (!is.null(asNamespace("tidyaudit")$.__DEVTOOLS__)) skip_if_not_installed("pkgload")
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  file <- file.path(dir, "d.parquet")
+  getExportedValue("arrow", "write_parquet")(
+    data.frame(id = 1:3, v = c(10, NA, 3), s = c("a", NA, "b"), code = c(3L, NA, 1L)), file
+  )
+  read <- sprintf("arrow::read_parquet('%s')", file)
+  cases <- list(
+    stopped = c(sprintf("d <- %s", read), "r <- dplyr::filter(d, id > 1)", "stop('no such month')"),
+    left = c(sprintf("d <- %s", read), "quit(status = 5)"),
+    status = c(sprintf("code <- %s$code", read), "r <- data.frame(id = 1:3)", "quit(status = code)"),
+    # Tables made and read in the statement that ends the session.
+    inside = c("{", sprintf("  z <- dplyr::filter(%s, id > 1)", read), sprintf("  w <- %s", read),
+               "  total <- sum(w$v, na.rm = TRUE)", "  quit(status = 4)", "}")
+  )
+  left <- c(stopped = 1L, left = 5L, status = 3L, inside = 4L)
+  steps <- list(stopped = c("read_parquet", "filter"), left = "read_parquet",
+                status = c("read_parquet", "data.frame"),
+                inside = c("read_parquet", "filter", "read_parquet"))
+  for (name in names(cases)) {
+    kept <- file.path(dir, paste0(name, ".rds"))
+    got <- pl_rscript(c(
+      "hold <- new.env()",
+      sprintf("invisible(reg.finalizer(hold, function(e) saveRDS(tidyaudit::audit_last(), '%s'), TRUE))",
+              kept),
+      "tidyaudit::audit_on(quiet = TRUE)", cases[[name]]
+    ))
+    expect_identical(got$status, left[[name]], label = name)
+    expect_true(file.exists(kept), label = name)
+    audit <- readRDS(kept)
+    expect_length(audit$notes, 0L)
+    expect_identical(unname(vapply(audit$nodes, `[[`, "", "op")), steps[[name]], label = name)
+    # What was given as the status was gone by then, and is not guessed.
+    expect_identical(audit$failed, name != "status", label = name)
+    expect_identical(audit$exit_unread, name == "status", label = name)
+  }
+})
 
 # The last line of every case: the one value of `bad` does not parse, and the
 # script is ready for the warning that says so. An audit that read `bad`
 # first has taken the warning, and the script gets a missing value instead.
 pl_reject <- "total <- tryCatch(sum(bad), warning = function(w) 'rejected')"
 pl_bad <- "bad <- readr::read_csv(I('v\\noops\\n'), col_types = 'd', lazy = TRUE)$v"
+
+test_that("a run left with a status that was not in memory is not said to have ended well", {
+  skip_if_not_installed("readr")
+  skip_if_not_installed("vroom")
+  on.exit(pl_end(), add = TRUE)
+  bad <- eval(parse(text = pl_bad))
+  leave <- function(status) {
+    s <- pl_as_rscript()
+    tidyaudit:::.pl_quitting(list(status = status, runLast = TRUE))
+    tidyaudit:::.pl_last()
+    tidyaudit:::.pl_session_exit(s)
+    audit_last()
+  }
+  kinds <- function(audit) vapply(audit$coverage, `[[`, character(1L), "kind")
+  audit <- leave(bad)
+  expect_true(pl_clean())
+  expect_false(tidyaudit:::.pl_in_memory(bad))
+  # Neither failed nor fine: what is not known is listed as that.
+  expect_false(audit$failed)
+  expect_true(audit$exit_unread)
+  expect_true("exit_status" %in% kinds(audit))
+  said <- capture.output(print(audit), type = "message")
+  expect_true(any(grepl("Not everything could be checked", said, fixed = TRUE)))
+  for (status in list(0, 3)) {
+    audit <- leave(status)
+    expect_false(audit$exit_unread)
+    expect_false("exit_status" %in% kinds(audit))
+    expect_identical(audit$failed, status != 0)
+  }
+  # An error that nothing handled is one, whatever the status says.
+  s <- pl_as_rscript()
+  s$watch_errors <- TRUE
+  tidyaudit:::.pl_on_error(simpleError("no such month"))
+  tidyaudit:::.pl_quitting(list(status = bad, runLast = TRUE))
+  tidyaudit:::.pl_session_exit(s)
+  expect_true(audit_last()$failed)
+  expect_false(audit_last()$exit_unread)
+  # The same when the script ends its audit itself, in `.Last()` say.
+  s <- pl_as_rscript()
+  tidyaudit:::.pl_quitting(list(status = bad, runLast = TRUE))
+  audit <- audit_off()
+  expect_false(audit$failed)
+  expect_true(audit$exit_unread)
+})
+
+test_that("a .Last() that the script attached runs, whatever it holds", {
+  skip_if_not_installed("readr")
+  skip_if_not_installed("vroom")
+  ran <- 0L
+  near <- list(.Last = function(with) ran <<- ran + 1L)
+  formals(near$.Last)$with <- eval(parse(text = pl_bad))
+  attach(near, name = "pl_near", warn.conflicts = FALSE)
+  on.exit({
+    pl_end()
+    detach("pl_near")
+  }, add = TRUE)
+  s <- pl_as_rscript()
+  tidyaudit:::.pl_last()
+  expect_identical(ran, 1L)
+  expect_true(s$clean_exit)
+  # Where it only has to be told from others, such a function is none.
+  expect_true(tidyaudit:::.pl_is_missing(tidyaudit:::.pl_find_fn(".Last", as.environment("pl_near"))))
+})
+
+
+# -- What a review of the gate found ------------------------------------------
+#
+# The gate walked lists and attributes, and took everything else for readable.
+# What the audit took from a variable or an argument was read wherever its
+# use forgot to ask. And a check that was not made for a reason nobody had
+# thought of left no record, so that its finding read as one that went away.
 
 test_that("a deferred vector kept in code that a column or a table carries is left alone", {
   skip_if_not_installed("readr")

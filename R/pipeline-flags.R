@@ -770,7 +770,7 @@
 # Raised where a problem first appears, not at every later step that merely
 # carries the same column along.
 .pl_rules_columns <- function(x, node, add, seen) {
-  entry <- node$class %in% c("read", "source", "collect")
+  entry <- node$class %in% .pl_entry_classes
   upstream <- NULL
   # A table without column names has none to read. Its columns go by the
   # empty name, as those of a table whose names are all empty do.
@@ -1433,7 +1433,7 @@
       !is.null(key) && !.pl_is_unexamined(key$valid)
     }, logical(1L)))
   }, numeric(1L)))
-  entry <- n_class(c("read", "source", "collect"))
+  entry <- n_class(.pl_entry_classes)
   plural <- function(n, word) sprintf("%s %s%s", .pl_n(n), word, .pl_s(n))
   list(
     joins = plural(n_class("join"), "join"),
@@ -1611,6 +1611,9 @@
 # The steps that have no rule of their own for missing values that appear:
 # what they did to each column is read off its counts before and after.
 .pl_generic_classes <- c("reshape", "bind", "setop", "untracked", "modify", "select")
+
+# The steps by which a table enters the pipeline.
+.pl_entry_classes <- c("read", "source", "collect")
 
 # What a finding rests on, by its code: the table a step left (`table`), one
 # of that table's columns (`column`), the paths of the files the run read and

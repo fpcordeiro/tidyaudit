@@ -8363,7 +8363,7 @@ test_that("what was made of a table that could not be followed is not new, or go
   cases <- list(
     base = list("e <- data.frame(id = d$id, v = ifelse(d$v > 1, NA, d$v))", "missing_rose", "all_missing"),
     empty = list("e <- data.frame(id = d$id, v = d$v)[0, ]", "empty_result", character()),
-    first = list("e <- rbind(d[, c('id', 'v')], k[1, ])", character(), "missing_rose"),
+    first = list("e <- rbind(d[, c('id', 'v')], k[1, ])", character(), character()),
     loop = list("for (i in 1:2) e <- data.frame(id = d$id, v = d$v, one = 1)", character(), "constant"),
     # The table is made by a function the statement does not say more of.
     aside = list(c("e <- NULL", "make <- function() e <<- data.frame(id = d$id, v = d$v, one = 1)", "make()"),
@@ -8415,6 +8415,40 @@ test_that("what was made of a table that could not be followed is not new, or go
   first <- pl_run("e <- data.frame(id = 1:3, v = c(1, 2, 3))")
   then <- pl_run(c("a <- data.frame(id = 1:2, v = c(1, 2))", "e <- dplyr::bind_rows(a, data.frame(id = 3L))"), baseline = first)
   expect_true(isTRUE(pl_flag(then, "missing_rose")$new))
+})
+
+test_that("what a statement may have made of a table that could not be followed is set against no other", {
+  skip_if_not_installed("readr")
+  # `d`, the one that could not be followed, or `k` has the missing value.
+  run <- function(made, d, k, lazy, baseline = NULL) {
+    pl_run_beside(sprintf("id = c(1, 2), v = c(3, %s)", d), c(sprintf("k$v[1] <- %s", k), made), lazy, baseline)
+  }
+  rose <- function(audit) {
+    Filter(function(f) f$code == "missing_rose" && !startsWith(f$table, "k"), audit$flags)
+  }
+  for (made in c("e <- rbind(d[, c('id', 'v')], k)", "e <- rbind(d[, c('id', 'v')], k) |> dplyr::mutate(z = 1)",
+                 "d <- rbind(d[, c('id', 'v')], k)")) {
+    # The value was there before, in `d`.
+    full <- run(made, "NA", "1", FALSE)
+    lazy <- run(made, "NA", "1", TRUE)
+    expect_length(c(rose(full), rose(lazy)), 0L)
+    left <- lapply(Filter(function(u) identical(u$area, "missing") && identical(u$kind, "changes"), lazy$unchecked), `[[`, "columns")
+    expect_identical(left, list("v"), label = made)
+    given <- Filter(function(u) identical(u$kind, "given"), lazy$unchecked)
+    expect_match(given[[1L]]$what, "as far as that depends on one of the tables it was given", fixed = TRUE, label = made)
+    # Then it was not, and the earlier run is no reason to say nothing of it.
+    then <- run(made, "4", "NA", FALSE, full)
+    expect_true(isTRUE(rose(then)[[1L]]$new), label = made)
+    then <- run(made, "4", "NA", FALSE, lazy)
+    expect_true(isTRUE(rose(then)[[1L]]$not_checked_before), label = made)
+  }
+  # A table that is changed where it is is known, and so is what it is set
+  # against. So is one whose name held a table that could not be followed.
+  for (lazy in c(TRUE, FALSE)) {
+    expect_true("missing_rose" %in% pl_codes(run("k$v[2:3] <- d$v", "NA", "1", lazy)))
+    again <- run(c("d <- data.frame(id = 1:2, v = c(1, 2))", "e <- rbind(d, data.frame(id = 3, v = NA))"), "4", "1", lazy)
+    expect_identical(vapply(rose(again), `[[`, "", "table"), "e")
+  }
 })
 
 test_that("a table without a name that was followed is not known to be the one that was not", {
@@ -8528,6 +8562,12 @@ test_that("a table that was there before the audit is on record once a step was 
     full <- run(made, FALSE, class, lazy)
     expect_identical(pl_compared(full), pl_says(not_before = "category_variants"))
     expect_identical(pl_compared(run(made, TRUE, class, full)), pl_says(open = 1L))
+  }
+  # One that no step was given is none that a run knows of, whether or not it
+  # could be followed.
+  beside <- c("a <- dplyr::mutate(k, g = 'z')", "b <- rbind(replace(y[, c('id', 'g')], 'g', NA), a) |> dplyr::mutate(z = 1)")
+  for (held in c(TRUE, FALSE)) {
+    expect_true("missing_rose" %in% pl_codes(run(beside, held, class = FALSE)))
   }
 })
 

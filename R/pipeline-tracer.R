@@ -49,6 +49,9 @@
   s$bound      <- list()
   s$versions   <- list()
   s$seen       <- list()
+  # The variables that held a table which is not followed when the last
+  # statement ended.
+  s$lost       <- character()
   s$stack      <- list()
   s$stopped    <- list()
   s$stmts      <- new.env(hash = TRUE, parent = emptyenv())
@@ -1368,10 +1371,12 @@
   }
   # Data frames named in the expression that produced this value. These are
   # references rather than inputs: the value may only borrow a column or a key.
+  # One that is not followed is NA.
   if (identical(where, "input") && is.call(hint)) {
     static <- .pl_refs(s, .audit_value_symbols(hint), rec$caller)
   }
-  static <- setdiff(static, parents)
+  of_lost <- anyNA(static) && !isTRUE(target$inplace)
+  static <- setdiff(static, c(parents, NA))
   roles <- c(rep("x", length(parents)), rep("ref", length(static)))
   if (length(static)) {
     parents <- c(parents, static)
@@ -1402,13 +1407,29 @@
     parents = parents, roles = roles,
     label = label, call = label, duration = 0
   )
+  if (of_lost) s$nodes[[node$id]] <- .pl_made_of_lost(node)
   if (!is.null(name) && identical(where, "input")) .pl_bind(s, name, node$id, value)
   node$id
 }
 
+# The step of a table that may have been made of one that is not followed. Its
+# record says that the step was given that one, and whether it has missing
+# values that were not there before is not known: they may have been.
+.pl_made_of_lost <- function(node) {
+  node$away <- list(list(what = "one of the tables it was given"))
+  rose <- vapply(node$changes$nas, function(r) isTRUE(r$to > r$from), logical(1L))
+  if (any(rose)) {
+    columns <- vapply(node$changes$nas[rose], `[[`, character(1L), "column")
+    node$changes$nas_left <- c(node$changes$nas_left, columns)
+    node$changes$nas <- node$changes$nas[!rose]
+  }
+  node
+}
+
 # The tables an expression names, each found where the expression was written
 # and recognised by the object the name holds there. Inside a helper, an
-# argument can share its name with a table of the script and hold another.
+# argument can share its name with a table of the script and hold another. One
+# that is known not to be followed is NA.
 .pl_refs <- function(s, syms, env) {
   if (!is.environment(env)) return(character())
   out <- character()
@@ -1416,7 +1437,11 @@
     # Looked up for the tables among them, at every statement: nothing but a
     # table is taken, and of a table only what knowing it again needs.
     value <- .pl_safe_value(as.name(sym), env, raw = TRUE)
-    if (!.pl_is_df(value) || !.pl_attributes_in_memory(value)) next
+    if (!.pl_any_table(value)) next
+    if (!.pl_attributes_in_memory(value)) {
+      if (.pl_unfollowed(s, rlang::obj_address(value))) out <- c(out, NA)
+      next
+    }
     id <- .pl_find(s, .pl_fp(value, deep = FALSE))
     if (!is.null(id)) out <- c(out, id)
   }
@@ -1509,7 +1534,7 @@
   }
   # Tables that enter the pipeline are checked once for repeated rows, which
   # takes every value of every column: only when all of them are in memory.
-  if (class %in% c("read", "source", "collect") && node$nrow > 1L &&
+  if (class %in% .pl_entry_classes && node$nrow > 1L &&
       as.double(node$nrow) * node$ncol <= s$opts$dup_cells) {
     left <- .pl_not_read(fp)
     node$dup_rows <- if (length(left)) {
@@ -1587,7 +1612,7 @@
       (if (is.null(expr)) NA_character_ else .pl_deparse(expr, 2000L)),
     line1 = line1, line2 = line2,
     seq0 = s$node_seq, nodes = character(), op_counts = list(),
-    overflow = FALSE, bound_before = s$bound,
+    overflow = FALSE, bound_before = s$bound, lost_before = s$lost,
     t0 = .pl_now(), duration = NA_real_,
     warnings = character(), n_warnings = 0L, error = NULL,
     assigned = character(), calls = calls
@@ -1657,9 +1682,11 @@
                             use.names = FALSE))
     static <- static[vapply(static, function(id) !is.null(s$nodes[[id]]),
                             logical(1L))]
+    if (any(syms %in% stmt$lost_before)) static <- c(static, NA)
   }
 
   live <- character()
+  lost <- character()
   for (nm in .pl_env_names(env)) {
     value <- get0(nm, envir = env, inherits = FALSE)
     # Asked of every variable after every statement.
@@ -1681,7 +1708,10 @@
     }
     # A table of which nothing can be read is put on record and not followed:
     # the name no longer holds a table the audit knows.
-    if (!.pl_followable(s, value, paste0("`", nm, "`"), name = nm)) next
+    if (!.pl_followable(s, value, paste0("`", nm, "`"), name = nm)) {
+      lost <- c(lost, nm)
+      next
+    }
     live <- c(live, nm)
     # Every table the script holds is asked, after every statement, whether
     # it is one the audit knows: a look that enters no list column.
@@ -1720,6 +1750,7 @@
   gone <- setdiff(names(s$bound), live)
   if (length(gone)) s$bound[gone] <- NULL
   s$seen <- s$seen[intersect(names(s$seen), live)]
+  s$lost <- lost
 
   .pl_locate_calls(s, sid)
 

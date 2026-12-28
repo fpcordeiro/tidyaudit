@@ -29,6 +29,7 @@
     st <- s$stmts[[id]]
     st$expr <- NULL
     st$bound_before <- NULL
+    st$lost_before <- NULL
     st$seq0 <- NULL
     st$t0 <- NULL
     st$error_at <- NULL

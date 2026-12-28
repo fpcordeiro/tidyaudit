@@ -41,6 +41,7 @@
  * object. A long look can be interrupted.
  */
 
+#include <limits.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -403,6 +404,13 @@ SEXP tidyaudit_plain_list(SEXP x) {
   return ScalarLogical(pl_own_form(pl_class_package(x), pl_class_name(x)));
 }
 
+/* How many elements `x` has, as R keeps it. length() asks the class of `x`,
+   which can have a method for it that looks at what they are. */
+SEXP tidyaudit_length(SEXP x) {
+  R_xlen_t n = xlength(x);
+  return n > INT_MAX ? ScalarReal((double) n) : ScalarInteger((int) n);
+}
+
 /* An element of a table as far as knowing the table again goes: the column
    itself, and for an ordinary list its attributes and not its elements. A
    list column is known by its class and its length, which reads none of
@@ -646,6 +654,7 @@ static const R_CallMethodDef pl_routines[] = {
   {"pl_values_in_memory", (DL_FUNC) &tidyaudit_values_in_memory, 1},
   {"pl_text_alone", (DL_FUNC) &tidyaudit_text_alone, 1},
   {"pl_plain_list", (DL_FUNC) &tidyaudit_plain_list, 1},
+  {"pl_length", (DL_FUNC) &tidyaudit_length, 1},
   {"pl_class_in_memory", (DL_FUNC) &tidyaudit_class_in_memory, 1},
   {"pl_closing", (DL_FUNC) &tidyaudit_closing, 1},
   {"pl_same_objects", (DL_FUNC) &tidyaudit_same_objects, 2},

@@ -305,9 +305,8 @@
   addr <- rlang::obj_address(value)
   if (!what %in% s$unreadable_at[[addr]] && length(s$unreadable) < 200L) {
     s$unreadable_at[[addr]] <- c(s$unreadable_at[[addr]], what)
-    # How many columns, without asking the class for a method of its own.
     s$unreadable[[length(s$unreadable) + 1L]] <- list(
-      stmt = s$stmt, what = what, ncol = length(unclass(value)), name = name
+      stmt = s$stmt, what = what, ncol = .pl_ncol(value), name = name
     )
   }
   FALSE
@@ -946,7 +945,7 @@
   ids <- rep(NA_character_, n)
   known <- vector("list", n)
   for (k in which(!unread & !lost)) {
-    known[[k]] <- list(nrow = nrow(slots[[k]]), names = names(slots[[k]]))
+    known[[k]] <- list(nrow = .pl_nrow(slots[[k]]), names = .pl_names(slots[[k]]))
     if (k <= limit) ids[[k]] <- .pl_resolve(s, slots[[k]], rec = rec)
   }
 
@@ -1038,10 +1037,10 @@
 # -- Identity -----------------------------------------------------------------
 
 .pl_col_addr <- function(df) {
-  n <- length(df)
+  n <- .pl_ncol(df)
   out <- character(n)
   for (j in seq_len(n)) out[[j]] <- rlang::obj_address(.subset2(df, j))
-  names(out) <- names(df)
+  names(out) <- .pl_names(df)
   out
 }
 
@@ -1058,7 +1057,7 @@
 # A list column is known by its class and its length, whatever it holds: its
 # guard reads none of its elements, and does not depend on them.
 .pl_col_guard <- function(df, n, look = NULL, at = .pl_col_addr(df)) {
-  k <- length(df)
+  k <- .pl_ncol(df)
   out <- character(k)
   # TRUE once the run has met a deferred column, which few runs do.
   met <- isTRUE(.pl$session$stamp_seq > 0L)
@@ -1078,9 +1077,12 @@
 # The guard of a column that is in memory.
 .pl_value_guard <- function(col, n) {
   tryCatch({
-    if (is.data.frame(col) || is.matrix(col) ||
+    dims <- attr(col, "dim", exact = TRUE)
+    if (is.data.frame(col) || length(dims) == 2L ||
         (is.list(col) && !inherits(col, "POSIXlt"))) {
-      paste0(class(col)[[1L]], ":", NROW(col))
+      # Its class can have a method for either; see .pl_nrow().
+      rows <- if (is.data.frame(col)) .pl_nrow(col) else if (length(dims)) dims[[1L]]
+      paste0(class(col)[[1L]], ":", rows %||% .pl_length(col))
     } else if (is.list(col) && !.pl_in_memory(col)) {
       # A date-time kept as a list of its parts is the one list whose guard
       # reads what it holds: a dozen vectors, which are asked about first.
@@ -1211,7 +1213,7 @@
 # .pl_add_node() sees to.
 .pl_fp <- function(value, deep = TRUE) {
   look <- .pl_look(value, deep)
-  n <- nrow(value)
+  n <- .pl_nrow(value)
   at <- .pl_col_addr(value)
   list(
     addr      = rlang::obj_address(value),
@@ -1451,7 +1453,7 @@
 # Does the declared key identify every row of this table?
 .pl_check_key <- function(value, keys) {
   out <- list(columns = keys)
-  absent <- setdiff(keys, names(value))
+  absent <- setdiff(keys, .pl_names(value))
   if (length(absent)) {
     out$absent <- absent
     out$valid <- FALSE
@@ -1464,10 +1466,10 @@
     out$valid <- .pl_unexamined(.pl_why_cols(keys[!ok]))
     return(out)
   }
-  profile <- .key_profile(value, keys)
+  profile <- .key_profile(.pl_part(value), keys)
   out$valid <- isTRUE(profile$is_pk)
   out$duplicates <- profile$n_dup_combos
-  out$dup_rows <- nrow(value) - nrow(profile$unique_keys)
+  out$dup_rows <- .pl_nrow(value) - nrow(profile$unique_keys)
   out$missing <- names(profile$na_in_keys)[profile$na_in_keys]
   out
 }
@@ -1863,7 +1865,7 @@
     # A table of which nothing can be read is not followed into the file.
     if (!.pl_followable(s, value, paste0("what ", spec$fn, "() wrote"))) return(NULL)
     id <- .pl_resolve(s, value, rec = rec, hint = expr)
-    return(list(id = id, nrow = nrow(value), ncol = ncol(value)))
+    return(list(id = id, nrow = .pl_nrow(value), ncol = .pl_ncol(value)))
   }
   waiting <- .pl_dangling(s, rec$seq0)
   if (length(waiting) != 1L) return(NULL)

@@ -355,7 +355,7 @@
 # that wanted the expression put them on record. Anything else that stands in
 # the way does so whatever is in memory, and is the reason to give.
 .pl_pure <- function(exprs, env, fns, data = NULL, bare = FALSE) {
-  cols <- names(data)
+  cols <- .pl_names(data)
   envs <- list(env)
   left <- character()
   gone <- character()
@@ -403,7 +403,7 @@
     tables <- c("data.frame", "tbl_df", "tbl", "grouped_df", "rowwise_df", "data.table")
     if (!all(oldClass(v) %in% tables)) return(what)
     if (unnamed) return(value(name))
-    if (!name %in% names(v)) return(what)
+    if (!name %in% .pl_names(v)) return(what)
     value(.subset2(v, name), sprintf("`%s$%s`", holder, name))
   }
   walk <- function(e, env) {

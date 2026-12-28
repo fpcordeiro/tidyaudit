@@ -562,6 +562,56 @@ test_that("a table R keeps in a wrapper is looked at like any other", {
   expect_null(tidyaudit:::.pl_look(NULL))
 })
 
+test_that("how large a table is, and what it is grouped by, is not asked of its class", {
+  skip_if_not_installed("readr")
+  # A class whose every method that R would ask here ends the test.
+  table <- .BaseNamespaceEnv[[".__S3MethodsTable__."]]
+  asked <- c("dim", "length", "names", "[[", "[")
+  on.exit(rm(list = intersect(paste0(asked, ".pl_asked"), names(table)), envir = table), add = TRUE)
+  for (generic in asked) {
+    registerS3method(generic, "pl_asked", function(x, ...) stop("asked"), envir = baseenv())
+  }
+  cells <- list(id = 1:4, num = gate_lazy(4L)$num, g = c("a", "a", "b", "b"))
+  groups <- dplyr::group_data(dplyr::group_by(data.frame(g = cells$g), g))
+  x <- structure(cells, row.names = 1:4, groups = groups,
+                 class = c("pl_asked", "grouped_df", "tbl_df", "tbl", "data.frame"))
+  gate_strict({
+    expect_error(nrow(x), "asked")
+    expect_identical(tidyaudit:::.pl_nrow(x), 4L)
+    expect_identical(tidyaudit:::.pl_ncol(x), 3L)
+    expect_identical(tidyaudit:::.pl_names(x), c("id", "num", "g"))
+    expect_identical(tidyaudit:::.pl_groups(x), "g")
+    expect_identical(tidyaudit:::.pl_groups(data.frame(g = 1)), character())
+    # One that says it is grouped, and has lost what by.
+    expect_identical(tidyaudit:::.pl_groups(structure(x, groups = NULL)), character())
+    expect_identical(tidyaudit:::.pl_cols_ok(x), c(TRUE, FALSE, TRUE))
+    expect_identical(tidyaudit:::.pl_cols_ok(x, c("num", "g")), c(FALSE, TRUE))
+    fp <- tidyaudit:::.pl_fp(x)
+    expect_identical(fp$nrow, 4L)
+    expect_named(fp$col_addr, c("id", "num", "g"))
+
+    # What is handed on to code that may ask is a table that has no such class,
+    # and no column that is not in memory.
+    part <- tidyaudit:::.pl_part(x)
+    expect_s3_class(part, c("grouped_df", "tbl_df", "tbl", "data.frame"), exact = TRUE)
+    expect_identical(dim(part), c(4L, 2L))
+    expect_identical(names(part), c("id", "g"))
+    expect_identical(dplyr::group_vars(part), "g")
+  })
+  # One that is in memory is handed on as it is.
+  whole <- structure(cells[c("id", "g")], row.names = 1:4, class = c("pl_asked", "data.frame"))
+  expect_true(rlang::is_reference(tidyaudit:::.pl_part(whole), whole))
+
+  # A column that is a table, a matrix or a list is known by its rows, and is
+  # not asked for them either.
+  inner <- structure(list(v = 1:4), row.names = 1:4, class = c("pl_asked", "data.frame"))
+  guard <- function(col) tidyaudit:::.pl_value_guard(col, 4L)
+  expect_identical(guard(inner), "pl_asked:4")
+  expect_identical(guard(structure(list(1, 2, 3, 4), class = "pl_asked")), "pl_asked:4")
+  expect_identical(guard(matrix(1:8, nrow = 4L)), "matrix:4")
+  expect_identical(guard(structure(1:8, dim = c(4L, 2L), class = "pl_asked")), "pl_asked:4")
+})
+
 test_that("nothing a package deferred is in memory once the session is closing", {
   skip_if_not_installed("readr")
   closing <- tidyaudit:::.pl_gate_closing

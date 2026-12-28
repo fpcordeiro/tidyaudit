@@ -246,6 +246,38 @@
 # Taking an element reads nothing of it, and nothing of the list's names.
 .pl_plain_list <- function(x) .Call(C_pl_plain_list, x)
 
+# How large a table is, what its columns are called and what it is grouped by,
+# taken from where R and dplyr keep it.
+#
+# dim(), length(), names() and group_vars() ask the class of a table, and a
+# script can give a table a class of its own, with methods of its own. Those
+# can do anything: count the rows that have an answer, say, which reads the
+# column of answers. So of a table of the script's nothing is asked through its
+# class. .pl_length() is the length of any value, taken in the same way.
+.pl_length <- function(x) .Call(C_pl_length, x)
+.pl_nrow <- function(df) .row_names_info(df, 2L)
+.pl_ncol <- function(df) .pl_length(df)
+.pl_names <- function(df) attr(df, "names", exact = TRUE)
+.pl_groups <- function(df) {
+  if (!inherits(df, c("grouped_df", "rowwise_df"))) return(character())
+  as.character(setdiff(.pl_names(attr(df, "groups", exact = TRUE)), ".rows"))
+}
+
+# The table `df` as code that does not ask the gate may have it, which can
+# call any method there is for it: as it is when all of its columns are in
+# memory. Otherwise it is the columns that are, in the class that dplyr gave
+# the table and in none of the script's. What needs one of the others was not
+# to be worked out in the first place (.pl_cols_ok()).
+.pl_part <- function(df) {
+  ok <- .pl_cols_ok(df)
+  if (all(ok)) return(df)
+  out <- lapply(which(ok), function(k) .subset2(df, k))
+  names(out) <- .pl_names(df)[ok]
+  cls <- intersect(class(df), c("grouped_df", "rowwise_df", "tbl_df", "tbl"))
+  structure(out, class = c(cls, "data.frame"), row.names = .set_row_names(.pl_nrow(df)),
+            groups = attr(df, "groups", exact = TRUE))
+}
+
 # What tells one deferred column from another without reading either
 # (.pl_stamp()): the handle on its values that its package keeps in it.
 # .pl_handle_ref() gives a weak reference to it, which keeps nothing alive,
@@ -304,9 +336,9 @@
 # of the table is no column to read.
 .pl_cols_ok <- function(df, cols = NULL) {
   look <- .pl_look(df)
-  if (is.null(cols)) return(if (is.null(look)) rep(TRUE, length(df)) else look$ok)
+  if (is.null(cols)) return(if (is.null(look)) rep(TRUE, .pl_ncol(df)) else look$ok)
   if (is.null(look)) return(rep(TRUE, length(cols)))
-  ok <- look$ok[match(cols, names(df))]
+  ok <- look$ok[match(cols, .pl_names(df))]
   ok[is.na(ok)] <- TRUE
   ok
 }

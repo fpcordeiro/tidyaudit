@@ -117,7 +117,7 @@
     }
   }
 
-  groups <- tryCatch(dplyr::group_vars(value), error = function(e) character())
+  groups <- .pl_groups(value)
   list(
     cols = cols,
     # The missing cells of the table are the sum over its columns only when

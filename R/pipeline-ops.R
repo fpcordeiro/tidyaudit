@@ -45,7 +45,8 @@
   if (!.pl_is_unexamined(p)) return(p)
   late <- get0(id, envir = s$late, inherits = FALSE)
   if (!is.null(late)) return(s$colprof[[late]])
-  at <- if (identical(names(df)[k], column)) k else match(column, names(df))
+  nms <- .pl_names(df)
+  at <- if (identical(nms[k], column)) k else match(column, nms)
   if (is.na(at)) return(p)
   col <- .subset2(df, at)
   if (!.pl_in_memory(col)) return(p)
@@ -94,7 +95,7 @@
     by_x <- dots[["by.x"]] %||% dots[["by"]]
     by_y <- dots[["by.y"]] %||% dots[["by"]]
     if (is.null(by_x) || is.null(by_y)) {
-      by_x <- by_y <- intersect(names(x), names(y))
+      by_x <- by_y <- intersect(.pl_names(x), .pl_names(y))
       implicit <- is.null(dots[["by"]])
     }
     if (unknown(by_x, by_y)) return(FALSE)
@@ -105,7 +106,7 @@
   by <- .pl_frame_get(frame, "by")
   if (unknown(by)) return(FALSE)
   if (is.null(by)) {
-    common <- intersect(names(x), names(y))
+    common <- intersect(.pl_names(x), .pl_names(y))
     if (!length(common)) return(NULL)
     return(list(x = common, y = common, implicit = TRUE))
   }
@@ -125,7 +126,7 @@
 
   diag <- list(
     type = spec$fn,
-    n_x = nrow(x), n_y = nrow(y), n_out = nrow(value)
+    n_x = .pl_nrow(x), n_y = .pl_nrow(y), n_out = .pl_nrow(value)
   )
   read <- .pl_dots_values(rec)
   dots <- read$values
@@ -168,14 +169,14 @@
     diag$why <- "the join condition is not a plain equality"
     return(diag)
   }
-  if (!all(by$x %in% names(x)) || !all(by$y %in% names(y))) return(diag)
+  if (!all(by$x %in% .pl_names(x)) || !all(by$y %in% .pl_names(y))) return(diag)
   diag$by_x <- by$x
   diag$by_y <- by$y
   diag$implicit_by <- by$implicit
 
   # Columns the join had to rename because both sides had them.
-  diag$suffixed <- setdiff(names(value), union(names(x), names(y)))
-  diag$from_y <- setdiff(intersect(names(value), names(y)), names(x))
+  diag$suffixed <- setdiff(.pl_names(value), union(.pl_names(x), .pl_names(y)))
+  diag$from_y <- setdiff(intersect(.pl_names(value), .pl_names(y)), .pl_names(x))
 
   # A key column that was not in memory when its table was recorded has a
   # profile that says so and nothing else. The join itself usually brings its
@@ -237,6 +238,8 @@
     na_matches <- "na"
   }
   diag$na_matches <- na_matches
+  x <- .pl_part(x)
+  y <- .pl_part(y)
   vj <- tryCatch(
     .pl_hush(validate_join(x, y, by = stats::setNames(by$y, by$x),
                            na_matches = na_matches)),
@@ -380,8 +383,8 @@
 .pl_diag_filter <- function(s, spec, node, inputs, value, frame, rec) {
   x <- inputs[[1L]]
   if (is.null(x)) return(NULL)
-  n_in <- nrow(x)
-  n_out <- nrow(value)
+  n_in <- .pl_nrow(x)
+  n_out <- .pl_nrow(value)
   diag <- list(n_in = n_in, n_out = n_out, dropped = n_in - n_out)
   exprs <- .pl_dots_exprs(frame)
   if (length(exprs)) {
@@ -425,7 +428,7 @@
   # columns the table is grouped by: only when those are in memory
   # (pipeline-gate.R). A filter that read a column value by value has left it
   # where it was.
-  groups <- intersect(tryCatch(dplyr::group_vars(x), error = function(e) character()), names(x))
+  groups <- intersect(.pl_groups(x), .pl_names(x))
   left <- union(left, groups[!.pl_cols_ok(x, groups)])
   if (length(left)) {
     diag$na_unchecked <- .pl_why_cols(left)
@@ -439,7 +442,7 @@
   }
   names(quos) <- paste0(".pl_p", seq_along(quos))
   res <- tryCatch(
-    .pl_hush(suppressMessages(dplyr::transmute(x, !!!quos))),
+    .pl_hush(suppressMessages(dplyr::transmute(.pl_part(x), !!!quos))),
     error = function(e) NULL
   )
   if (is.null(res)) return(diag)
@@ -499,8 +502,9 @@
 .pl_diag_rows <- function(s, spec, node, inputs, value, frame = NULL) {
   x <- inputs[[1L]]
   if (is.null(x)) return(NULL)
-  diag <- list(n_in = nrow(x), n_out = nrow(value),
-               dropped = nrow(x) - nrow(value))
+  n_in <- .pl_nrow(x)
+  n_out <- .pl_nrow(value)
+  diag <- list(n_in = n_in, n_out = n_out, dropped = n_in - n_out)
   if (identical(spec$class, "distinct") && diag$dropped > 0L) {
     # Keeping whole rows for a subset of columns picks one row per key by
     # position; unless the rows were sorted first, that choice is arbitrary.
@@ -517,12 +521,12 @@
     # one kept make the choice matter.
     # It takes every value of every column of the input: only when all of
     # them are in memory (pipeline-gate.R).
-    if (diag$keep_all && !diag$sorted && as.double(nrow(x)) * ncol(x) <= s$opts$dup_cells) {
-      left <- names(x)[!.pl_cols_ok(x)]
+    if (diag$keep_all && !diag$sorted && as.double(n_in) * .pl_ncol(x) <= s$opts$dup_cells) {
+      left <- .pl_names(x)[!.pl_cols_ok(x)]
       if (length(left)) {
         diag$conflicting <- .pl_unexamined(.pl_why_cols(left))
       } else {
-        exact <- tryCatch(nrow(x) - nrow(dplyr::distinct(dplyr::ungroup(x))),
+        exact <- tryCatch(n_in - nrow(dplyr::distinct(dplyr::ungroup(x))),
                           error = function(e) NULL)
         if (!is.null(exact)) diag$conflicting <- max(0L, diag$dropped - exact)
       }
@@ -571,8 +575,8 @@
     })
   }
   ch <- node$changes
-  if (is.null(ch) || !length(ch$modified) || nrow(x) != nrow(value) ||
-      nrow(x) > 5000000L) {
+  if (is.null(ch) || !length(ch$modified) || .pl_nrow(x) != .pl_nrow(value) ||
+      .pl_nrow(x) > 5000000L) {
     return(if (length(diag)) diag else NULL)
   }
 
@@ -588,8 +592,8 @@
       out$na_new <- out$na_filled <- out$n_changed <- .pl_unexamined(.pl_why_cols(col))
       return(out)
     }
-    a <- x[[col]]
-    b <- value[[col]]
+    a <- .subset2(x, col)
+    b <- .subset2(value, col)
     if (!is.atomic(a) || !is.atomic(b) || length(a) != length(b)) return(out)
     na_a <- is.na(a)
     na_b <- is.na(b)
@@ -665,12 +669,11 @@
 # working out a selection would mean evaluating it. The marker for it when a
 # name in it is not in memory.
 .pl_summary_keys <- function(spec, x, value, frame) {
-  if (spec$fn %in% c("count", "tally")) return(utils::head(names(value), -1L))
+  if (spec$fn %in% c("count", "tally")) return(utils::head(.pl_names(value), -1L))
   # A wrapper around the verb (tidylog's, say) passes `.by` along in `...`.
   by <- .pl_by_expr(frame) %||% .pl_dots_exprs(frame)[[".by"]]
   if (is.null(by)) {
-    groups <- tryCatch(dplyr::group_vars(x), error = function(e) character())
-    return(intersect(groups, names(value)))
+    return(intersect(.pl_groups(x), .pl_names(value)))
   }
   gone <- NULL
   named <- function(e) {
@@ -687,7 +690,9 @@
     NULL
   }
   cols <- named(by)
-  if (is.null(cols) || !all(cols %in% names(x)) || !all(cols %in% names(value))) return(NULL)
+  if (is.null(cols) || !all(cols %in% .pl_names(x)) || !all(cols %in% .pl_names(value))) {
+    return(NULL)
+  }
   if (is.null(gone)) cols else gone
 }
 
@@ -698,7 +703,7 @@
   keys <- .pl_summary_keys(spec, x, value, frame)
   gone <- .pl_gone(keys)
   if (length(gone)) keys <- NULL
-  diag <- list(n_in = nrow(x), n_out = nrow(value), keys = keys %||% character())
+  diag <- list(n_in = .pl_nrow(x), n_out = .pl_nrow(value), keys = keys %||% character())
   if (is.null(keys)) diag$keys_unknown <- TRUE
 
   exprs <- if (spec$fn %in% c("summarise", "summarize", "reframe")) {
@@ -743,7 +748,7 @@
       Filter(function(col) {
         p <- .pl_col_prof(s, node, col)
         !.pl_is_unexamined(p) && isTRUE(p[[count]] > 0)
-      }, names(value))
+      }, .pl_names(value))
     }
     .pl_away(gone, c("summary_na", "na_group"), has("n_na"))
     .pl_away(gone, "split_groups", has("n_variant_groups"))
@@ -751,7 +756,7 @@
   }
   na_keys <- list()
   na_results <- list()
-  for (col in names(value)) {
+  for (col in .pl_names(value)) {
     n <- .pl_na_of(.pl_col_prof(s, node, col))
     if (!isTRUE(n > 0)) next
     item <- list(column = col, n_na = n)
@@ -776,7 +781,7 @@
   if (bound$unread > 0L) diag$unread <- bound$unread
   if (identical(spec$fn, "bind_rows")) {
     # Rows that came from somewhere the audit did not see.
-    gap <- nrow(value) - sum(diag$rows)
+    gap <- .pl_nrow(value) - sum(diag$rows)
     if (gap != 0L) diag$unaccounted <- gap
     all_cols <- unique(unlist(lapply(known, `[[`, "names")))
     lacking <- vapply(all_cols, function(col) {
@@ -824,7 +829,7 @@
     # it to be asked through is kept, and the reader is asked later what it
     # has met so far, which reads nothing; see .pl_met_problems().
     probs <- attr(value, "problems")
-    left <- names(value)[!.pl_cols_ok(value)]
+    left <- .pl_names(value)[!.pl_cols_ok(value)]
     if (!is.null(probs) && length(left)) {
       diag$problems <- .pl_unexamined(
         "the file was read lazily, and what nothing has read has not been parsed"

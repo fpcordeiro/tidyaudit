@@ -5856,6 +5856,48 @@ test_that("a condition says what it says in one text", {
   expect_false(tidyaudit:::.pl_in_memory(bad))
 })
 
+test_that("a class of the script's own is not asked how large its table is", {
+  skip_if_not_installed("readr")
+  skip_if_not_installed("vroom")
+  # Methods that count what has an answer, and so read the answers. R calls
+  # them for whoever asks for the size of the table, or of the column.
+  table <- .BaseNamespaceEnv[[".__S3MethodsTable__."]]
+  mine <- c("dim.pl_survey", "length.pl_survey", "names.pl_survey", "length.pl_answers")
+  on.exit(rm(list = intersect(mine, names(table)), envir = table), add = TRUE)
+  registerS3method("dim", "pl_survey", envir = baseenv(),
+                   function(x) c(sum(!is.na(.subset2(x, "v"))), length(unclass(x))))
+  registerS3method("length", "pl_survey", envir = baseenv(),
+                   function(x) length(unclass(x)) + 0L * sum(.subset2(x, "v"), na.rm = TRUE))
+  registerS3method("names", "pl_survey", envir = baseenv(),
+                   function(x) if (all(is.na(.subset2(x, "v")))) attr(x, "names"))
+  registerS3method("length", "pl_answers", envir = baseenv(),
+                   function(x) sum(is.na(.subset2(x, 1L))))
+  survey <- "structure(list(id = 1L, v = bad), row.names = 1L, class = c('pl_survey', 'data.frame'))"
+  holding <- function(column) {
+    sprintf("b <- structure(list(id = 1L, part = %s), row.names = 1L, class = 'data.frame')", column)
+  }
+  cases <- list(
+    table = paste("s <-", survey),
+    again = c(paste("s <-", survey), "t <- s", "attr(t, 'step') <- 2"),
+    # In a column of another table, and as a list of answers in one.
+    inside = holding(survey),
+    column = holding("structure(list(bad), class = 'pl_answers')")
+  )
+  cases <- lapply(cases, c, pl_reject)
+  expect_as_plain(cases, before = pl_bad)
+  # A declared key is checked on the column it names, and on no other.
+  expect_as_plain(cases["table"], before = pl_bad, keys = list(s = "id"))
+  for (name in names(cases)) {
+    expect_identical(pl_strict_run(cases[[name]], "plain", before = pl_bad)$total, "rejected",
+                     label = name)
+  }
+  got <- pl_strict_run(cases$table, "pipeline", before = pl_bad, keys = list(s = "id"))
+  node <- pl_named(got$audit, "s")
+  expect_identical(c(node$nrow, node$ncol), c(1L, 2L))
+  expect_identical(node$col_names, c("id", "v"))
+  expect_true(node$key$valid)
+})
+
 test_that("a step whose call holds a value that is not in memory is recorded as not fully checked", {
   skip_if_not_installed("readr")
   # The verb reads the value it was given and leaves it where it was. What the

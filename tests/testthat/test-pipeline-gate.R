@@ -307,11 +307,11 @@ test_that("an expression is taken with a marker for each value that is not in me
     expect_true(rlang::is_missing(got[[4L]]))
     expect_true(away(got$a))
     # What is known of a value without reading it: of what kind it is.
-    expect_identical(got$a[c("type", "constant", "ordinary", "shown")],
-                     list(type = "double", constant = FALSE, ordinary = TRUE, shown = "<value>"))
+    expect_identical(got$a[c("type", "bare", "ordinary", "shown")],
+                     list(type = "double", bare = TRUE, ordinary = TRUE, shown = "<value>"))
     key <- got[[5L]][[2L]][[3L]]
     expect_true(away(key))
-    expect_identical(key[c("type", "constant")], list(type = "character", constant = TRUE))
+    expect_identical(key[c("type", "bare")], list(type = "character", bare = TRUE))
     # The call it was taken from is as it was, and still holds the values.
     expect_false(gate_ok(call))
     expect_identical(typeof(call$a), "double")
@@ -345,6 +345,30 @@ test_that("an expression is taken with a marker for each value that is not in me
   long <- quote(x)
   for (i in 1:300) long <- call("+", long, 1)
   expect_identical(taken(long), long)
+})
+
+test_that("a value that is not in memory is not asked how long it is", {
+  new_text <- get0("new_lazy_character", asNamespace("vctrs"), inherits = FALSE)
+  skip_if(is.null(new_text), "vctrs has no text of this kind")
+  # Text that vctrs makes when something asks for it, if only for its length.
+  made <- 0L
+  text <- new_text(function() {
+    made <<- made + 1L
+    "id"
+  })
+  expect_false(gate_ok(text))
+  taken <- tidyaudit:::.pl_taken_expr
+  for (expr in list(bquote(x > .(text)), bquote(.data[[.(text)]]), bquote(c(.(text), 1)))) {
+    got <- taken(expr)
+    expect_false(is.null(tidyaudit:::.pl_gone(got)))
+    # Whether it is a constant is asked of what a call was given as well.
+    tidyaudit:::.pl_is_literal(got)
+    tidyaudit:::.pl_safe_value(expr)
+  }
+  expect_true(tidyaudit:::.pl_safe_value(text)$bare)
+  expect_identical(made, 0L)
+  expect_length(text, 1L)
+  expect_identical(made, 1L)
 })
 
 test_that("what hangs on the environment of a quosure does not keep it from being taken", {

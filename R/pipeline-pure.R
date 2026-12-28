@@ -434,7 +434,7 @@
       part <- e[[3L]]
       if (identical(name, "$") && is.symbol(part)) part <- as.character(part)
       named <- if (.pl_is_away(part)) {
-        part$constant && identical(part$type, "character")
+        part$bare && identical(part$type, "character")
       } else {
         is.character(part) && length(part) == 1L && !is.na(part)
       }
@@ -644,7 +644,7 @@
   subscript <- function(index, env) {
     if (bang(index) && bang(index[[2L]])) index <- index[[2L]][[2L]]
     name <- function(v) {
-      if (.pl_is_away(v)) return(v$constant && v$type %in% c("character", "integer", "double"))
+      if (.pl_is_away(v)) return(v$bare && v$type %in% c("character", "integer", "double"))
       (is.character(v) || is.numeric(v)) && length(v) == 1L && is.null(attributes(v))
     }
     if (name(index)) return(index)

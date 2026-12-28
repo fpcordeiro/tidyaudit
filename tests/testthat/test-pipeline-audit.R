@@ -5861,6 +5861,27 @@ test_that("a value written into an expression is read only when it is in memory"
   }
 })
 
+test_that("a value written into an expression is not asked how long it is", {
+  skip_if(is.null(get0("new_lazy_character", asNamespace("vctrs"), inherits = FALSE)),
+          "vctrs has no text of this kind")
+  # vctrs makes this text when something asks for it, if only for its length,
+  # and the script can tell that something did.
+  before <- c("made <- 0L", "x <- data.frame(k = c('a', 'b'))",
+              "text <- get('new_lazy_character', asNamespace('vctrs'))",
+              "key <- text(function() { made <<- made + 1L; 'a' })")
+  cases <- list(
+    data = "kept <- rlang::inject(dplyr::filter(x, FALSE && .data[[!!key]] > 0))",
+    do_call = "kept <- do.call(dplyr::filter, list(x, bquote(TRUE || k == .(key))))",
+    combined = "kept <- do.call(dplyr::filter, list(x, bquote(TRUE || k %in% c(.(key), 'b'))))",
+    unused = "both <- eval(bquote(merge(x, x, by = 'k', note = c(.(key)))))"
+  )
+  cases <- lapply(cases, function(lines) c(lines, "total <- made"))
+  expect_as_plain(cases, before = before)
+  for (name in names(cases)) {
+    expect_identical(pl_strict_run(cases[[name]], "plain", before = before)$total, 0L, label = name)
+  }
+})
+
 test_that("what a function, an environment or a condition holds is not read to know what it is", {
   skip_if_not_installed("readr")
   skip_if_not_installed("vroom")
@@ -7026,12 +7047,81 @@ pl_says <- function(new = character(), not_before = character(), gone = 0L, open
 
 # Runs a script in a folder of its own that has the files `files`, each given
 # by its lines: a file that was read lazily cannot be written again on Windows.
-pl_run_on <- function(files, lines, baseline = NULL) {
+pl_run_on <- function(files, lines, baseline = NULL, ...) {
   force(baseline)
   dir <- pl_dir()
   on.exit(unlink(dir, recursive = TRUE), add = TRUE)
   for (name in names(files)) writeLines(files[[name]], file.path(dir, name))
-  pl_in_dir(dir, pl_run(lines, baseline = baseline))
+  pl_in_dir(dir, pl_run(lines, baseline = baseline, ...))
+}
+
+# Expects what is said of the run of the script `after` next to that of `before`,
+# each on files of its own, when what is `LAZY` in them is read lazily in both
+# runs, in the later one, in the earlier one, and in none: that nothing is new,
+# or gone, or not known to be, unless it is given.
+pl_expect_ways <- function(before, after, files, both_lazy = pl_says(), later_lazy = pl_says(),
+                           earlier_lazy = pl_says(), both_full = pl_says(), files_after = files,
+                           keys = NULL, label = NULL) {
+  run <- function(lines, files, lazy, baseline = NULL) {
+    pl_run_on(files, gsub("LAZY", lazy, lines), baseline, keys = keys)
+  }
+  first <- list(lazy = run(before, files, TRUE), full = run(before, files, FALSE))
+  ways <- list(list("lazy", TRUE, both_lazy), list("full", TRUE, later_lazy),
+               list("lazy", FALSE, earlier_lazy), list("full", FALSE, both_full))
+  for (way in ways) {
+    audit <- run(after, files_after, way[[2L]], first[[way[[1L]]]])
+    expect_length(audit$notes, 0L)
+    expect_identical(pl_compared(audit, but = c("cfg", "path")), way[[3L]],
+                     label = paste0(label, ": ", way[[1L]], ", then ", if (way[[2L]]) "lazy" else "full"))
+  }
+}
+
+# pl_expect_ways() for cases in which the comparison of two full runs (`full`) is
+# what the other ones say too, unless they are given.
+pl_ways <- function(label, before, after, files, full = pl_says(), lazy = full, later = full,
+                    earlier = full, files_after = files, keys = NULL) {
+  pl_expect_ways(before, after, files, lazy, later, earlier, full, files_after, keys, label)
+}
+
+# The lines of a file, and a line of a script that reads one into a table.
+pl_rows <- function(txt, v = seq_along(txt), id = seq_along(txt)) {
+  c("id,v,txt", paste(id, v, txt, sep = ","))
+}
+pl_reads <- function(name, path = sprintf("'%s.csv'", name), lazy = "LAZY") {
+  sprintf("%s <- readr::read_csv(%s, col_types = 'ddc', lazy = %s)", name, path, lazy)
+}
+
+# pl_ways() for a script that is run twice on files with a problem that both runs
+# would find: when one of them did not look for it, it is not known to be new, or
+# gone, each of the `n` times it is raised.
+pl_unseen <- function(label, lines, files, code = "na_words", n = 1L) {
+  pl_ways(label, lines, lines, files, later = pl_says(open = n),
+          earlier = pl_says(not_before = rep(code, n)))
+}
+
+# What is said of the run of the script `after` next to that of `before` when both
+# read everything.
+pl_in_full <- function(before, after, files, files_after = files, keys = NULL) {
+  run <- function(lines, files, baseline = NULL) {
+    pl_run_on(files, gsub("LAZY", "FALSE", lines), baseline, keys = keys)
+  }
+  pl_compared(run(after, files_after, run(before, files)))
+}
+
+# What a run that read everything finds in `then` and the other run, which looked
+# at nothing but what `lines` made of the same tables, has nothing on: the codes
+# that are said to be new, and to be gone the other way round (`known`), and those
+# that are not known to be (`open`).
+pl_says_above <- function(read, lines, files, worse, keys = NULL) {
+  run <- function(lines, files, lazy, baseline = NULL) {
+    pl_run_on(files, gsub("LAZY", lazy, lines), baseline, keys = keys)
+  }
+  there <- pl_compared(run(read, worse, FALSE, run(c(read, lines), files, TRUE)))
+  back <- pl_compared(run(c(read, lines), files, TRUE, run(read, worse, FALSE)))
+  expect_identical(back[c("gone", "open")],
+                   list(gone = length(there$new), open = length(there$not_before)),
+                   label = paste("the other way round:", lines))
+  list(known = there$new, open = there$not_before)
 }
 
 test_that("a finding is set against what the other run says of the same step", {
@@ -7298,11 +7388,19 @@ test_that("a table by another name is the same one only if it came from the same
   expect_identical(said(sprintf(picked, "north"), sprintf(picked, "south")), pl_says(new = "empty_result", gone = 1L))
 })
 
-test_that("two calls read the same if they name the same part of a file, or say it all", {
-  same <- function(a, b, file = "a.xlsx", other = file) {
-    step <- function(call, file) list(call = call, file = file, reads = TRUE)
-    tidyaudit:::.pl_same_source(step(a, file), step(b, other))
+# Whether two steps that were given no table made theirs of the same data, by
+# their calls and the files.
+pl_same_source <- function(a, b, file = "a.xlsx", other = file, reads = TRUE) {
+  step <- function(call, file) {
+    known <- !startsWith(file, "<") || file == "<unread>"
+    list(source = tidyaudit:::.pl_source_of(call, reads, known), file = file,
+         moved = "", lone = FALSE, path = "", unread = file == "<unread>")
   }
+  tidyaudit:::.pl_same_source(step(a, file), step(b, other))
+}
+
+test_that("two calls read the same if they name the same part of a file, or say it all", {
+  same <- pl_same_source
   alike <- list(
     c("read.csv('a.csv')", "readr::read_csv(p, show_col_types = FALSE)"),
     c("read_csv(p, col_types = types)", "read_csv(col_types = types, file = p)"),
@@ -7326,6 +7424,16 @@ test_that("two calls read the same if they name the same part of a file, or say 
   expect_false(same("read.csv(con)", "read.csv(con)", "<file>"))
 })
 
+test_that("a table sorted by base R is known by its call", {
+  sorts <- function(call) .pl_sorts(list(call = call))
+  expect_true(sorts("d[order(d$v), ]"))
+  expect_true(sorts("d[order(d$v, d$id, decreasing = TRUE), , drop = FALSE]"))
+  # Next to the rows it can say which columns there are, and what is in them.
+  other <- c("d[order(v), list(txt = note)]", "d[order(names(d))]", "d[d$v > 1, ]", "d[order, ]",
+             "d[c(1, 1, 2), ][order(d$v), ]", "head(d[order(d$v), ])", "sort_by()")
+  for (call in other) expect_false(sorts(call), label = call)
+})
+
 test_that("two steps are not told apart by what one of the runs does not know", {
   # NA where it cannot be told: a value that is not shown, and a path that was
   # not read.
@@ -7341,10 +7449,7 @@ test_that("two steps are not told apart by what one of the runs does not know", 
   expect_false(text("f(x, 1)", "f(x, 2)"))
   # Of a call that is not shown to its end.
   expect_identical(text("f(x, `<value>`, 1, \u2026", "f(x, 'a', 1, 2, \u2026"), NA)
-  same <- function(a, b, file, other, reads = TRUE) {
-    tidyaudit:::.pl_same_source(list(call = a, file = file, reads = reads),
-                                list(call = b, file = other, reads = reads))
-  }
+  same <- pl_same_source
   expect_identical(same("read.csv(p)", "read.csv(p)", "a.csv", "<unread>"), NA)
   expect_identical(same("read.csv(p)", "read_csv(q)", "<unread>", "<unread>"), NA)
   expect_identical(same("read.csv(p, skip = 1)", "read.csv(p, skip = `<value>`)", "a.csv", "a.csv"), NA)
@@ -7402,24 +7507,24 @@ test_that("a problem met again further down is not taken for one in another tabl
 
 test_that("a problem that may have come from any of several tables is not said to be an old one", {
   skip_if_not_installed("readr")
-  read <- function(bad, lazy) {
-    sprintf("m%d <- readr::read_csv(I('id,status\n1,paid\n2,%s\n3,open\n'), col_types = 'dc', lazy = %s)",
-            1:2, ifelse(1:2 %in% bad, "n/a", "void"), lazy)
+  run <- function(bad, lazy, steps = NULL, baseline = NULL) {
+    files <- lapply(1:2, function(i) c("id,status", "1,paid", if (i %in% bad) "2,n/a" else "2,void", "3,open"))
+    read <- sprintf("m%1$d <- readr::read_csv('m%1$d.csv', col_types = 'dc', lazy = %2$s)", 1:2, lazy)
+    pl_run_on(stats::setNames(files, c("m1.csv", "m2.csv")), c(read, steps), baseline)
   }
   stacked <- c("all <- dplyr::bind_rows(m1, m2)", "all <- dplyr::arrange(all, status)")
   # The earlier run looked at each table, and this one at what became of them.
-  said <- function(before, now, steps) {
-    pl_compared(pl_run(c(read(now, TRUE), steps), baseline = pl_run(read(before, FALSE))))
-  }
+  said <- function(before, now, steps) pl_compared(run(now, TRUE, steps, run(before, FALSE)))
   expect_identical(said(1:2, 1:2, stacked), pl_says(open = 2L))
   expect_identical(said(0, 2, stacked), pl_says(new = "na_words"))
   for (now in 1:2) {
     expect_identical(said(1, now, stacked), pl_says(not_before = "na_words", open = 1L))
   }
-  # Of one table it is known, through any number of steps that did not look.
+  # Of one table it is known, through any number of steps that did not look: what
+  # is there after them was there before.
   one <- c("a <- dplyr::arrange(m1, id)", "a <- dplyr::mutate(a, k = id)", "a <- dplyr::filter(a, id > 1)",
            "a <- dplyr::arrange(a, status)")
-  expect_identical(said(1, 1, one), pl_says(open = 1L))
+  expect_identical(said(1, 1, one), pl_says())
   expect_identical(said(0, 1, one), pl_says(new = "na_words"))
 })
 
@@ -7633,9 +7738,11 @@ test_that("a step added above, taken out or replaced leaves a table the same tab
   for (one in has_it) for (other in has_it) {
     expect_identical(pl_compared(run(one, run(other))), pl_says())
   }
+  # What was taken out before anything was looked at is not known to be new when
+  # it is left in, for all that the file had it in both runs.
   for (one in has_it) for (other in has_not) {
-    expect_identical(pl_compared(run(one, run(other))), pl_says(new = "na_words"))
-    expect_identical(pl_compared(run(other, run(one))), pl_says(gone = 1L))
+    expect_identical(pl_compared(run(one, run(other))), pl_says(not_before = "na_words"))
+    expect_identical(pl_compared(run(other, run(one))), pl_says(open = 1L))
   }
 })
 
@@ -7659,7 +7766,7 @@ test_that("where a table went another way decides what the other run can say of 
   cases <- list(
     # One found it in the file, and the other in what it kept of the file.
     "a filter between the file and what was looked at" = list(
-      c(file("n/a", TRUE), few), c(file("n/a", FALSE), few), pl_says(not_before = "na_words"), pl_says(open = 1L)
+      c(file("n/a", TRUE), few), c(file("n/a", FALSE), few), pl_says(), pl_says()
     ),
     # Each brought it in, on rows of its own.
     "the same step on fewer rows, in a table by another name" = list(
@@ -7719,11 +7826,11 @@ test_that("tables made of one file by the same steps are told apart", {
   skip_if_not_installed("readr")
   # What an audit says of the missing values spelled out in the rows of the
   # regions `bad`, by table.
-  run <- function(lines, bad = character(), baseline = NULL) {
+  run <- function(lines, bad = character(), baseline = NULL, lazy = TRUE) {
     region <- rep(c("north", "east", "south", "west"), 10L)
     txt <- replace(rep(letters[1:5], 8L), region %in% bad & 1:40 > 36, "n/a")
-    pl_run_on(list(all.csv = c("id,region,txt", paste(1:40, region, txt, sep = ","))),
-              c("d <- readr::read_csv('all.csv', col_types = 'dcc', lazy = TRUE)", lines), baseline)
+    read <- sprintf("d <- readr::read_csv('all.csv', col_types = 'dcc', lazy = %s)", lazy)
+    pl_run_on(list(all.csv = c("id,region,txt", paste(1:40, region, txt, sep = ","))), c(read, lines), baseline)
   }
   said <- function(audit) {
     table <- function(fs) sub(" .*", "", vapply(fs, `[[`, character(1L), "table"))
@@ -7753,19 +7860,32 @@ test_that("tables made of one file by the same steps are told apart", {
     north = c(piped("south", "south"), piped("east", "east"), piped("north", "north")),
     n = c(piped("s", "south"), apart("e", "east"), apart("n", "north"))
   )
+  # What a step has put into one of the tables, and was not in the file.
+  put <- function(lines, tables, region) {
+    c(lines, sprintf("%1$s <- dplyr::mutate(%1$s, txt = replace(txt, region == '%2$s' & dplyr::row_number() == 2, 'n/a'))",
+                     tables, region))
+  }
+  before <- c("north", "south")
   for (i in seq_along(rewritten)) {
     lines <- rewritten[[i]]
     north <- names(rewritten)[[i]]
     east <- if (identical(north, "n")) "e" else "east"
+    now <- if (identical(north, "n")) c("n", "s") else before
     expect_identical(said(run(lines, "north", run(first, "north"))), paste(north, "known"))
-    expect_identical(said(run(lines, "north", run(first, "south"))), sort(c(paste(north, "new"), "south gone")))
+    # The file had it, in other rows of the column.
+    expect_identical(said(run(lines, "north", run(first, "south"))), paste(north, "known"))
+    for (lazy in c(TRUE, FALSE)) {
+      expect_identical(said(run(put(lines, now, "north"), lazy = lazy, baseline = run(put(first, before, "north"), lazy = lazy))),
+                       paste(north, "known"))
+      expect_identical(said(run(put(lines, now, "north"), lazy = lazy, baseline = run(put(first, before, "south"), lazy = lazy))),
+                       sort(c(paste(north, "new"), "south gone")))
+    }
     # The earlier run did not look at the rows of `east`.
     expect_identical(said(run(lines, "east", run(first))), paste(east, "not checked before"))
   }
-  # One table took the place of another, and they say nothing of each other.
-  swapped <- c(apart("north", "north"), apart("west", "west"))
-  expect_identical(said(run(swapped, c("south", "west"), run(first, "south"))),
-                   c("south not looked for", "west not checked before"))
+  # As two runs that examined everything say.
+  full <- function(lines, bad, baseline = NULL) run(lines, bad, baseline, lazy = FALSE)
+  expect_identical(said(full(first, "north", full(first, "south"))), "d known")
 })
 
 test_that("a problem that a step brought in is not one of the table it was given", {
@@ -7930,6 +8050,12 @@ test_that("a file written twice, or over its own source, is no change when a pat
     expect_length(now$drift$resolved, 0L)
     expect_length(now$drift$unconfirmed, 1L)
   }
+  # Of a file that is written twice over its own source it is known that it was
+  # written twice, and that is not another finding.
+  both <- c("p <- readr::read_csv('cfg.csv', col_types = 'c', lazy = LAZY)$path",
+            "d <- utils::read.csv(p)", rep("readr::write_csv(d, 'in.csv')", 2L))
+  pl_ways("both", both, both, list(cfg.csv = c("path", "in.csv"), in.csv = c("id", "1", "2")),
+          later = pl_says(open = 2L), earlier = pl_says(not_before = rep("raw_overwritten", 2L)))
 })
 
 test_that("a file named by a call is not known when the call names a value that is not in memory", {
@@ -8134,10 +8260,2034 @@ test_that("a check that has no need of a value that was not in memory was made",
   expect_identical(c(rows(once), rows(twice)), c(3L, 5L))
 })
 
+test_that("a finding is asked about where its table may have come by the problem", {
+  skip_if_not_installed("readr")
+  read <- "d <- readr::read_csv('d.csv', col_types = 'ddc', lazy = LAZY)"
+  sorted <- "d <- dplyr::arrange(d, id)"
+  twice <- list(d.csv = c("id,amt,txt", "1,5,a", "1,6,b", "2,7,d", "3,8,c"))
+  # A declared key is looked for in every version of its table, and no version
+  # says anything of one that was not looked at.
+  key <- list(d = "id")
+  pl_expect_ways(read, c(read, sorted), twice, keys = key, label = "a step added",
+                 both_lazy = pl_says(not_before = "key_invalid"), later_lazy = pl_says(),
+                 earlier_lazy = pl_says(not_before = rep("key_invalid", 2L)), both_full = pl_says())
+  pl_expect_ways(c(read, sorted), read, twice, keys = key, label = "a step taken out",
+                 both_lazy = pl_says(open = 1L), later_lazy = pl_says(open = 2L),
+                 earlier_lazy = pl_says(), both_full = pl_says())
+  # One that holds in the very version it is asked about is a key that holds.
+  joined <- c("b <- readr::read_csv('b.csv', col_types = 'dd', lazy = LAZY)", read,
+              "j <- dplyr::left_join(dplyr::arrange(d, id), b, by = 'id')")
+  files <- function(row) list(d.csv = c("id,amt,txt", row, "2,7,d", "3,8,c"), b.csv = c("id,w", "8,1", "8,2", "1,3", "2,4", "3,5"))
+  repeats <- "suppressWarnings(rlang::inject(dplyr::left_join(dplyr::arrange(d, id), b, by = 'id')))"
+  pl_expect_ways(sub("j <- .*", paste("j <-", repeats), joined), sub("j <- .*", paste("j <-", repeats), joined),
+                 files(c("1,5,a", "1,6,b")), files_after = files("1,5,a"), keys = list(j = "id"),
+                 label = "a key that holds now",
+                 both_lazy = pl_says(gone = 1L), later_lazy = pl_says(gone = 1L), earlier_lazy = pl_says(gone = 1L),
+                 both_full = pl_says(gone = 1L))
+  # What a later step kept was in the table it was given, and there the problem
+  # is what it was. What it left out was not seen by a run that did not look there.
+  kept <- c(read, "s <- dplyr::filter(d, amt > 5)", "s <- dplyr::arrange(s, txt)")
+  words <- function(row) {
+    list(d.csv = c("id,amt,txt", row, "2,7,a", "3,8,b", "4,1,c", "5,9,a", "6,7,b", "7,8,a"))
+  }
+  out <- words("1,2,n/a")
+  within <- words("1,9,n/a")
+  pl_expect_ways(kept, kept, out, files_after = within, label = "a row that is kept now",
+                 both_lazy = pl_says(new = "na_words"), later_lazy = pl_says(),
+                 earlier_lazy = pl_says(not_before = "na_words"), both_full = pl_says())
+  pl_expect_ways(kept, kept, within, files_after = out, label = "a row that is left out now",
+                 both_lazy = pl_says(gone = 1L), later_lazy = pl_says(open = 1L),
+                 earlier_lazy = pl_says(), both_full = pl_says())
+})
+
+test_that("a table is known by its name when the path of its file was not read", {
+  skip_if_not_installed("readr")
+  path <- "p <- readr::read_csv('cfg.csv', col_types = 'c', lazy = LAZY)$path"
+  read <- function(name, from = "'m.csv'", types = "'ddc'") {
+    sprintf("%s <- readr::read_csv(%s, col_types = %s, lazy = LAZY)", name, from, types)
+  }
+  files <- list(cfg.csv = c("path", "m.csv"), m.csv = c("id,amt,txt", "1,5,a", "1,5,a", "2,6,n/a"))
+  both <- function(n) rep(c("duplicate_rows", "na_words"), each = n)
+  twice <- c(path, read("x", "p"), read("d"))
+  pl_expect_ways(twice, twice, files, label = "one file in two tables",
+                 later_lazy = pl_says(open = 4L), earlier_lazy = pl_says(not_before = both(2L)))
+  once <- c(read("d"), "x <- dplyr::filter(d, amt > 5)")
+  again <- c(once, read("d"), "u <- dplyr::filter(d, amt < 6)")
+  key <- list(d = "id")
+  pl_expect_ways(once, again, files, keys = key, label = "read once more", later_lazy = pl_says(open = 3L),
+                 earlier_lazy = pl_says(not_before = c("duplicate_rows", "duplicate_rows", "key_invalid",
+                                                       "key_invalid", "na_words", "na_words")))
+  pl_expect_ways(again, once, files, keys = key, label = "read once less", later_lazy = pl_says(open = 6L),
+                 earlier_lazy = pl_says(not_before = c("duplicate_rows", "key_invalid", "na_words")))
+  # What is read into a table that was not there is new in that one alone.
+  guess <- function(name) sprintf("%s <- readr::read_csv('m.csv', lazy = LAZY)", name)
+  pl_expect_ways(guess("d"), c(guess("raw"), read("d")), files, keys = key, label = "read under another name first",
+                 both_lazy = pl_says(new = "types_guessed"),
+                 later_lazy = pl_says(new = "types_guessed", open = 3L),
+                 earlier_lazy = pl_says(new = c(both(1L), "types_guessed"),
+                                        not_before = c("duplicate_rows", "key_invalid", "na_words")),
+                 both_full = pl_says(new = c(both(1L), "types_guessed")))
+  # The same is done to the data of one file, under the name of another table.
+  gap <- list(a.csv = c("id,g,txt", "1,x,a", "2,NA,b", "3,y,c"), c.csv = c("id,g,txt", "4,x,d", "5,y,e", "6,x,f"))
+  kept <- function(name, table) sprintf("%s <- %s |> dplyr::arrange(txt) |> dplyr::filter(g == 'x')", name, table)
+  pl_expect_ways(c(read("t1", "'a.csv'", "'dcc'"), read("t2", "'c.csv'", "'dcc'"), kept("r1", "t1"), kept("r2", "t2")),
+                 c(read("t2", "'a.csv'", "'dcc'"), kept("r1", "t2")), gap, label = "done to another table",
+                 later_lazy = pl_says(open = 1L), earlier_lazy = pl_says(not_before = "filter_na"))
+  # A table by another name is not known to be another one, at any step.
+  value <- function(name) read(name, "p", "'dd'")
+  code <- list(cfg.csv = c("path", "m.csv"), m.csv = c("id,v", paste(1:12, c(5:9, 999, 4:9), sep = ",")))
+  used <- c(path, value("b"), "w <- dplyr::arrange(b, v)")
+  pl_expect_ways(c(path, value("a")), used, code, label = "another name now",
+                 both_lazy = pl_says(not_before = "sentinel"), later_lazy = pl_says(not_before = "sentinel", open = 1L),
+                 earlier_lazy = pl_says(not_before = "sentinel"))
+  pl_expect_ways(used, c(path, value("a")), code, label = "another name before",
+                 both_lazy = pl_says(open = 1L), later_lazy = pl_says(open = 1L),
+                 earlier_lazy = pl_says(not_before = "sentinel", open = 1L))
+  # The turns of a loop are known by their order, when the step was edited too.
+  loop <- function(most) {
+    c("cfg <- readr::read_csv('cfg.csv', col_types = 'cc', lazy = LAZY)", "for (at in list(cfg$p, cfg$q)) {",
+      "  d <- utils::read.csv(at)", sprintf("  d <- dplyr::filter(d, id > %s)", most), "}")
+  }
+  rows <- function(from) c("id,v", paste(from + 1:2, 5:6, sep = ","))
+  pl_expect_ways(loop(5), loop(6), list(cfg.csv = c("p,q", "a.csv,c.csv"), a.csv = rows(0), c.csv = rows(6)),
+                 label = "a step in a loop, edited")
+  # What the table that has the name of another now says is not said of that one.
+  words <- c("id,amt,txt", "1,5,a", "3,6,n/a", "2,7,c")
+  pl_expect_ways(c(read("t1", "'a.csv'"), "t2 <- utils::read.csv('c.csv')"),
+                 c(read("t2", "'a.csv'"), "t1 <- utils::read.csv('c.csv')", read("t2", "'a.csv'")),
+                 list(a.csv = words, c.csv = sub("n/a", "b", words)), label = "two names swapped, and one read again",
+                 later_lazy = pl_says(open = 1L), earlier_lazy = pl_says(not_before = c("na_words", "na_words")))
+  # A table can take over the file of one that is gone. When both are read by a
+  # function of the script, the call does not say so.
+  cfg <- list(cfg.csv = c("p,q", "a.csv,c.csv"), a.csv = sub("n/a", "b", words), c.csv = words)
+  top <- "cfg <- readr::read_csv('cfg.csv', col_types = 'cc', lazy = LAZY)"
+  both <- c(top, read("t1", "cfg$p"), read("t2", "cfg$q"))
+  open <- pl_says(open = 1L)
+  unsure <- pl_says(not_before = "na_words")
+  pl_expect_ways(both, c(top, read("t1", "cfg$q")), cfg, later_lazy = open, earlier_lazy = unsure,
+                 label = "a file read into another table now")
+  pl_expect_ways(c(top, read("t1", "cfg$q")), both, cfg, later_lazy = open, earlier_lazy = unsure,
+                 label = "a file read into another table before")
+  top <- c(top, "get <- function(f) readr::read_csv(f, col_types = 'ddc', lazy = LAZY)")
+  both <- c(top, "t1 <- get(cfg$p)", "t2 <- get(cfg$q)")
+  pl_expect_ways(both, c(top, "t1 <- get(cfg$p)"), cfg, later_lazy = pl_says(gone = 1L),
+                 both_full = pl_says(gone = 1L), label = "a table that is gone, read by a function")
+  pl_expect_ways(c(top, "t1 <- get(cfg$p)"), both, cfg, earlier_lazy = pl_says(new = "na_words"),
+                 both_full = pl_says(new = "na_words"), label = "a table that is new, read by a function")
+  # A step in the middle says nothing of what is looked for where a table comes in.
+  again <- list(m.csv = c("id,amt,txt", "1,5,a", "1,5,a", "2,7,c"))
+  pl_expect_ways(paste(read("d"), "|> dplyr::arrange(txt)"), c(read("d"), read("d")), again, label = "read again",
+                 later_lazy = pl_says(open = 1L), earlier_lazy = pl_says(not_before = c("duplicate_rows", "duplicate_rows")))
+  # Nor does the function that a file is read again by.
+  base <- "d <- utils::read.csv('m.csv', colClasses = c('numeric', 'numeric', 'character'))"
+  pl_expect_ways(read("d"), c(read("d"), base), again, label = "read again by another function",
+                 both_lazy = pl_says(not_before = "duplicate_rows"),
+                 earlier_lazy = pl_says(not_before = c("duplicate_rows", "duplicate_rows")))
+  # `replace_na()` hands its input on when there is nothing to replace, and the
+  # table it is given is then the one that is read.
+  fill <- c("cfg <- readr::read_csv('cfg.csv', col_types = 'c', lazy = LAZY)",
+            "d <- tidyr::replace_na(utils::read.csv(cfg$p, colClasses = c(txt = 'character')), list(amt = 0))",
+            "d <- dplyr::filter(d, id > 0)")
+  gap <- list(cfg.csv = c("p", "m.csv"), m.csv = c("id,amt,txt", "1,,a", "2,6,n/a"))
+  unsure <- pl_says(not_before = "na_words", open = 1L)
+  pl_expect_ways(fill, fill, gap, label = "a gap that was filled", both_lazy = unsure, later_lazy = unsure,
+                 earlier_lazy = unsure, files_after = replace(gap, "m.csv", list(sub("1,,", "1,5,", gap$m.csv))))
+  # A file that is read for no table is not one of those that a loop read, when it is known which one it is.
+  loop <- c("cfg <- readr::read_csv('cfg.csv', col_types = 'c', lazy = LAZY)",
+            "for (i in 1:2) n <- nrow(utils::read.csv(cfg$p[i], colClasses = 'character'))")
+  one <- function(file) c(loop, sprintf("n <- nrow(utils::read.csv('%s', colClasses = 'character'))", file))
+  data <- function(text) c("id,txt", "1,a", paste0("2,", text))
+  pl_expect_ways(one("c.csv"), one("d.csv"), label = "read beside a loop",
+                 list(cfg.csv = c("p", "a.csv", "b.csv"), a.csv = data("b"), b.csv = data("n/a"), c.csv = data("c"),
+                      d.csv = data("n/a")),
+                 both_lazy = pl_says(new = "na_words"), later_lazy = pl_says(new = "na_words"),
+                 earlier_lazy = pl_says(new = "na_words"), both_full = pl_says(new = "na_words"))
+})
+
+test_that("a step is not another one for being done twice, or after another", {
+  skip_if_not_installed("readr")
+  joins <- list(cfg.csv = c("path", "l.csv"), l.csv = c("id,v", "1,1", "1,2", "2,3"),
+                r.csv = c("id,w", "1,1", "1,2", "2,3"))
+  tables <- c("p <- readr::read_csv('cfg.csv', col_types = 'c', lazy = LAZY)$path",
+              "a <- readr::read_csv(p, show_col_types = FALSE)",
+              "r <- readr::read_csv('r.csv', show_col_types = FALSE)")
+  join <- "j <- merge(a, r, by = 'id')"
+  pl_expect_ways(c(tables, join, join), c(tables, join), joins, label = "joined twice before")
+  pl_expect_ways(c(tables, join), c(tables, join, join), joins, label = "joined twice now")
+  read <- function(name, types = "'dc'") {
+    sprintf("%1$s <- readr::read_csv('%1$s.csv', col_types = %2$s, lazy = LAZY)", name, types)
+  }
+  bind <- "all <- dplyr::bind_rows(c, b)"
+  words <- list(b.csv = c("id,txt", "1,n/a", "2,b"), c.csv = c("id,txt", "3,c", "4,d"))
+  for (times in list(1:2, 2:1)) {
+    pl_expect_ways(c(read("b"), read("c"), rep(bind, times[[1L]])), c(read("b"), read("c"), rep(bind, times[[2L]])),
+                   words, label = paste("stacked", times[[2L]], "times, and", times[[1L]], "before"),
+                   later_lazy = pl_says(open = 1L), earlier_lazy = pl_says(not_before = "na_words"))
+  }
+  # What was found clean in the first of two reads is not asked of the second,
+  # which was not looked at.
+  d <- pl_reads("d", "'d.csv'")
+  again <- c(d, "s <- dplyr::arrange(d, txt)", d)
+  clean <- list(d.csv = pl_rows(c("a", "b")))
+  bad <- list(d.csv = pl_rows(c("a", "n/a")))
+  word <- pl_says(new = "na_words")
+  pl_ways("read twice", again, again, clean, pl_says(new = rep("na_words", 2L)), lazy = word,
+          later = word, earlier = pl_says(new = "na_words", not_before = "na_words"),
+          files_after = bad)
+  pl_ways("read twice, and gone", again, again, bad, pl_says(gone = 2L), lazy = pl_says(gone = 1L),
+          later = pl_says(gone = 1L, open = 1L), earlier = pl_says(gone = 1L), files_after = clean)
+  # One that is given another version of its table now does what it did.
+  part <- "s <- sum(dplyr::arrange(dplyr::filter(d, v > 2), txt)$v)"
+  more <- "d <- dplyr::filter(d, id > 1)"
+  file <- function(text) list(d.csv = c("id,txt,v", "1,a,5", paste0("2,", text, ",6"), "3,b,7", "4,c,1"))
+  pl_expect_ways(c(read("d", "'dcd'"), part), c(read("d", "'dcd'"), more, part), file("n/a"), label = "a step added")
+  pl_expect_ways(c(read("d", "'dcd'"), more, part), c(read("d", "'dcd'"), part), file("n/a"), label = "a step taken out")
+  # The step that was added may be what took the problem out.
+  pl_expect_ways(c(read("d", "'dcd'"), part), c(read("d", "'dcd'"), more, part), file("n/a"), files_after = file("k"),
+                 label = "a step added, and the problem gone", both_lazy = pl_says(open = 1L),
+                 later_lazy = pl_says(open = 1L), earlier_lazy = pl_says(gone = 1L), both_full = pl_says(gone = 1L))
+  # Nothing is known of the table a turn of a loop is given here, and one more
+  # file puts the turns out of step.
+  loop <- function(files) {
+    c(sprintf("out <- lapply(paste0(c('%s'), '.csv'), function(f) {", paste(files, collapse = "', '")),
+      "  d <- readr::read_csv(f, col_types = 'dcdc', lazy = LAZY)", "  d <- d[order(d$id), ]",
+      "  d <- dplyr::filter(d, v > 1)", "  tidyr::drop_na(d, txt)", "})")
+  }
+  turn <- function(second) c("id,txt,v,note", "1,a,1,x", paste0("2,", second, ",2,y"), "3,b,3,z")
+  turns <- list(a.csv = turn("b"), b.csv = turn("NA"), c.csv = turn("c"), d.csv = turn("d"))
+  skip_if_not_installed("tidyr")
+  pl_expect_ways(loop(c("a", "b", "c")), loop(c("a", "d", "b", "c")), turns, label = "a file more")
+  pl_expect_ways(loop(c("a", "d", "b", "c")), loop(c("a", "b", "c")), turns, label = "a file less")
+  pl_expect_ways(loop(c("a", "b", "c")), loop(c("b", "a", "c")), turns, label = "in another order")
+})
+
+test_that("a declared key is asked about in the versions of the table it is declared for", {
+  skip_if_not_installed("readr")
+  read <- function(name, file = "a") {
+    sprintf("%s <- readr::read_csv('%s.csv', col_types = 'ddc', lazy = LAZY)", name, file)
+  }
+  repeats <- c("id,v,txt", "1,5,a", "1,6,b", "2,7,c")
+  holds <- c("id,v,txt", "1,5,a", "3,6,b", "2,7,c")
+  files <- list(a.csv = repeats, c.csv = repeats, b.csv = c("id,w", "1,3", "2,4", "3,5"))
+  one <- rep("key_invalid", 1L)
+  two <- rep("key_invalid", 2L)
+  # A step that goes by no name has no key.
+  pipe <- function(...) paste(c(read("d"), ...), collapse = " |> ")
+  pl_expect_ways(pipe("dplyr::arrange(txt)", "dplyr::select(-v)"), pipe("dplyr::select(-v)", "dplyr::arrange(txt)"),
+                 files, keys = list(d = "id"), label = "another order in one pipe",
+                 later_lazy = pl_says(open = 1L), earlier_lazy = pl_says(not_before = one))
+  # The key of one table can stand for that of another, but for one alone.
+  keys <- list(t1 = "id", t2 = "id")
+  apart <- c(read("t1"), read("t2", "c"))
+  pl_expect_ways(apart, read("t2"), files, keys = keys, label = "the name of another table now",
+                 later_lazy = pl_says(open = 2L), earlier_lazy = pl_says(not_before = one),
+                 both_full = pl_says(gone = 1L))
+  pl_expect_ways(read("t2"), apart, files, keys = keys, label = "the name of another table before",
+                 later_lazy = pl_says(open = 1L), earlier_lazy = pl_says(not_before = two),
+                 both_full = pl_says(new = one))
+  # What another table's key says is no answer.
+  base <- c(read("a"), "b <- readr::read_csv('b.csv', col_types = 'dd')")
+  joined <- c(base, "j <- dplyr::left_join(a, b, by = 'id')")
+  keys <- list(a = "id", j = "id")
+  pl_expect_ways(base, joined, files, keys = keys, label = "a table made of it now",
+                 both_lazy = pl_says(new = one), later_lazy = pl_says(new = one, open = 1L),
+                 earlier_lazy = pl_says(new = one, not_before = one), both_full = pl_says(new = one))
+  pl_expect_ways(joined, base, files, keys = keys, label = "a table made of it before",
+                 both_lazy = pl_says(gone = 1L), later_lazy = pl_says(gone = 1L, open = 1L),
+                 earlier_lazy = pl_says(gone = 1L, not_before = one), both_full = pl_says(gone = 1L))
+  # A version that was looked at speaks for itself, and when it has all the rows
+  # of the one it was made of, for that one too. One that is not there in the
+  # other run is as much, or as little, known as the ones that are.
+  sorted <- c(read("d"), "d <- dplyr::arrange(d, id)")
+  pl_expect_ways(sorted, sorted, list(a.csv = holds), files_after = files, keys = list(d = "id"),
+                 label = "it holds no longer", both_lazy = pl_says(new = one), later_lazy = pl_says(new = one),
+                 earlier_lazy = pl_says(new = two), both_full = pl_says(new = two))
+  pl_expect_ways(sorted, sorted, files, files_after = list(a.csv = holds), keys = list(d = "id"),
+                 label = "it holds now", both_lazy = pl_says(gone = 1L), later_lazy = pl_says(gone = 2L),
+                 earlier_lazy = pl_says(gone = 1L), both_full = pl_says(gone = 2L))
+  more <- c(read("d"), "d <- dplyr::filter(d, v < 7)")
+  pl_expect_ways(read("d"), more, files, keys = list(d = "id"), label = "a version more",
+                 later_lazy = pl_says(open = 1L), earlier_lazy = pl_says(not_before = two))
+  pl_expect_ways(more, read("d"), files, keys = list(d = "id"), label = "a version less",
+                 later_lazy = pl_says(open = 2L), earlier_lazy = pl_says(not_before = one))
+  pl_expect_ways(c(read("d"), "d <- dplyr::select(d, -id)"), more, files, keys = list(d = "id"),
+                 label = "a version without the column", both_lazy = pl_says(gone = 1L),
+                 later_lazy = pl_says(gone = 1L, open = 1L), earlier_lazy = pl_says(gone = 1L, not_before = two),
+                 both_full = pl_says(gone = 1L))
+  # Nor is it known of one that a step has made which was added, when the table
+  # of that name was not looked at before.
+  pl_expect_ways(read("d"), c(read("d"), "d <- dplyr::bind_rows(d, d[1, ])"), list(a.csv = holds), keys = list(d = "id"),
+                 label = "a version that a step made", both_lazy = pl_says(not_before = one),
+                 later_lazy = pl_says(new = one), earlier_lazy = pl_says(not_before = one),
+                 both_full = pl_says(new = one))
+  # Whatever lies between it and the one it was made from.
+  by_way <- c(read("d"), "e <- dplyr::select(d, -v)", "d <- dplyr::arrange(e, id)")
+  pl_expect_ways(read("d"), by_way, files, keys = list(d = "id"), label = "a version more, by way of another table",
+                 both_lazy = pl_says(not_before = one), earlier_lazy = pl_says(not_before = two))
+  # One table can go by two names, each with a key of its own.
+  named <- function(by) c(read("a"), sprintf("a <- dplyr::arrange(a, %s)", by), "b <- a")
+  pl_expect_ways(named("id"), named("v"), list(a.csv = repeats), keys = list(a = "id", b = "v"),
+                 files_after = list(a.csv = c("id,v,txt", "1,5,a", "3,5,b", "2,7,c")), label = "two keys",
+                 both_lazy = pl_says(not_before = one, open = 1L), later_lazy = pl_says(new = one, open = 2L),
+                 earlier_lazy = pl_says(not_before = one, gone = 1L), both_full = pl_says(new = one, gone = 2L))
+  # That the one was not looked at says nothing of the other.
+  pl_expect_ways(named("id"), named("id"), list(a.csv = holds), keys = list(a = "id", b = "v"),
+                 files_after = files, label = "one of two keys", both_lazy = pl_says(new = one),
+                 later_lazy = pl_says(new = one), earlier_lazy = pl_says(new = two), both_full = pl_says(new = two))
+})
+
+test_that("what was found of one step is not said of another one too", {
+  skip_if_not_installed("readr")
+  read <- function(name, from) {
+    sprintf("%s <- readr::read_csv('%s.csv', col_types = 'dc', lazy = LAZY)", name, from)
+  }
+  part <- function(name, from) {
+    sprintf("%s <- dplyr::mutate(dplyr::filter(%s, grp == 'g1'), w = id * 2)", name, from)
+  }
+  group <- function(n) c("id,grp", paste(seq_len(n), rep(c("g1", "g2"), c(3L, n - 3L)), sep = ","))
+  files <- list(a.csv = group(9L), b.csv = group(10L))
+  most <- pl_says(new = "filter_most")
+  # Each table was made of the other one, and `y` is now made of its own by the
+  # call that made `x`.
+  own <- c(read("x", "a"), read("y", "b"), part("x", "x"), part("y", "y"))
+  crossed <- c(read("y", "a"), read("x", "b"), part("x", "y"), part("y", "x"))
+  pl_ways("each made of the other", crossed, own, files, most)
+  pl_ways("one made of the other", crossed[1:3], own, files, most)
+  # A step that got another name is what it was, and a second one is not.
+  one <- c(read("a", "a"), part("x", "a"))
+  pl_ways("another name", one, c(read("a", "a"), part("y", "a")), files)
+  pl_ways("one more, of the same table", one, c(one, part("y", "a")), files, most)
+})
+
+test_that("names that move on by one file do not hide a problem", {
+  skip_if_not_installed("readr")
+  read <- function(name, file) {
+    sprintf("%s <- readr::read_csv('%s.csv', col_types = 'dc', lazy = LAZY)", name, file)
+  }
+  use <- function(name) sprintf("s_%1$s <- dplyr::arrange(%1$s, txt)", name)
+  # The tables `names`, each of one of the files `of`.
+  tables <- function(names, of) c(read(names, of), use(names))
+  months <- c("jan", "feb", "mar", "apr")
+  # Which months have a missing value spelled out.
+  year <- function(bad) {
+    stats::setNames(lapply(months %in% bad, function(is) pl_rows(c("a", if (is) "n/a" else "b"))),
+                    paste0(months, ".csv"))
+  }
+  word <- pl_says(new = "na_words")
+  gone <- pl_says(gone = 1L)
+  for (names in list(c("prev", "cur"), c("m1", "m2", "m3"))) {
+    n <- length(names)
+    first <- tables(names, months[seq_len(n)])
+    then <- tables(names, months[seq_len(n) + 1L])
+    last <- months[[n + 1L]]
+    move <- function(label, bad, says = pl_says()) {
+      pl_ways(paste(n, "months,", label), first, then, year(bad), says)
+    }
+    # One finding less than it has now, and by its name the last file has it.
+    move("since the second", months[-1L], word)
+    move("up to the last but one", months[seq_len(n)], gone)
+    move("in all", months)
+    move("in the second", "feb")
+    move("in the last", last, word)
+    move("in the first", "jan", gone)
+  }
+  # The names are swapped, or one of them goes to the file of the other.
+  before <- tables(c("x", "y"), c("feb", "jan"))
+  for (now in list(tables(c("x", "y"), c("jan", "feb")), tables(c("x", "z"), c("jan", "feb")))) {
+    pl_ways("one of two, as before", before, now, year("feb"))
+    pl_ways("both, as before", before, now, year(c("jan", "feb")))
+    pl_ways("both now", before, now, year("feb"), word, files_after = year(c("jan", "feb")))
+    pl_ways("both before", before, now, year(c("jan", "feb")), gone, files_after = year("feb"))
+  }
+  # Of two columns, the file that has the name now has a problem in one.
+  two <- function(name, file) {
+    c(sprintf("%s <- readr::read_csv('%s.csv', col_types = 'dcc', lazy = LAZY)", name, file),
+      sprintf("s_%1$s <- dplyr::arrange(%1$s, txt, note)", name))
+  }
+  pl_ways("two columns", two("cur", "jan"), c(two("prev", "jan"), two("cur", "feb")),
+          list(jan.csv = c("id,txt,note", "1,a,c", "2,n/a,n/a"),
+               feb.csv = c("id,txt,note", "1,a,c", "2,n/a,d")), word)
+  # Where a path was not read, a table by another name can be the one that had the
+  # name before, and is not known to be new.
+  top <- "cfg <- readr::read_csv('cfg.csv', col_types = 'c', lazy = LAZY)"
+  files <- c(list(cfg.csv = c("path", names(year("feb")))), year(c("feb", "mar")))
+  either <- pl_says(not_before = "na_words", open = 1L)
+  for (lazy in c("LAZY", "FALSE")) {
+    turn <- function(name, from) {
+      c(sprintf("%s <- readr::read_csv(cfg$path[%d], col_types = 'dc', lazy = %s)", name, from,
+                lazy),
+        use(name))
+    }
+    pl_ways(paste("a name that goes to a path not read", lazy),
+            c(top, turn("old", 3), turn("cur", 2)), c(top, turn("prev", 2), turn("cur", 3)), files,
+            lazy = either, later = either, earlier = either)
+  }
+})
+
+test_that("a name that went on to another file does not say which one it had", {
+  skip_if_not_installed("readr")
+  months <- c("jan", "feb", "mar")
+  # Which months have a missing value spelled out.
+  year <- function(bad) {
+    c(list(cfg.csv = c("path", paste0(months, ".csv"))),
+      stats::setNames(lapply(months %in% bad, function(is) pl_rows(c("a", if (is) "n/a" else "b"))),
+                      paste0(months, ".csv")))
+  }
+  read <- function(name, path) {
+    c(sprintf("%s <- readr::read_csv(%s, col_types = 'ddc', lazy = LAZY)", name, path),
+      sprintf("s_%1$s <- dplyr::arrange(%1$s, txt)", name))
+  }
+  top <- c("cfg <- readr::read_csv('cfg.csv', col_types = 'c', lazy = LAZY)",
+           "load <- function(p) {",
+           "  x <- readr::read_csv(p, col_types = 'ddc', lazy = LAZY)",
+           "  dplyr::arrange(x, txt)",
+           "}")
+  # The path of month `k`: written out, or one of those in the file of paths.
+  written <- function(name, k) read(name, sprintf("'%s.csv'", months[[k]]))
+  given <- function(name, k) read(name, sprintf("cfg$path[%d]", k))
+  by_function <- function(name, k) sprintf("%s <- load(cfg$path[%d])", name, k)
+  by_variable <- function(name, k) c(sprintf("f <- cfg$path[%d]", k), read(name, "f"))
+  word <- pl_says(new = "na_words")
+  known <- pl_says()
+  unsure <- pl_says(not_before = "na_words", open = 1L)
+  # `cur` was the first month, and is the second one now that the first is `prev`.
+  before <- function(how) c(top, how("cur", 1))
+  after <- function(how, last = how) c(top, how("prev", 1), last("cur", 2))
+  cases <- list(
+    "written out since" = list(before(given), after(written), later = known, earlier = unsure),
+    "no longer written out" = list(before(written), after(given), later = unsure, earlier = known),
+    "one written out since" = list(before(given), after(written, given),
+                                   later = known, earlier = unsure),
+    "in the call" = list(before(given), after(given), later = unsure, earlier = unsure),
+    "in a variable" = list(before(by_variable), after(by_variable), later = unsure,
+                           earlier = unsure)
+  )
+  for (case in names(cases)) {
+    this <- cases[[case]]
+    # The first month has it, and had it before.
+    pl_ways(case, this[[1L]], this[[2L]], year("jan"), known, lazy = unsure,
+            later = this$later, earlier = this$earlier)
+    pl_ways(paste(case, "in both"), this[[1L]], this[[2L]], year(c("jan", "feb")), word)
+    pl_ways(paste(case, "in the second"), this[[1L]], this[[2L]], year("feb"), word)
+  }
+  # In a function every table is read by one call, and the statement tells them apart.
+  unknown <- function(label, first, then, bad) {
+    pl_ways(label, c(top, first), c(top, then), year(bad), lazy = unsure, later = unsure,
+            earlier = unsure)
+  }
+  unknown("in a function", by_function("cur", 1),
+          c(by_function("prev", 1), by_function("cur", 2)), "jan")
+  both <- list(c(top, by_function("prev", 1), by_function("cur", 2)),
+               c(top, by_function("prev", 2), by_function("cur", 3)))
+  pl_ways("both names", both[[1L]], both[[2L]], year("feb"), lazy = unsure, later = unsure,
+          earlier = unsure)
+  pl_ways("both names, the first two", both[[1L]], both[[2L]], year(c("jan", "feb")),
+          pl_says(gone = 1L), lazy = pl_says(open = 1L),
+          later = pl_says(not_before = "na_words", open = 2L),
+          earlier = pl_says(not_before = "na_words", open = 2L))
+  for (how in list(given, by_function, by_variable)) {
+    unknown("one name goes on, the other goes", c(how("prev", 1), how("cur", 2)),
+            c(how("prev", 2), how("d", 1)), c("jan", "feb"))
+    unknown("swapped", c(how("x", 2), how("y", 1)), c(how("x", 1), how("y", 2)), "feb")
+  }
+  again <- pl_says(not_before = "na_words")
+  either <- pl_says(not_before = c("na_words", "na_words"), open = 1L)
+  pl_ways("in a function, all of them", c(top, by_function("cur", 1)),
+          c(top, by_function("prev", 1), by_function("cur", 2)), year(c("jan", "feb")), word,
+          lazy = again, later = either, earlier = either)
+  # Files that are known tell which is which, whatever the tables are called.
+  loaded <- function(name, k) sprintf("%s <- load('%s.csv')", name, months[[k]])
+  pl_ways("swapped, both now", c(top, loaded("x", 2), loaded("y", 1)),
+          c(top, loaded("x", 1), loaded("y", 2)), year("feb"), word,
+          files_after = year(c("jan", "feb")))
+  pl_ways("swapped, both before", c(top, loaded("x", 2), loaded("y", 1)),
+          c(top, loaded("x", 1), loaded("y", 2)), year(c("jan", "feb")), pl_says(gone = 1L),
+          files_after = year("feb"))
+  # What the script says of how a file is read is no part of which one it is.
+  told <- c("lazily <- LAZY",
+            "load <- function(p, lazy) {",
+            "  x <- readr::read_csv(p, col_types = 'ddc', lazy = lazy)",
+            "  dplyr::arrange(x, txt)",
+            "}")
+  by_switch <- function(name, k) sprintf("%s <- load(cfg$path[%d], lazy = lazily)", name, k)
+  unknown("lazily or not", c(told, by_switch("prev", 1), by_switch("cur", 2)),
+          c(told, by_switch("prev", 2), by_switch("cur", 3)), "feb")
+  # A name that has gone from one known file to another says nothing of the next one.
+  both <- list(c(top, loaded("prev", 1), by_function("cur", 2)),
+               c(top, loaded("prev", 2), by_function("cur", 3)))
+  pl_ways("one by its file", both[[1L]], both[[2L]], year("feb"), lazy = unsure, earlier = unsure)
+  pl_ways("one by its file (back)", both[[2L]], both[[1L]], year("feb"), lazy = unsure,
+          later = unsure)
+  # Nor does it stand in the way of a table that another function reads.
+  one <- c(top, loaded("old", 1))
+  other <- c(top, loaded("old", 2), given("d", 1))
+  pl_ways("a name that has another file", one, other, year("jan"), lazy = unsure, later = unsure)
+  pl_ways("a name that had another file", other, one, year("jan"), lazy = unsure,
+          earlier = unsure)
+  # A table can get another name and be read by another function at once, by the same path.
+  for (how in list(given, by_variable)) {
+    unknown("another name and function", by_function("cur", 1), how("raw", 1), "jan")
+    unknown("and another table has the name", by_function("cur", 1),
+            c(how("raw", 1), by_function("cur", 2)), "jan")
+  }
+  # Where two tables are read by one statement, one of them can be left as it was.
+  both <- c(top[[1L]], "f <- cfg$path[1]", pl_reads("a", "f"), pl_reads("b", "f"))
+  pl_ways("two tables of one path", both,
+          sub("(b <- .*)", "\\1 |> dplyr::mutate(w = 1)", both), year("jan"),
+          later = pl_says(open = 2L), earlier = pl_says(not_before = c("na_words", "na_words")))
+  # The table that has the name is asked before the one that is made by the same call.
+  for (how in list(given, by_variable)) {
+    other_way <- c(how("d", 2), by_function("cur", 1))
+    pl_ways("another table is read by the function", c(top, by_function("d", 2)),
+            c(top, other_way), year("feb"))
+    pl_ways("another table, and both", c(top, by_function("d", 2)), c(top, other_way),
+            year(c("jan", "feb")), word)
+  }
+  # The table that has the name now may be one that the other run did not look at.
+  in_memory <- function(path) {
+    sprintf("readr::read_delim(%s, ',', col_types = 'ddc', lazy = FALSE)", path)
+  }
+  two <- function(x, y) {
+    c(top[[1L]], sprintf("%s <- %s", x, in_memory("cfg$path[2]")), pl_reads(y, "cfg$path[3]"))
+  }
+  pl_ways("one of the two was not looked at", two("nxt", "old"), two("cur", "nxt"),
+          year(c("feb", "mar")), lazy = unsure, earlier = again,
+          later = pl_says(not_before = "na_words", open = 2L))
+  # Two paths that were not read are not one file, and the name goes before the call.
+  functions <- c(top, "load_all <- function(p) {", sprintf("  x <- %s", in_memory("p")),
+                 "  dplyr::arrange(x, txt)", "}")
+  pl_ways("the tables change their functions",
+          c(functions, "old <- load_all(cfg$path[1])", pl_reads("cur", "cfg$path[2]")),
+          c(functions, "old <- load(cfg$path[1])", "cur <- load_all(cfg$path[2])"), year("jan"))
+  # So it does when a table is added, whatever the others have.
+  one_more <- c(by_function("a", 1), by_function("b", 2))
+  pl_ways("one more", c(top, by_function("a", 1)), c(top, one_more), year("jan"),
+          pl_says(new = "na_words", gone = 1L), files_after = year("feb"))
+  pl_ways("one more, all of them", c(top, by_function("a", 1)), c(top, one_more),
+          year(c("jan", "feb")), word)
+  # But what is read by the same call once more can be the same file, and is when the
+  # paths of both are known.
+  pl_ways("once more", c(top, by_function("d", 1)),
+          c(top, by_function("d", 1), "d <- load(cfg$path[1]) |> dplyr::mutate(w = 1)"),
+          year("jan"), lazy = again, later = again)
+})
+
+test_that("a file whose path was not read is known by the statement, and by what else was read", {
+  skip_if_not_installed("readr")
+  paths <- c("jan.csv", "feb.csv", "mar.csv", "apr.csv", "may.csv")
+  reader <- function(name, call) {
+    c(paste(name, "<- function(p, lazy = LAZY) {"),
+      sprintf("  x <- readr::%s, col_types = 'ddc', lazy = lazy)", call),
+      "  dplyr::arrange(x, txt)", "}")
+  }
+  top <- c("cfg <- readr::read_csv('cfg.csv', col_types = 'c', lazy = LAZY)",
+           "paths <- readr::read_lines('cfg.txt', lazy = LAZY)", "lazily <- LAZY",
+           reader("load", "read_csv(p"), reader("load2", "read_delim(p, delim = ','"))
+  # The files, of which those of the months `bad` have a missing value spelled out.
+  files <- function(bad) {
+    is <- substr(paths, 1, 3) %in% bad
+    c(list(cfg.csv = c("path", paths), cfg.txt = paths),
+      stats::setNames(lapply(is, function(is) pl_rows(c("a", if (is) "n/a" else "b"))), paths))
+  }
+  ways <- function(label, before, after, bad, ...) {
+    pl_ways(label, c(top, before), c(top, after), files(bad), ...)
+  }
+  # Compares the scripts in this order and in the other one. `unsure` is how often it is
+  # not known when one of the runs did not read the paths.
+  both <- function(label, one, two, bad, new = character(), gone = character(), unsure = 0L) {
+    compare <- function(label, before, after, new, gone) {
+      full <- pl_says(new = new, gone = length(gone))
+      other <- if (unsure) pl_says(not_before = rep("na_words", unsure), open = unsure) else full
+      ways(label, before, after, bad, full, other, other, other)
+    }
+    compare(label, one, two, new, gone)
+    compare(paste(label, "(back)"), two, one, gone, new)
+  }
+  known <- function(name, k) sprintf("%s <- load('%s')", name, paths[[k]])
+  given <- function(name, k, by = "load") sprintf("%s <- %s(cfg$path[%s])", name, by, k)
+  # Both functions read other files too, whose paths are not known either.
+  rest <- c(given("z", 4), given("y", 5, "load2"))
+  # The turns of a loop are known by the files, whatever reads them.
+  loop <- function(name, by = "load") sprintf("for (p in cfg$path[1:2]) %s <- %s(p)", name, by)
+  for (bad in list("jan", c("jan", "feb"))) {
+    both("another function in a loop", c(rest, loop("cur")), c(rest, loop("cur", "load2")), bad)
+    both("another name and function in a loop", c(rest, loop("cur")), c(rest, loop("raw", "load2")),
+         bad)
+  }
+  # Where these are not known either, a turn can be any table that the other run has
+  # by a name, or in a loop, of its own.
+  by_index <- function(name, by = "load", k = "1:2") {
+    sprintf("for (i in %s) %s <- %s(cfg$path[i])", k, name, by)
+  }
+  both("by index, another function", c(rest, by_index("cur")), c(rest, by_index("cur", "load2")),
+       "jan", unsure = 1L)
+  both("by index, another name and function", c(rest, by_index("cur")),
+       c(rest, by_index("raw", "load2")), "feb", unsure = 1L)
+  both("by index, and one by itself", c(rest, by_index("cur")), c(rest, given("raw", 2, "load2")),
+       "feb", unsure = 1L)
+  both("another name and function", c(rest, given("cur", 1)), c(rest, given("raw", 1, "load2")),
+       "jan", unsure = 1L)
+  both("and another table has the name", c(rest, given("cur", 1)),
+       c(rest, "k <- 1", "f <- cfg$path[k]", "raw <- load2(f)", given("cur", 2)), "jan",
+       unsure = 1L)
+  # The turns of two loops are counted one by one, and a loop that has a file which the
+  # other run has read by itself can be known to have it.
+  both("two loops, the first goes", c(by_index("a"), by_index("b", k = "3:4")),
+       by_index("b", k = "3:4"), "apr")
+  both("a table, and a loop next to it", known("d", 1), c(known("x", 1), by_index("d", k = "2:1")),
+       "jan", new = "na_words")
+  # What is read into a list has no table's name. The paths are always known then.
+  unsure <- pl_says(not_before = "na_words", open = 1L)
+  listed <- c(rest, "all <- lapply(cfg$path[1:2], load)")
+  turns <- c(rest, by_index("cur", "load2"))
+  ways("a list, and a loop by index", listed, turns, "jan", lazy = unsure, later = unsure)
+  ways("a loop by index, and a list", turns, listed, "jan", lazy = unsure, earlier = unsure)
+  # One file that was read in two ways.
+  two_ways <- function(names) {
+    sprintf("%s <- readr::read_csv('jan.csv', col_types = '%s')", names, c("ddc", "dd_"))
+  }
+  both("read in two ways", two_ways(c("a", "b")), rev(two_ways(c("c", "d"))), "jan")
+  # Two tables of one name are of two files.
+  twice <- c(given("x", 1), given("x", 2))
+  ways("one name twice", twice, twice, "jan", pl_says(new = "na_words", gone = 1L), lazy = unsure,
+       files_after = files("feb"))
+  # A known file that the run which did not read its own path has read into another
+  # table is not that one.
+  both("the name goes to the file of another", c(known("x", 3), given("cur", 2)),
+       known("cur", 3), "mar")
+  stays <- paste(known("x", 3), "|> dplyr::mutate(w = 1)")
+  one <- c(stays, given("cur", 2))
+  two <- c(stays, known("cur", 3))
+  other <- pl_says(new = "na_words", gone = 1L)
+  ways("and that one stays", one, two, c("feb", "mar"), other,
+       earlier = pl_says(not_before = "na_words", gone = 1L))
+  ways("and that one stays (back)", two, one, c("feb", "mar"), other,
+       later = pl_says(new = "na_words", open = 1L))
+  # What a step makes of a table goes by the table.
+  ratio <- function(name, k) {
+    c(given(name, k), sprintf("%1$s <- dplyr::mutate(%1$s, r = 1 / v)", name))
+  }
+  zeros <- replace(files(character()), c("jan.csv", "feb.csv"), list(pl_rows(c("a", "b"), v = 0:1)))
+  unsure <- pl_says(not_before = "infinite", open = 1L)
+  pl_ways("what a step makes of it", c(top, ratio("prev", 1), ratio("cur", 2)),
+          c(top, ratio("prev", 2), ratio("d", 1)), zeros, lazy = unsure, later = unsure,
+          earlier = unsure)
+  # The statement says which one it is, with those that gave its variables their value.
+  text <- list(
+    in_the_call = function(name, k) sprintf("%s <- load(paths[%d])", name, k),
+    by_a_switch = function(name, k) sprintf("%s <- load(paths[%d], lazy = lazily)", name, k),
+    in_a_variable = function(name, k) {
+      c(sprintf("f <- paths[%d]", k), sprintf("%s <- load(f)", name))
+    },
+    in_two = function(name, k) {
+      c(sprintf("k <- %d", k), "f <- paths[k]", sprintf("%s <- load(f)", name))
+    },
+    with_equals = function(name, k) c(sprintf("f = paths[%d]", k), sprintf("%s = load(f)", name))
+  )
+  for (way in names(text)) {
+    from <- text[[way]]
+    by_other <- function(name, k) sub("load", "load2", from(name, k), fixed = TRUE)
+    others <- c(from("z", 4), by_other("y", 5))
+    both(paste("one more", way), from("a", 1), c(from("a", 1), from("b", 5)), "may",
+         new = "na_words")
+    both(paste("moved on", way), c(from("prev", 1), from("cur", 2)),
+         c(from("prev", 2), from("cur", 3)), "feb", unsure = 1L)
+    both(paste("another name and function", way), c(others, from("cur", 1)),
+         c(others, by_other("raw", 1)), "jan", unsure = 1L)
+    # One of the three has to be new, and it is the one that another statement reads.
+    ways(paste("one renamed, and one more", way), c(from("a", 1), from("b", 1)),
+         c(from("a", 1), from("c", 1), from("d", 2)), c("jan", "feb"), pl_says(new = "na_words"),
+         lazy = pl_says(not_before = c("na_words", "na_words"), open = 1L),
+         later = pl_says(new = "na_words", not_before = "na_words", open = 1L),
+         earlier = pl_says(not_before = c("na_words", "na_words"), open = 1L))
+  }
+})
+
+test_that("a step on the way to a table goes by the table where one run has no such step", {
+  skip_if_not_installed("readr")
+  rows <- function(w) c("id,v,w", "1,5,2", paste0("2,6,", w), "3,8,4")
+  files <- list(cfg.csv = c("path", "a.csv"), a.csv = rows(0))
+  mended <- replace(files, "a.csv", list(rows(3)))
+  read <- "readr::read_csv(%s, col_types = 'ddd', lazy = LAZY)"
+  cfg <- "cfg <- readr::read_csv('cfg.csv', col_types = 'c', lazy = LAZY)"
+  for (path in c("'a.csv'", "cfg$path[1]")) {
+    # The problem comes in at a step inside of the function, or at the last one.
+    inside <- c(cfg, "load <- function(p) {", paste("  x <-", sprintf(read, "p")),
+                "  dplyr::mutate(dplyr::mutate(x, r = v / w), z = 1)", "}",
+                sprintf("cur <- load(%s)", path))
+    apart <- c(cfg, paste("cur <-", sprintf(read, path), "|> dplyr::filter(id > 1)"),
+               "cur <- dplyr::mutate(cur, r = v / w)")
+    pl_ways(paste("no function now", path), inside, apart, files)
+    pl_ways(paste("a function now", path), apart, inside, files)
+    gone <- pl_says(gone = 1L)
+    pl_ways(paste("no function now, and mended", path), inside, apart, files, gone,
+            files_after = mended)
+    pl_ways(paste("a function now, and mended", path), apart, inside, files, gone,
+            files_after = mended)
+    new <- pl_says(new = "infinite")
+    pl_ways(paste("no function now, and worse", path), inside, apart, mended, new,
+            files_after = files)
+    pl_ways(paste("a function now, and worse", path), apart, inside, mended, new,
+            files_after = files)
+  }
+})
+
+test_that("a name that goes to another step does not hide a problem", {
+  skip_if_not_installed("readr")
+  files <- list(a.csv = pl_rows(c("a", "c", "b")),
+                b.csv = pl_rows(c("a", "n/a", "b"), id = 4:6))
+  word <- "na_words"
+  new <- pl_says(new = word)
+  gone <- pl_says(gone = 1L)
+  unsure <- pl_says(not_before = word)
+  lost <- pl_says(open = 1L)
+  put <- function(name, letter) {
+    sprintf("%s <- dplyr::mutate(d, txt = sub('%s', 'n/a', txt))", name, letter)
+  }
+  one <- c(pl_reads("d", "'a.csv'"), put("k", "a"))
+  moved <- c(pl_reads("d", "'a.csv'"), put("m", "a"), put("k", "c"))
+  pl_ways("another step has the name", one, moved, files, new, unsure, unsure, unsure)
+  pl_ways("another step had the name", moved, one, files, gone, lost, lost, lost)
+  pl_ways("names that move on by one step", c(one, put("l", "c")), moved, files)
+  part <- pl_says(not_before = word, gone = 1L)
+  pl_ways("and one that is gone", c(one, put("z", "b")), moved, files,
+          pl_says(new = word, gone = 1L), lazy = pl_says(not_before = word, open = 1L),
+          later = part, earlier = part)
+  # What the other run met with again further down can have the name too.
+  sorted <- function(name, from) sprintf("%s <- dplyr::arrange(%s, txt)", name, from)
+  files$a.csv <- pl_rows(c("a", "n/a", "b"))
+  before <- c(pl_reads("d", "'a.csv'"), sorted("k", "d"))
+  now <- c(pl_reads("d2", "'a.csv'"), pl_reads("k", "'b.csv'"), sorted("k", "k"))
+  expect_identical(pl_in_full(before, now, files), new)
+  expect_identical(pl_in_full(now, before, files), gone)
+})
+
+test_that("a loop over files and a statement for each of them are set against each other", {
+  skip_if_not_installed("readr")
+  new <- pl_says(new = "na_words")
+  gone <- pl_says(gone = 1L)
+  # Files with a missing value spelled out, but for those that are clean.
+  months <- function(...) {
+    names <- c("jan", "feb", "mar")
+    bad <- names %in% c(...)
+    stats::setNames(Map(function(word, from) pl_rows(c("a", word, "b"), id = from + 1:3),
+                        ifelse(bad, "n/a", "c"), c(0, 3, 6)), paste0(names, ".csv"))
+  }
+  sorted <- function(name) sprintf("%1$s <- dplyr::arrange(%1$s, txt)", name)
+  one <- function(name, month) c(pl_reads(name, sprintf("'%s.csv'", month)), sorted(name))
+  loop <- function(...) {
+    files <- toString(sprintf("'%s.csv'", c(...)))
+    c(sprintf("for (p in c(%s)) {", files), pl_reads("d", "p"), sorted("d"), "}")
+  }
+  # The name of the table in the loop is that of another file now.
+  apart <- c(one("x", "feb"), one("d", "mar"))
+  pl_ways("a loop before", loop("jan", "feb"), apart, months("feb", "mar"), new)
+  pl_ways("a loop now", apart, loop("jan", "feb"), months("feb", "mar"), gone)
+  more <- c(one("y", "jan"), loop("feb", "mar"))
+  pl_ways("one before, and a loop now", one("d", "jan"), more, months("jan", "mar"), new)
+  pl_ways("a loop before, and one now", more, one("d", "jan"), months("jan", "mar"), gone)
+  # Some steps of the loop make a table that the audit knows of nothing further up.
+  fewer <- loop("feb", "jan")
+  more <- append(fewer, c("d <- d[!is.na(d$v), ]", "d <- dplyr::mutate(d, w = v * 2)"), 3L)
+  pl_ways("steps that were taken out of a loop", more, fewer, months("jan"))
+  pl_ways("steps that were put into a loop", fewer, more, months("jan"))
+  by_id <- function(name, month) sub("txt)", "txt, id)", one(name, month), fixed = TRUE)
+  pl_ways("another call now", loop("jan", "feb"), c(by_id("x", "feb"), by_id("d", "mar")),
+          months("feb", "mar"), new)
+  # The same steps in a function that is called for each file.
+  load <- c("load <- function(p) {", pl_reads("d", "p"), "dplyr::arrange(d, txt)", "}")
+  call <- function(name, month) sprintf("%s <- load('%s.csv')", name, month)
+  once <- c(load, call("cur", "jan"))
+  twice <- c(load, call("prev", "jan"), call("cur", "feb"))
+  pl_ways("once, then for two", once, twice, months("jan", "feb"), new)
+  pl_ways("for two, then once", twice, once, months("jan", "feb"), gone)
+  pl_ways("another file by the name", once, c(load, call("cur", "feb")), months("jan", "feb"))
+  given <- function(name) {
+    c(pl_reads("jan"), pl_reads("feb"), pl_reads("mar"),
+      "none <- function(x) {", "y <- dplyr::filter(x, v > 9)", "dplyr::arrange(y, id)", "}",
+      "a <- none(jan)", sprintf("b <- none(%s)", name))
+  }
+  pl_ways("given another table", given("feb"), given("mar"), months())
+  # The filter was done with one file twice, and is done with each of two now.
+  untold <- function(name) {
+    c(pl_reads("jan"), pl_reads("feb"),
+      "none <- function(x) {", "y <- dplyr::filter(x, v > 9)", "y[!is.na(y$v), ]", "}",
+      sprintf("a <- none(%s)", name), "b <- none(feb)")
+  }
+  other <- pl_says(new = "empty_result", gone = 1L)
+  pl_ways("given one more table", untold("feb"), untold("jan"), months(), other)
+  # A turn whose file is not known is not known to be that of another table.
+  top <- c("cfg <- readr::read_csv('cfg.csv', col_types = 'c', lazy = LAZY)",
+           "few <- function(p) {", pl_reads("d", "p"), "dplyr::filter(d, v < 9)", "}")
+  files <- c(list(cfg.csv = c("path", "jan.csv", "feb.csv", "mar.csv")), months())
+  files$feb.csv <- pl_rows(c("a", "c", "b"), v = 11:13)
+  each <- c(top, sprintf("%s <- few(cfg$path[%d])", c("x", "y", "z"), 1:3))
+  one_name <- c(top, sprintf("d <- few(cfg$path[%d])", 1:3))
+  unsure <- pl_says(not_before = c("empty_result", "filter_none", "filter_none"), open = 1L)
+  pl_ways("one name now", each, one_name, files, lazy = unsure, later = unsure, earlier = unsure)
+  pl_ways("one name before", one_name, each, files, lazy = unsure, later = unsure,
+          earlier = unsure)
+  # It may be the one that `x` was read from, or another one, and goes by its name.
+  none <- function(name, path, first = "arrange(%s, v)") {
+    c(pl_reads(name, path), sprintf(paste0("%s <- dplyr::", first), name, name),
+      sprintf("%1$s <- dplyr::filter(%1$s, v > 9)", name))
+  }
+  alone <- c(top[[1L]], none("d", "'jan.csv'"))
+  for (first in c("arrange(%s, v)", "mutate(%s, w = v * 2)")) {
+    and_all <- c(top[[1L]], none("x", "'jan.csv'"), "for (i in 1:2) {",
+                 none("d", "cfg$path[i]", first), "}")
+    for (paths in list(c("jan.csv", "feb.csv"), c("feb.csv", "jan.csv"))) {
+      two <- c(list(cfg.csv = c("path", paths)), months())
+      pl_ways("one of them by itself, and all now", alone, and_all, two,
+              pl_says(new = rep("empty_result", 2)))
+      pl_ways("one of them by itself, and all before", and_all, alone, two, pl_says(gone = 2L))
+    }
+  }
+  # Nor is what one of them did known to be new when there is one more of them.
+  turns <- c(top, "for (i in seq_len(nrow(cfg))) d <- few(cfg$path[i])")
+  files$cfg.csv <- c("path", "mar.csv", "feb.csv")
+  longer <- replace(files, "cfg.csv", list(c("path", "jan.csv", "mar.csv", "feb.csv")))
+  unsure <- pl_says(not_before = c("empty_result", "filter_none"), open = 1L)
+  pl_ways("one more file in front", turns, turns, files, pl_says(new = "filter_none"), unsure, unsure,
+          unsure, files_after = longer)
+})
+
+test_that("one problem that was met with in two tables is one", {
+  skip_if_not_installed("readr")
+  bad <- list(a.csv = pl_rows(c("a", "n/a", "b")), b.csv = pl_rows(c("a", "n/a", "b"), id = 4:6),
+              c.csv = pl_rows(c("a", "n/a", "b"), id = 7:9))
+  lines <- c(pl_reads("a"), "a <- dplyr::arrange(a, txt)", "g <- dplyr::group_by(a, id, v)",
+             "h <- dplyr::ungroup(g) |> dplyr::filter(txt != 'zz')")
+  pl_ways("in a table and in what is made of it", lines, lines, bad)
+  # The parts of one table, of which another one has it now.
+  parts <- c(pl_reads("d"), "one <- function(g) dplyr::arrange(dplyr::filter(d, v == g), txt)",
+             "x <- one(1)", "y <- one(2)")
+  part <- function(...) list(d.csv = pl_rows(c(...), v = c(1, 2, 1, 2)))
+  pl_ways("in the other part", parts, parts, part("n/a", "b", "c", "e"),
+          files_after = part("a", "n/a", "c", "e"))
+  pl_ways("in both parts", parts, parts, part("n/a", "n/a", "c", "e"))
+  # Two tables that were stacked, by a call that tells which they are and by one
+  # that does not.
+  stack <- function(call, second = "b") {
+    c(pl_reads("a"), pl_reads("b", sprintf("'%s.csv'", second)),
+      sprintf("s <- dplyr::bind_rows(%s)", call))
+  }
+  told <- function(label, before, after) {
+    pl_ways(label, before, after, bad, later = pl_says(open = 2L),
+            earlier = pl_says(not_before = rep("na_words", 2L)))
+  }
+  told("stacked by name now", stack("list(a, b)"), stack("a, b"))
+  told("stacked from a list now", stack("a, b"), stack("list(a, b)"))
+  told("another one of them", stack("list(a, b)"), stack("a, b", "c"))
+  # A table that is written and read again, and the path of it not on record: `y`
+  # had the problem before too, by way of `x`.
+  skip_if_not_installed("vroom")
+  again <- function(from, to) {
+    read <- function(name, path) {
+      sprintf("%s <- vroom::vroom(%s, col_types = 'ddc', altrep = FALSE)", name, path)
+    }
+    c("cfg <- utils::read.csv('cfg.csv')", read("x", from), sprintf("readr::write_csv(x, %s)", to),
+      read("y", to), "y <- dplyr::arrange(y, txt)")
+  }
+  files <- c(list(cfg.csv = c("path", "a.csv", "tmp.csv")), bad["a.csv"])
+  ways <- list(again("'a.csv'", "'tmp.csv'"), again("cfg$path[1]", "cfg$path[2]"))
+  expect_identical(pl_in_full(ways[[1L]], ways[[2L]], files), pl_says())
+  expect_identical(pl_in_full(ways[[2L]], ways[[1L]], files), pl_says())
+})
+
+test_that("what two runs found is not set against each other over and over", {
+  skip_if_not_installed("readr")
+  asked <- 0L
+  counted <- function(name) {
+    real <- get(name, asNamespace("tidyaudit"))
+    function(...) {
+      asked <<- asked + 1L
+      real(...)
+    }
+  }
+  testthat::local_mocked_bindings(
+    .pl_alike = counted(".pl_alike"), .pl_may_stand_for = counted(".pl_may_stand_for"),
+    .package = "tidyaudit"
+  )
+  expect_few <- function(before, after, files, files_after = files) {
+    earlier <- pl_run_on(files, gsub("LAZY", "FALSE", before))
+    asked <<- 0L
+    audit <- pl_run_on(files_after, gsub("LAZY", "TRUE", after), earlier)
+    expect_length(audit$notes, 0L)
+    expect_lt(asked, 5 * length(audit$nodes))
+  }
+  # Loops over files, some of which have the problem, that come in another order.
+  names <- sprintf("f%02d.csv", 1:16)
+  files <- lapply(1:16, function(i) {
+    pl_rows(c("a", if (i %% 3 == 0 || i == 1) "n/a" else "c"), id = 2 * i + 1:2)
+  })
+  files <- stats::setNames(files, names)
+  loop <- c("for (i in seq_len(nrow(cfg))) {", "d <- utils::read.csv(cfg$path[i])",
+            "d <- dplyr::filter(d, v > 0)", "}")
+  lines <- c("cfg <- readr::read_csv('cfg.csv', col_types = 'c', lazy = LAZY)", rep(loop, 3L))
+  paths <- function(names) c(files, list(cfg.csv = c("path", names)))
+  expect_few(lines, lines, paths(names), paths(rev(names)))
+  # Tables made of one that has it, whose names all move on by one.
+  parts <- function(from) {
+    each <- "t%1$d <- dplyr::arrange(dplyr::filter(d, id > %2$d), txt)"
+    c(pl_reads("d"), sprintf(each, from + 1:20, 1:20))
+  }
+  expect_few(parts(0L), parts(1L), list(d.csv = pl_rows(rep(c("n/a", "b", "c"), 20))))
+})
+
+test_that("two findings of one kind are one only when they say the same", {
+  skip_if_not_installed("readr")
+  read <- function(types) sprintf("d <- readr::read_csv('d.csv', col_types = '%s', lazy = LAZY)", types)
+  rows <- list(d.csv = c("id,day,note", "1,3,a", "1,2,b", "2,1,c", "3,5,d"))
+  kept <- pl_says(new = "distinct_arbitrary")
+  pl_expect_ways(c(read("ddc"), "u <- dplyr::distinct(d, id)"),
+                 c(read("ddc"), "u <- dplyr::distinct(d, id, .keep_all = TRUE)"), rows, kept, kept, kept, kept,
+                 label = "whether the other columns are kept")
+  merged <- c("a <- readr::read_csv('l.csv', col_types = 'cc', lazy = LAZY)", "b <- utils::read.csv('r.csv')",
+              "j <- merge(a, b, by = 'code')")
+  codes <- function(code) list(l.csv = c("code,v", "11,x", "12,y"), r.csv = c("code,w", paste0(code, ",p"), "12,q"))
+  type <- c("join_key_type", "types_guessed")
+  pl_expect_ways(merged, merged, codes("11a"), files_after = codes("11"), label = "the type of a key",
+                 both_lazy = pl_says(new = type), later_lazy = pl_says(new = type, open = 1L),
+                 earlier_lazy = pl_says(new = type), both_full = pl_says(new = type, gone = 1L))
+  amounts <- list(d.csv = c("id,amt", "1,5", "2,n/a", "3,-1", "4,8"))
+  made <- function(f) c(read("dc"), sprintf("d <- dplyr::mutate(d, amt = %s(amt))", f))
+  pl_expect_ways(made("trimws"), made("as.numeric"), amounts, label = "what a change of type did",
+                 both_lazy = pl_says(new = c("type_changed", "warning"), open = 1L),
+                 later_lazy = pl_says(new = c("type_changed", "warning"), open = 1L),
+                 earlier_lazy = pl_says(new = c("coercion_na", "warning")),
+                 both_full = pl_says(new = c("coercion_na", "warning")))
+  # The columns whose types were guessed are known, but for those that lost
+  # their zeros, for which the file is read again.
+  guess <- c("p <- readr::read_csv('cfg.csv', col_types = 'c', lazy = LAZY)$path",
+             "d <- readr::read_csv(p, show_col_types = FALSE)")
+  ids <- function(...) list(cfg.csv = c("path", "m.csv"), m.csv = c(...))
+  number <- ids("id,v", "1,5", "2,6")
+  text <- ids("id,v", "001,5", "002,6")
+  other <- ids("id,zip,v", "1,3,5", "2,4,6")
+  new <- pl_says(new = "types_guessed")
+  open <- pl_says(not_before = "types_guessed")
+  pl_expect_ways(guess, guess, number, label = "a column that was guessed")
+  pl_expect_ways(guess, guess, number, open, new, open, new, files_after = text, label = "one less")
+  pl_expect_ways(guess, guess, other, open, new, open, new, files_after = number, label = "one of two less")
+  pl_expect_ways(guess, guess, number, earlier_lazy = new, both_full = new, files_after = other, label = "one more")
+  # Where the types were declared, none was guessed.
+  declared <- sub("show_col_types = FALSE", "col_types = 'cd'", guess, fixed = TRUE)
+  pl_expect_ways(declared, guess, text, new, new, new, new, label = "none before")
+})
+
+test_that("a finding in a table that was not looked at before the end is asked about up to where it was read", {
+  skip_if_not_installed("readr")
+  steps <- c("d <- readr::read_csv('d.csv', col_types = 'dDc', lazy = LAZY)", "d <- dplyr::group_by(d, id, day)",
+             "d <- dplyr::ungroup(d)", "d <- dplyr::arrange(d, txt)")
+  file <- function(text) list(d.csv = c("id,day,txt", "1,2020-01-02,a", paste0("2,2020-01-03,", text), "3,2020-01-04,c"))
+  new <- pl_says(new = "na_words")
+  pl_expect_ways(steps, steps, file("b"), files_after = file("n/a"), both_lazy = new, later_lazy = new,
+                 earlier_lazy = pl_says(not_before = "na_words"), both_full = new)
+})
+
+test_that("what was found clean in a table goes for one that it has all of", {
+  skip_if_not_installed("readr")
+  read <- c(pl_reads("a"), pl_reads("b"))
+  keys <- list(a = "id", s = "id")
+  words <- "na_words"
+  both <- c("key_invalid", words)
+  says <- function(clean, worse, all, ways) {
+    for (way in names(ways)) {
+      said <- pl_says_above(read, paste("s <-", way), clean, worse, keys)
+      expect_identical(said,
+                       list(known = as.character(ways[[way]]), open = setdiff(all, ways[[way]])),
+                       label = way)
+    }
+  }
+  b <- pl_rows(c("u", "v", "w"), id = 4:6)
+  clean <- list(a.csv = pl_rows(c("x", "y", "z")), b.csv = b)
+  # For each way to make a clean `s`, what that says of `a`.
+  says(clean, list(a.csv = pl_rows(c("x", "n/a", "z"), id = c(1, 2, 2)), b.csv = b), both, list(
+    "dplyr::bind_rows(a, b)" = both, "dplyr::union_all(a, b)" = both, "dplyr::arrange(a, id, txt)" = both,
+    "dplyr::full_join(a, b, by = c('id', 'txt'))" = both, "dplyr::left_join(a, b, by = c('id', 'txt'))" = both,
+    "dplyr::right_join(b, a, by = c('id', 'txt'))" = both, "merge(a, b, by = c('id', 'txt'), all = TRUE)" = both,
+    "dplyr::left_join(b, a, by = c('id', 'txt'))" = NULL, "dplyr::right_join(a, b, by = c('id', 'txt'))" = NULL,
+    "dplyr::inner_join(a, b, by = c('id', 'txt'))" = NULL, "merge(a, b, by = c('id', 'txt'))" = NULL,
+    "dplyr::count(a, txt)" = words, "dplyr::distinct(a, txt)" = words, "dplyr::intersect(a, a)" = NULL
+  ))
+  # Of a row that is there twice these leave one, and with it a key that holds.
+  says(list(a.csv = c(clean$a.csv, "3,3,z"), b.csv = b),
+       list(a.csv = pl_rows(c("x", "n/a", "z", "z"), c(1:3, 3), c(1:3, 3)), b.csv = b),
+       c("duplicate_rows", both), list(
+    "dplyr::union(a, b)" = words, "dplyr::distinct(a)" = words, "dplyr::count(a, id, txt)" = words,
+    "dplyr::count(a, id)" = NULL, "dplyr::distinct(a, id, .keep_all = TRUE)" = NULL,
+    "dplyr::distinct(a, id, txt = tolower(txt))" = NULL
+  ))
+  # It takes two values for these, and nearly all of them for those.
+  pair <- "category_variants"
+  says(clean, list(a.csv = pl_rows(c("Rome", "ROME", "z")), b.csv = b), pair, list(
+    "dplyr::bind_rows(a, b)" = pair, "dplyr::count(a, txt)" = pair,
+    "dplyr::inner_join(a, b, by = c('id', 'txt'))" = NULL
+  ))
+  b <- pl_rows(letters)
+  says(list(a.csv = pl_rows(letters[1:20]), b.csv = b),
+       list(a.csv = pl_rows(c(1:19, "x")), b.csv = b), "text_number", list(
+    "dplyr::bind_rows(a, b)" = NULL, "dplyr::arrange(a, txt)" = "text_number"
+  ))
+})
+
+test_that("a clean table says nothing of what was left out of it, or only looked at", {
+  skip_if_not_installed("readr")
+  read <- c(pl_reads("a"), pl_reads("b"))
+  bad <- c("x", "y", "n/a")
+  unsure <- pl_says(not_before = "na_words")
+  # The row with the word was dropped, for there was one with that `v`.
+  dropped <- "s <- dplyr::distinct(a, v, .keep_all = TRUE) |> dplyr::arrange(txt)"
+  files <- list(a.csv = pl_rows(bad, v = c(1, 2, 2)), b.csv = pl_rows(letters[1:3]))
+  gone <- pl_says(gone = 1L)
+  pl_ways("rows that were dropped", c(read, dropped), read, files, gone,
+          later = pl_says(gone = 1L, open = 1L),
+          earlier = pl_says(not_before = "na_words", gone = 1L))
+  # As many rows as `b` has, and none of them.
+  beside <- "s <- dplyr::filter(a, !id %in% b$id) |> dplyr::arrange(txt)"
+  stacked <- "s <- dplyr::bind_rows(a, b) |> dplyr::arrange(txt)"
+  files <- list(a.csv = pl_rows(letters[1:3]), b.csv = pl_rows(bad, id = 5:7))
+  pl_ways("a table that a filter looked at", c(read, beside), c(read, stacked), files,
+          lazy = unsure, later = pl_says(not_before = "na_words", open = 1L), earlier = unsure)
+  # A step that changes nothing is part of the next one, and nothing is said of
+  # it, whatever there is.
+  skip_if_not_installed("tidyr")
+  read <- pl_reads("a")
+  pipe <- c(read, paste("k <- tidyr::replace_na(a, list(txt = '')) |>",
+                        "dplyr::mutate(txt = toupper(txt))"))
+  pl_ways("a step that is part of another", pipe, pipe, list(a.csv = pl_rows(bad)),
+          later = pl_says(open = 1L), earlier = unsure)
+  pl_ways("and new", pipe, pipe, list(a.csv = pl_rows(letters[1:3])), pl_says(new = "na_words"),
+          earlier = unsure, files_after = list(a.csv = pl_rows(bad)))
+})
+
+test_that("a table that is clean for the rows it has says nothing of the ones it does not", {
+  skip_if_not_installed("readr")
+  read <- "a <- readr::read_csv('a.csv', col_types = 'dcc', lazy = LAZY)"
+  file <- function(...) list(a.csv = c("id,txt,grp", paste(1:4, c(...), c("x", "x", "y", "y"), sep = ",")))
+  files <- file("n/a", "b", "c", "d")
+  # These make as many rows as there were, and not the same ones, or give the
+  # column values of their own.
+  steps <- c(
+    "a row twice" = "dplyr::slice(a, c(2, 2, 3, 4))",
+    "a row twice, by order()" = "a[order(a$id)[c(2, 2, 3, 4)], ]",
+    "a group without rows" = "dplyr::reframe(a, id = id[id > 2], .by = txt)",
+    "a column made by a call" = "dplyr::count(a, dplyr::across(txt, ~ dplyr::na_if(.x, 'n/a')))",
+    "a column under a name that is put in" = "dplyr::distinct(a, !!'txt' := dplyr::na_if(txt, 'n/a'))"
+  )
+  for (name in names(steps)) {
+    pl_unseen(name, c(read, paste("s <-", steps[[name]], "|> dplyr::arrange(txt)")), files)
+  }
+  pl_unseen("a value that is mended in its place", c(read, "a[order(a$id)[1], 'txt'] <- 'b'"), files)
+  for (rows in c("a[c(2, 2, 3, 4), ]", "a[c(2, 2, 3, 4), ][order(a$id), ]")) {
+    pl_unseen(rows, c(read, paste("s <-", rows), "k <- dplyr::count(s, txt)"), files)
+  }
+  # Nor do parts that have as many rows together as the table: one of them can be
+  # there twice, and so can a row.
+  part <- function(name, what) sprintf("%s <- dplyr::arrange(dplyr::filter(a, %s), txt)", name, what)
+  half <- c(part("s", "grp == 'y'"), part("w", "grp == 'y'"))
+  pl_unseen("a part, twice", c(read, half), files)
+  pl_unseen("each part once", c(read, part("s", "grp == 'x' & id > 1"), part("w", "grp == 'y'")), files)
+  pl_unseen("a pair of which each part has one", c(read, part("s", "grp == 'x'"), part("w", "grp == 'y'")),
+            file("Rome", "b", "ROME", "d"), "category_variants")
+})
+
+test_that("a check that saw a part of a column says nothing of all of it", {
+  skip_if_not_installed("readr")
+  opts <- tidyaudit:::.pl_default_opts()
+  few <- list(sample_above = 9L, sample_size = 3L, max_variants = 4L)
+  testthat::local_mocked_bindings(.pl_default_opts = function() utils::modifyList(opts, few),
+                                  .package = "tidyaudit")
+  read <- c(pl_reads("a"), pl_reads("b"))
+  # Of a table with more rows a sample is read: the word is in the one of `a`, and
+  # not in the one of `s`.
+  many <- list(a.csv = pl_rows(c("n/a", "a", "b", sprintf("w%02d", 4:12))))
+  pl_unseen("a sample of the rows", c(read[1], "s <- dplyr::arrange(a, txt)"), many)
+  # Sorted the other way round it is in that one.
+  middle <- list(a.csv = pl_rows(c("n/a", sprintf("a%02d", 1:6), sprintf("w%02d", 1:5))))
+  pl_ways("another sample of the rows", c(read[1], "s <- dplyr::arrange(a, txt)"),
+          c(read[1], "s <- dplyr::arrange(a, dplyr::desc(txt))"), middle,
+          lazy = pl_says(not_before = "na_words"), earlier = pl_says(not_before = "na_words"))
+  # The spellings of too many categories are not compared.
+  stack <- c(read, "s <- dplyr::bind_rows(a, b)")
+  pl_unseen("too many categories", stack,
+            list(a.csv = pl_rows(c("Rome", "ROME", "c")), b.csv = pl_rows(c("d", "e", "f"))),
+            "category_variants")
+  # That a number is too large to be exact is said of a column of whole ones.
+  whole <- gsub("ddc", "dd", stack)
+  pl_unseen("next to fractions", whole, list(a.csv = c("id,v", "1,100000000000000000", "2,5"),
+                                             b.csv = c("id,v", "3,1.5", "4,2.5")), "inexact_number")
+})
+
+test_that("a column of one table is not that of another by the same name", {
+  skip_if_not_installed("readr")
+  read <- c("a <- readr::read_csv('a.csv', col_types = 'ccc', lazy = LAZY)",
+            "b <- readr::read_csv('b.csv', col_types = 'cc', lazy = LAZY)")
+  # `j` has the `txt` of `a`, and the one of `b` is another column of it.
+  lines <- c(read, "j <- dplyr::full_join(a, b, by = c(cust = 'id'), suffix = c('', '.b'))",
+             "j <- dplyr::arrange(j, txt)", "j <- dplyr::select(j, id, txt)")
+  pl_unseen("a column of the first table", lines,
+            list(a.csv = c("id,cust,txt", "1,k7,p", "2,k8,q"), b.csv = c("id,txt", "k7,n/a", "k8,x")), n = 2L)
+  # They are joined by the `id` of `b`, and `j` has the one of `a`.
+  lines <- c(read, "j <- dplyr::right_join(a, b, by = c(cust = 'id'))", "j <- dplyr::arrange(j, id)")
+  pl_unseen("a key that goes by the other name", lines,
+            list(a.csv = c("id,cust,memo", "p1,k7,p", "p2,n/a,q"), b.csv = c("id,txt", "k7,x", "n/a,y")), n = 2L)
+  # The names of the tables take the place of `txt`.
+  lines <- c(sub("ccc", "cc", read), "s <- dplyr::bind_rows(x = a, y = b, .id = 'txt')",
+             "s <- dplyr::arrange(s, id)")
+  names_of <- list(a.csv = c("id,txt", "k1,n/a", "k2,b"), b.csv = c("id,txt", "k3,c", "k4,d"))
+  pl_unseen("the names of the tables", lines, names_of)
+  lines <- c(sub("ccc", "cc", read), "from <- 'txt'",
+             "s <- dplyr::bind_rows(x = dplyr::arrange(a, id), y = dplyr::arrange(b, id), .id = from)")
+  pl_unseen("the names of the tables, by a variable", lines, names_of)
+  lines <- c("s <- c(x = 'a.csv', y = 'b.csv') |>",
+             "  lapply(function(p) dplyr::arrange(readr::read_csv(p, col_types = 'cc', lazy = LAZY), id)) |>",
+             "  dplyr::bind_rows(.id = 'txt')", "k <- dplyr::count(s, txt)")
+  pl_unseen("the names of the files", lines, names_of)
+  # What the key of `j` holds can have come with either table.
+  read <- c("a <- readr::read_csv('a.csv', col_types = 'cd', lazy = LAZY)", read[2])
+  files <- function(cust) {
+    list(a.csv = c("cust,amt", paste(cust, 1:3, sep = ",")), b.csv = c("id,name", "k1,x", "k2,y", "n/a,z"))
+  }
+  made_by <- function(join, ...) {
+    lines <- c(read, paste("j <-", join))
+    pl_ways(join, lines, lines, files(c("k1", "k2", "k3")), pl_says(new = "na_words", gone = 1L), ...,
+            files_after = files(c("k1", "k2", "n/a")))
+  }
+  twice <- c("na_words", "na_words")
+  for (join in c("right_join", "full_join")) {
+    made_by(sprintf("dplyr::%s(a, b, by = c(cust = 'id'))", join), lazy = pl_says(gone = 1L),
+            later = pl_says(gone = 1L, open = 1L), earlier = pl_says(not_before = twice, gone = 1L))
+  }
+  # merge() reads no key that vroom can tell apart by itself.
+  made_by("merge(a, b, by.x = 'cust', by.y = 'id', all = TRUE)", lazy = pl_says(open = 1L),
+          later = pl_says(open = 3L), earlier = pl_says(not_before = twice))
+})
+
+test_that("a step that was given a table which is not on record says nothing of where it comes from", {
+  skip_if_not_installed("readr")
+  read <- c(pl_reads("a"), pl_reads("b"))
+  files <- list(a.csv = pl_rows(c("a", "n/a", "c")), b.csv = pl_rows(c("d", "e", "f"), id = 4:6))
+  words <- "na_words"
+  # Which tables are in a list that is written as a call is not on record.
+  stack <- "s <- dplyr::bind_rows(list(a, b))"
+  pl_ways("a list", read, c(read, stack), files, pl_says(new = words), lazy = pl_says(not_before = words),
+          later = pl_says(new = words, open = 1L), earlier = pl_says(not_before = c(words, words)))
+  pl_unseen("a list, in both", c(read, stack), files)
+  # `s` was made of `a`, and is made of `e` now, which came from `b`.
+  again <- c(read, "e <- dplyr::count(b, id)", "s <- dplyr::arrange(a, id)", "s <- e[order(e$n), ]")
+  pl_unseen("a name that is used again", again, files)
+  # Of rbind() no more than the verb is on record: under another name it can be
+  # another step, and the pair in it another one.
+  read <- c(read, "p <- dplyr::arrange(dplyr::filter(b, id < 5), txt)")
+  files <- list(a.csv = pl_rows(c("x", "y")), b.csv = pl_rows(c("X", "x"), id = 4:5))
+  either <- pl_says(not_before = "category_variants", open = 1L)
+  pl_ways("rbind() under another name", c(read, "e <- rbind(a, p)"), c(read, "k <- rbind(a, p)"), files,
+          lazy = either, later = either, earlier = either)
+})
+
+test_that("a problem may have come from any table further up that a step names", {
+  skip_if_not_installed("readr")
+  # The row with the word was left out, the rest was looked at, and is clean. Then
+  # a statement goes back to the first table, of which it is not on record.
+  read <- c(pl_reads("a"), "b <- dplyr::arrange(dplyr::filter(a, v > 1), txt)")
+  files <- list(a.csv = pl_rows(c("n/a", "p", "q", "r")))
+  clean <- list(a.csv = pl_rows(c("s", "p", "q", "r")))
+  back <- list(
+    "a row in a bind" = "b <- dplyr::bind_rows(b, a[1, ])",
+    "a row in a bind, before the rest" = "b <- dplyr::bind_rows(a[1, ], b)",
+    "a row in a bind of three" = c("p <- dplyr::filter(a, v > 1)",
+                                   "b <- dplyr::bind_rows(b, p, a[1, ])"),
+    "a value in a mutate" = "b <- dplyr::mutate(b, txt = dplyr::coalesce(a$txt[id - 1], txt))",
+    "rows in a loop" = "for (i in 1:2) b <- rbind(b, a[i, ])",
+    "a function of the script" = c("look <- function(i) paste0(a$txt[i], '')",
+                                   "b <- dplyr::mutate(b, txt = look(id - 1))"),
+    "a value kept by an earlier statement" = c("x <- paste0(a$txt, '')",
+                                               "b <- dplyr::mutate(b, txt = x[id - 1])")
+  )
+  for (name in names(back)) {
+    pl_ways(name, read, c(read, back[[name]]), files, lazy = pl_says(not_before = "na_words"),
+            later = pl_says(open = 1L), earlier = pl_says(not_before = "na_words"))
+    pl_ways(paste(name, "(the word is new)"), c(read, back[[name]]), c(read, back[[name]]), clean,
+            pl_says(new = "na_words"), earlier = pl_says(not_before = "na_words"), files_after = files)
+  }
+  # One that names no other table brought the word in itself. A name is that of the
+  # last table that was called so, however it was made.
+  pl_ways("a word in the script", read, c(read, "b <- dplyr::mutate(b, txt = replace(txt, 1, 'n/a'))"),
+          clean, pl_says(new = "na_words"))
+  for (name in c("a", "b")) {
+    lines <- c(pl_reads("a"), paste(name, "<- dplyr::arrange(dplyr::filter(a, v > 1), txt)"))
+    row <- sprintf("%1$s <- rbind(%1$s, data.frame(id = 9, v = 9, txt = 'n/a'))", name)
+    pl_ways(paste("a row in the script:", name), lines, c(lines, row), clean, pl_says(new = "na_words"))
+  }
+  # One that chooses rows by another table takes no values from it.
+  chosen <- c(pl_reads("a"), pl_reads("d"), "p <- dplyr::arrange(dplyr::filter(a, v > 1), txt)",
+              "b <- dplyr::left_join(dplyr::select(p, id), d, by = 'id')",
+              "b <- dplyr::arrange(dplyr::filter(b, id %in% a$id), txt)")
+  pl_ways("rows chosen by another table", chosen, chosen, c(files, list(d.csv = clean$a.csv)),
+          pl_says(new = "na_words"), later = pl_says(new = "na_words", open = 1L),
+          earlier = pl_says(not_before = c("na_words", "na_words")),
+          files_after = c(files, list(d.csv = pl_rows(c("s", "n/a", "q", "r")))))
+})
+
+test_that("a column that was packed into another one is the one it is made of again", {
+  skip_if_not_installed("readr")
+  skip_if_not_installed("tidyr")
+  read <- c(pl_reads("a"), "k <- dplyr::count(a, id)")
+  files <- list(a.csv = pl_rows(c("n/a", "p", "q")))
+  clean <- list(a.csv = pl_rows(c("s", "p", "q")))
+  steps <- list(
+    "nest() and unnest()" = "u <- tidyr::unnest(tidyr::nest(a, data = -id), data)",
+    "unite() and separate()" = c("u <- tidyr::unite(a, both, v, txt)",
+                                 "u <- tidyr::separate(u, both, c('v', 'txt'), sep = '_')")
+  )
+  for (name in names(steps)) {
+    lines <- c(read, steps[[name]])
+    pl_ways(name, read, lines, files, lazy = pl_says(not_before = "na_words"),
+            later = pl_says(open = 1L), earlier = pl_says(not_before = "na_words"))
+    pl_ways(paste(name, "(the other way round)"), lines, read, files, lazy = pl_says(open = 1L),
+            later = pl_says(open = 1L), earlier = pl_says(not_before = "na_words"))
+    pl_ways(paste(name, "(the word is new)"), lines, lines, clean, pl_says(new = "na_words"),
+            earlier = pl_says(not_before = "na_words"), files_after = files)
+  }
+})
+
+test_that("a table that was not looked at is clean when all that it was made from is", {
+  skip_if_not_installed("readr")
+  read <- c(pl_reads("a"), pl_reads("b"), "k <- dplyr::count(a, txt)")
+  bad <- pl_rows(c("n/a", "p", "q"))
+  good <- pl_rows(c("s", "p", "q"))
+  then <- list(a.csv = bad, b.csv = bad)
+  now <- list(a.csv = good, b.csv = bad)
+  sorted <- c(read, "s <- dplyr::arrange(a, txt)")
+  # The table of that name is made of another one, which has the word in both runs.
+  other <- c(read, "s <- dplyr::arrange(b, v)")
+  pl_ways("made of another table", sorted, other, then, pl_says(gone = 1L), lazy = pl_says(gone = 1L, open = 1L),
+          later = pl_says(gone = 1L, open = 1L), earlier = pl_says(not_before = "na_words", gone = 1L),
+          files_after = now)
+  pl_ways("made of another table (the other way round)", other, sorted, now, pl_says(new = "na_words"),
+          lazy = pl_says(new = "na_words", not_before = "na_words"),
+          later = pl_says(new = "na_words", open = 1L),
+          earlier = pl_says(new = "na_words", not_before = "na_words"), files_after = then)
+  # So it is with a column that is a copy of another one.
+  noted <- c("id,v,txt,note", "1,1,n/a,x", "2,2,p,n/a")
+  copied <- function(from) {
+    c("a <- readr::read_csv('a.csv', col_types = 'ddcc', lazy = LAZY)", "k <- dplyr::count(a, txt)",
+      sprintf("r <- dplyr::mutate(a, w = %s)", from))
+  }
+  pl_ways("a copy of another column", c(copied("txt"), "s <- dplyr::arrange(r, w)"),
+          c(copied("note"), "s <- dplyr::arrange(r, v)"), list(a.csv = noted), pl_says(gone = 1L),
+          lazy = pl_says(gone = 2L, open = 1L), later = pl_says(gone = 1L, open = 2L),
+          earlier = pl_says(not_before = "na_words", gone = 2L),
+          files_after = list(a.csv = sub("1,1,n/a", "1,1,q", noted)))
+  # A step in between that leaves rows out brings nothing in.
+  pl_ways("made of a part of it", sorted, c(read, "s <- dplyr::arrange(dplyr::filter(a, v > 1), v)"), then,
+          pl_says(gone = 1L), lazy = pl_says(gone = 2L),
+          later = pl_says(gone = 1L, open = 1L), earlier = pl_says(not_before = "na_words", gone = 2L),
+          files_after = now)
+  # `a` is looked at after `s` was made of it, or a third table says that it is clean.
+  marks <- "s <- dplyr::mutate(a, txt = replace(txt, 1, 'n/a'))"
+  for (looks in c("k <- dplyr::count(a, txt)", "k <- dplyr::arrange(dplyr::arrange(a, id), txt)")) {
+    for (sorts in c("s <- dplyr::arrange(a, v)", "s <- a[order(a$v), ]")) {
+      pl_ways(paste("sorted, no longer marked:", sorts, looks), c(pl_reads("a"), marks, looks),
+              c(pl_reads("a"), sorts, looks), now["a.csv"], pl_says(gone = 1L))
+      pl_ways(paste("marked, no longer sorted:", sorts, looks), c(pl_reads("a"), sorts, looks),
+              c(pl_reads("a"), marks, looks), now["a.csv"], pl_says(new = "na_words"))
+    }
+  }
+  # What was put in the place of a column did not come with the table it was in.
+  read <- c(pl_reads("a"), "b <- readr::read_csv('b.csv', col_types = 'dc', lazy = LAZY)")
+  note <- function(first) c(now["a.csv"], list(b.csv = c("id,note", paste0("1,", first), "2,p", "3,q")))
+  put <- "s <- dplyr::mutate(a, txt = b$note)"
+  pl_unseen("a column of another table", c(read, put, "k <- dplyr::count(a, txt)"), note("n/a"), n = 2L)
+  # The run with the problem sorts `a`, and has it from there, whatever `s` was.
+  pl_ways("no longer a column of another table",
+          c(read, put, "u <- dplyr::arrange(dplyr::filter(s, v > 1), txt)", "k <- dplyr::count(a, txt)"),
+          c(read, "s <- dplyr::arrange(a, v)", "u <- dplyr::arrange(s, txt)"), note("s"),
+          pl_says(new = "na_words"), files_after = replace(note("s"), "a.csv", list(bad)))
+})
+
+test_that("what is found clean at one step goes for the tables it was made of", {
+  skip_if_not_installed("readr")
+  read <- c(pl_reads("a"), pl_reads("b"))
+  clean <- list(a.csv = pl_rows(c("a", "b", "c")), b.csv = pl_rows(c("d", "e", "f")))
+  bad <- replace(clean, "a.csv", list(pl_rows(c("a", "n/a", "c"))))
+  # In the first of these `d` was not looked at, and `s` says that it was clean.
+  before <- c(read, "d <- dplyr::mutate(a, w = 1)", "s <- dplyr::arrange(d, txt)")
+  after <- c(read, "d <- dplyr::mutate(a, w = order(txt))")
+  pl_ways("known by another table", before, after, clean, pl_says(new = "na_words"), files_after = bad)
+  pl_ways("known by another table, before", after, before, bad, pl_says(gone = 1L), files_after = clean)
+  # One that says so is enough.
+  three <- c(read, "p <- dplyr::arrange(a, v)", "s <- dplyr::arrange(dplyr::arrange(a, id), txt)",
+             "r <- dplyr::arrange(a, id, v)")
+  pl_ways("known by one of three", three, three, clean, pl_says(new = "na_words"), files_after = bad)
+  pl_ways("known by one of three, before", three, three, bad, pl_says(gone = 1L), files_after = clean)
+  # Nothing is said of a table that went nowhere, whatever there is in it.
+  pl_unseen("a step that was given up",
+            c(read, "r <- tryCatch(dplyr::arrange(a, id) |> dplyr::arrange(txt) |> dplyr::mutate(z = stop('no')),",
+              "              error = function(e) NULL)"), bad)
+  # `a` came into memory on the way, and is handed on as it is into the join.
+  for (join in c("dplyr::left_join(a, b, by = 'id')", "dplyr::left_join(b, a, by = 'id')")) {
+    lines <- c(read, "o <- order(a$txt)", "a <- dplyr::ungroup(a)", paste("j <-", join))
+    pl_ways(paste("handed on into a join:", join), lines, lines, clean,
+            pl_says(new = c("na_words", "na_words")), files_after = bad)
+  }
+})
+
+test_that("steps without a name are known by the file, and a table without one is no other", {
+  skip_if_not_installed("readr")
+  read <- c(pl_reads("a"), pl_reads("b"))
+  file <- function(a, b) list(a.csv = pl_rows(c("a", a)), b.csv = pl_rows(c("c", b), id = 3:4))
+  sorted <- c("dplyr::arrange(a, txt)", "dplyr::arrange(b, txt)")
+  for (both in c("l <- list(%s, %s)", "n <- nrow(%s) + nrow(%s)", "s <- dplyr::bind_rows(%s, %s)")) {
+    lines <- c(read, sprintf(both, sorted[[1L]], sorted[[2L]]))
+    pl_ways(paste("from one to the other:", both), lines, lines, file("n/a", "d"),
+            pl_says(new = "na_words", gone = 1L), files_after = file("b", "n/a"))
+    pl_ways(paste("turned round:", both), lines, c(read, sprintf(both, sorted[[2L]], sorted[[1L]])),
+            file("n/a", "d"))
+  }
+  # The filters that `x` and `y` were made with have no name of their own.
+  read <- "a <- readr::read_csv('a.csv', col_types = 'dc', lazy = LAZY)"
+  made <- function(name, group) {
+    sprintf("%s <- a |> dplyr::filter(grp == '%s') |> dplyr::arrange(id)", name, group)
+  }
+  pl_ways("the other one is gone", c(read, made("x", "g"), made("y", "k")), c(read, made("y", "g")),
+          list(a.csv = c("id,grp", "1,k", "2,g", "3,NA", "4,k")), pl_says(gone = 1L),
+          lazy = pl_says(), later = pl_says(open = 2L),
+          earlier = pl_says(not_before = "filter_na"))
+})
+
+test_that("a problem that is known to have come with a table further up is the one that was found there", {
+  skip_if_not_installed("readr")
+  read <- pl_reads("d")
+  file <- function(...) list(d.csv = pl_rows(c(...)))
+  clean <- file("a", "b", "c", "d")
+  words <- file("a", "n/a", "c", "d")
+  pair <- file("Rome", "b", "ROME", "d")
+  lost <- pl_says(open = 1L)
+  unsure <- function(...) pl_says(not_before = c(...))
+  # What these make of `d` has nothing that was not in it.
+  steps <- c("dplyr::arrange(d, txt)", "d[order(d$txt), ]", "dplyr::group_by(d, txt)",
+             "dplyr::distinct(d, txt)", "dplyr::count(d, txt)",
+             "dplyr::summarise(d, n = dplyr::n(), .by = txt)")
+  for (step in paste("k <-", steps)) {
+    pl_ways(step, c(read, step), read, words, lazy = lost, later = lost)
+    pl_ways(paste("now", step), read, c(read, step), words, lazy = unsure("na_words"),
+            earlier = unsure("na_words"))
+  }
+  for (step in paste("k <-", steps[1:4])) {
+    pl_ways(step, c(read, step), read, pair, lazy = lost, later = lost)
+    pl_ways(paste("now", step), read, c(read, step), pair, lazy = unsure("category_variants"),
+            earlier = unsure("category_variants"))
+  }
+  # With these it can have come in at the step. That it was not in `d` then is
+  # known only where that was examined.
+  read_too <- c(read, "d <- dplyr::rename(d, `my txt` = txt)")
+  long <- sprintf("d, id, v = v %s, txt = sub('a', 'n/a', txt)",
+                  paste(rep("+ 0", 200), collapse = " "))
+  made <- list(
+    "a row" = c(read, "k <- dplyr::bind_rows(d, list(id = 9, txt = 'n/a', v = 1))"),
+    "an edit" = c(read, "k <- dplyr::mutate(d, txt = sub('a', 'n/a', txt))"),
+    "an edit on the way" = c(read, "k <- dplyr::distinct(d, txt = sub('a', 'n/a', txt))"),
+    # The call is on record up to the numbers, and not to what comes after them.
+    "an edit that is cut off" = c(read, sprintf("k <- dplyr::distinct(%s)", long))
+  )
+  for (name in names(made)) {
+    pl_ways(name, made[[name]], read, clean, pl_says(new = "na_words", gone = 1L), lazy = lost,
+            later = pl_says(gone = 1L), earlier = unsure("na_words"), files_after = words)
+  }
+  pl_ways("an edit of a quoted name",
+          c(read_too, "k <- dplyr::distinct(d, `my txt` = sub('a', 'n/a', `my txt`))"), read_too,
+          clean, pl_says(new = c("na_words", "na_words"), gone = 1L), lazy = lost,
+          later = pl_says(gone = 1L), earlier = unsure("na_words", "na_words"), files_after = words)
+  step <- c("o <- data.frame(id = 9, txt = 'ROME', v = 1)", "k <- dplyr::bind_rows(d, o)")
+  pl_ways("a pair of two tables", c(read, step), read, file("Rome", "b", "c", "d"),
+          pl_says(new = "category_variants", gone = 1L), lazy = lost, later = pl_says(gone = 1L),
+          earlier = unsure("category_variants"), files_after = pair)
+})
+
+test_that("a column that got another name, and its own again, has the problem it came with", {
+  skip_if_not_installed("readr")
+  read <- pl_reads("d")
+  clean <- list(d.csv = pl_rows(letters[1:4]))
+  words <- list(d.csv = pl_rows(c("a", "n/a", "c", "d")))
+  there <- c(read, "s <- dplyr::rename(d, memo = txt) |> dplyr::arrange(memo)")
+  back <- c(read, "s <- dplyr::rename(d, memo = txt) |> dplyr::arrange(memo)",
+            "s <- dplyr::rename(s, txt = memo)")
+  one <- "na_words"
+  two <- c(one, one)
+  # By its other name the problem is another one for a run that read everything.
+  pl_ways("there and back now", read, back, words, pl_says(new = one),
+          lazy = pl_says(not_before = two), later = pl_says(),
+          earlier = pl_says(new = one, not_before = one))
+  pl_ways("there and back now, and new", read, back, clean, pl_says(new = two),
+          lazy = pl_says(not_before = two), earlier = pl_says(new = one, not_before = one),
+          files_after = words)
+  pl_ways("there and back before", back, read, words, pl_says(gone = 1L), lazy = pl_says(open = 2L),
+          later = pl_says(gone = 1L, open = 1L), earlier = pl_says())
+  pl_ways("back again now", there, back, words)
+  more <- function(than) {
+    c(read, sprintf("s <- dplyr::rename(d, memo = txt) |> dplyr::filter(v > %d) |> dplyr::arrange(memo)", than),
+      "s <- dplyr::rename(s, txt = memo)")
+  }
+  pl_ways("back again, with a row more", more(2), more(1), words, lazy = pl_says(not_before = two),
+          earlier = pl_says(not_before = two))
+  pl_ways("back again now, and new", there, back, clean, pl_says(new = two), files_after = words)
+  # And so it is where the one it had was looked at.
+  sorted <- c(read, "s <- dplyr::arrange(d, txt)")
+  pl_ways("another name after it", sorted, c(sorted, "k <- dplyr::rename(s, memo = txt)"), words,
+          pl_says(new = one))
+  # What was read on the way was in memory by then.
+  late <- c(read, "z <- order(d$txt)", "k <- dplyr::rename(d, memo = txt)")
+  pl_ways("sorted by it, and new", late, late, clean, pl_says(new = two), lazy = pl_says(new = one),
+          later = pl_says(new = one), files_after = words)
+  # A column of another one under the name it had is not the same.
+  sorted <- "d <- dplyr::arrange(d, txt)"
+  noted <- list(d.csv = paste0(words$d.csv, c(",note", ",p", ",q", ",r", ",s")))
+  read <- "d <- readr::read_csv('d.csv', col_types = 'ddcc', lazy = LAZY)"
+  pl_ways("another column by the name", c(read, sorted),
+          c(read, "d <- dplyr::select(d, id, txt = note) |> dplyr::arrange(txt)"), noted,
+          lazy = pl_says(open = 1L), later = pl_says(open = 1L))
+})
+
+test_that("what is known by one way to a table does not go for another", {
+  skip_if_not_installed("readr")
+  read <- pl_reads("d")
+  file <- function(...) list(d.csv = pl_rows(c(...), v = 4:1))
+  clean <- file("a", "b", "c", "d")
+  low <- file("a", "b", "c", "n/a")
+  high <- file("a", "n/a", "c", "d")
+  # This leaves the last row out.
+  part <- "k <- dplyr::filter(d, v > 1)"
+  new <- pl_says(new = "na_words")
+  unsure <- pl_says(not_before = "na_words")
+  lost <- pl_says(open = 1L)
+  sorted <- c(read, part, "x <- dplyr::arrange(k, txt)")
+  for (stacked in list(c(read, part, "s <- dplyr::bind_rows(d, k)"),
+                       c(read, part, "s <- dplyr::bind_rows(k, d)"))) {
+    pl_ways("in a row that one way leaves out", sorted, stacked, low, lazy = unsure, later = lost,
+            earlier = unsure)
+    pl_ways("new there", sorted, stacked, clean, new, lazy = unsure, earlier = unsure,
+            files_after = low)
+    pl_ways("new in another row", sorted, stacked, clean, new, lazy = unsure, earlier = unsure,
+            files_after = high)
+    pl_ways("the other way round", stacked, sorted, low, lazy = lost, later = lost,
+            earlier = unsure)
+    pl_ways("gone", stacked, sorted, low, pl_says(gone = 1L), lazy = lost, later = lost,
+            files_after = clean)
+  }
+  # Both runs do the same, and one of them something more before it.
+  same <- c(part, "k <- dplyr::arrange(k, txt)")
+  more <- "d <- dplyr::mutate(d, z = 1)"
+  pl_ways("a column more before", c(read, more, same), c(read, same), clean, new, earlier = unsure,
+          files_after = high)
+  pl_ways("a column more now", c(read, same), c(read, more, same), clean, new, earlier = unsure,
+          files_after = high)
+  # What only hands on what it was given is not where it came in.
+  looked <- c(read, part, "s <- dplyr::arrange(d, txt)")
+  pl_ways("found in a part of a clean table", looked, c(read, same), clean, new, files_after = high)
+  pl_ways("a pair of values in it", looked, c(read, same), clean,
+          pl_says(new = "category_variants"), files_after = file("Rome", "ROME", "c", "d"))
+})
+
+test_that("a declared key is followed from version to version of its table", {
+  skip_if_not_installed("readr")
+  read <- pl_reads("a")
+  keys <- list(a = "id")
+  file <- function(id, v = 4:1) list(a.csv = pl_rows(letters[seq_along(id)], v, id))
+  clean <- file(1:4)
+  high <- file(c(1, 1, 3, 4))
+  low <- file(c(1, 2, 4, 4), c(4, 3, 1, 1))
+  key <- "key_invalid"
+  unsure <- pl_says(not_before = key)
+  pl_keyed <- function(...) pl_ways(..., keys = keys)
+  sorted <- "a <- dplyr::arrange(a, id)"
+  part <- "b <- dplyr::filter(a, v > 1)"
+  pipe <- c(read, "a <- a |> dplyr::filter(v > 1) |> dplyr::arrange(id)")
+  # The second version is made by way of a table that has no declared key, which
+  # both runs made in the same way. Of the first one both know by the second.
+  pl_keyed("new", pipe, pipe, clean, pl_says(new = c(key, key)), lazy = pl_says(new = key),
+           later = pl_says(new = key), earlier = pl_says(new = key, not_before = key),
+           files_after = high)
+  pl_keyed("gone", pipe, pipe, high, pl_says(gone = 2L), lazy = pl_says(gone = 1L),
+           later = pl_says(gone = 1L, open = 1L), earlier = pl_says(gone = 1L), files_after = clean)
+  named <- c(read, "b <- dplyr::rename(a, key = id) |> dplyr::filter(v > 1)",
+             "a <- dplyr::rename(b, id = key) |> dplyr::arrange(id)")
+  pl_keyed("under another name on the way", named, named, clean, pl_says(new = c(key, key)),
+           lazy = pl_says(new = key), later = pl_says(new = key),
+           earlier = pl_says(new = key, not_before = key), files_after = high)
+  # The rows with the key that is there twice were left out in one of the runs.
+  at_step <- pl_says(new = key, not_before = key)
+  pl_keyed("a filter is left out", pipe, c(read, sorted), low, lazy = unsure, earlier = at_step)
+  pl_keyed("a table on the way is not used", c(read, part, "a <- dplyr::arrange(b, id)"),
+           c(read, part, sorted), low, lazy = unsure, earlier = at_step)
+  pl_keyed("a table on the way says nothing",
+           c(read, part, "a <- dplyr::distinct(a, id, .keep_all = TRUE) |> dplyr::arrange(id)"),
+           c(read, part, "a <- dplyr::arrange(b, id)"), high, pl_says(gone = 1L),
+           lazy = pl_says(not_before = key, gone = 1L),
+           earlier = pl_says(new = key, not_before = key, gone = 1L))
+  # The version between was looked at, and is not where it came from.
+  few <- "b <- dplyr::filter(a, v < 3)"
+  stacked <- "a <- dplyr::bind_rows(a, b) |> dplyr::arrange(id)"
+  seen <- c(read, "o <- a", few, "a <- dplyr::slice_head(a, n = 3)", "s <- dplyr::arrange(o, id)",
+            "a <- dplyr::filter(a, v > 2) |> dplyr::arrange(id)")
+  now <- c(read, few, "a <- dplyr::slice_max(a, id, n = 3)", stacked)
+  pl_ways("a version that was looked at", seen, now, clean, pl_says(new = key),
+          keys = list(a = "id", s = "id"))
+  # A table with no declared key does not say that the key holds.
+  seen <- c(read, "s <- dplyr::arrange(a, id)", few, "a <- dplyr::filter(a, v > 1)",
+            "a <- dplyr::distinct(a, id, .keep_all = TRUE) |> dplyr::arrange(id)")
+  pl_keyed("one that has no key was looked at", seen,
+           c(read, few, "a <- dplyr::filter(a, v > 1) |> dplyr::arrange(id)", stacked), clean,
+           pl_says(new = key), lazy = unsure, earlier = unsure)
+  # Two files that are read into one name are versions of one table, and the key
+  # did not hold before.
+  other <- pl_reads("a", "'b.csv'")
+  twice <- c(high, list(b.csv = high$a.csv))
+  pl_keyed("a second file, now", c(read, sorted), c(read, sorted, other, sorted), twice)
+  pl_keyed("a second file, no longer", c(read, sorted, other, sorted), c(read, sorted), twice)
+  # And of two that are read by one function each has a name of its own.
+  load <- c("load <- function(p) readr::read_csv(p, col_types = 'ddc', lazy = LAZY)",
+            "x <- load('a.csv')", "y <- load('b.csv')")
+  pl_ways("two tables that are read by a function", c(load, "x <- dplyr::arrange(x, id)"),
+          c(load, "y <- dplyr::arrange(y, id)"), twice, lazy = pl_says(not_before = key, open = 1L),
+          later = pl_says(open = 2L), earlier = pl_says(not_before = c(key, key)),
+          keys = list(x = "id", y = "id"))
+})
+
+test_that("a step of which the verb alone is on record is known by its statement", {
+  skip_if_not_installed("readr")
+  read <- pl_reads("d")
+  keep <- "keep <- function(x, more = NULL) { x$z <- NULL; x[x$v > 1, ] }"
+  sorted <- "d <- dplyr::arrange(d, txt)"
+  one <- c(read, keep, "d <- keep(d)", sorted)
+  clean <- list(d.csv = pl_rows(letters[1:4], v = 4:1))
+  words <- list(d.csv = pl_rows(c("a", "n/a", "c", "d"), v = 4:1))
+  low <- list(d.csv = pl_rows(c("a", "b", "c", "n/a"), v = 4:1))
+  new <- pl_says(new = "na_words")
+  unsure <- pl_says(not_before = "na_words")
+  # Clean once the function was done with it: it says so of the table before too.
+  pl_ways("the same", one, one, clean, new, earlier = unsure, files_after = words)
+  # What was left out before may be what is there now.
+  others <- list(
+    "called in another way" = c(read, keep, "d <- keep(d, 1)", sorted),
+    "given another table" = c(read, keep, "d <- dplyr::mutate(d, w = 1)", "d <- keep(d)", sorted)
+  )
+  for (name in names(others)) {
+    pl_ways(name, one, others[[name]], clean, new, lazy = unsure, earlier = unsure,
+            files_after = words)
+  }
+  pl_ways("another function by the name", one,
+          c(read, sub("> 1", "> 0", keep), "d <- keep(d)", sorted), clean, new, lazy = unsure,
+          earlier = unsure, files_after = low)
+  # So is one whose call is on record in part.
+  long <- function(k) {
+    c(read, sprintf("d <- d[d$txt %%in%% c(%s) | d$v > %d, ]", toString(sprintf("'none%d'", 1:9)), k), sorted)
+  }
+  pl_ways("a call that was cut off", long(1), long(1), clean, new, earlier = unsure, files_after = words)
+  pl_ways("another call from where it was cut off", long(1), long(0), clean, new, lazy = unsure,
+          earlier = unsure, files_after = low)
+  # What is on record of it still says that a table only got another name.
+  none <- function(name) c(read, sub("d <- (.*) [|] .*", paste(name, "<- \\1 & d$v > 9, ]"), long(1)[[2L]]))
+  pl_ways("a call that was cut off, and another name", none("s"), none("t"), clean)
+  pick <- c("pick <- function(x, y) { y$z <- NULL; x[x$v > 1, ] }", "k <- pick(x, y)",
+            "k <- dplyr::arrange(k, txt)")
+  turned <- list(c(pl_reads("x", "'a.csv'"), pl_reads("y", "'b.csv'"), pick),
+                 c(pl_reads("x", "'b.csv'"), pl_reads("y", "'a.csv'"), pick))
+  pl_ways("given the same tables the other way round", turned[[1L]], turned[[2L]],
+          list(a.csv = clean$d.csv, b.csv = words$d.csv), lazy = unsure, later = pl_says(open = 1L),
+          earlier = unsure)
+  # A table that it only names is not the same one after a step that was added.
+  half <- c(read, "k <- dplyr::filter(d, v > 0)")
+  named <- c("k <- try(k[k$id %in% d$id, ])", "k <- dplyr::arrange(k, txt)")
+  fewer <- c(half, "d <- dplyr::filter(d, v != 3)", named)
+  pl_ways("another table by a name in it", fewer, c(half, named), words, lazy = unsure,
+          later = pl_says(open = 1L), earlier = unsure)
+  pl_ways("another table by a name in it, before", c(half, named), fewer, words,
+          lazy = pl_says(open = 1L), later = pl_says(open = 1L), earlier = unsure)
+  pl_ways("the same tables by the names in it", c(half, named), c(half, named), clean, new,
+          earlier = unsure, files_after = words)
+  # Nor is a step without a name a table it names: it only has the same verb.
+  piped <- c(read, keep, "k <- keep(dplyr::arrange(d, v))", "k <- dplyr::arrange(k, txt)")
+  pl_ways("another step with a verb in it", piped, append(piped, "dplyr::arrange(d, id)", 2L), clean, new,
+          earlier = unsure, files_after = words)
+})
+
+test_that("what a step did is said of a step that does the same kind of thing", {
+  skip_if_not_installed("readr")
+  skip_if_not_installed("tidyr")
+  read <- c(pl_reads("a"), pl_reads("b"))
+  gaps <- list(a.csv = pl_rows(c("x", "y", "z"), v = c(5, "", 7)),
+               b.csv = pl_rows(c("x", "y", "z"), v = 5:7))
+  unsure <- pl_says(not_before = "na_filled")
+  edits <- c("a <- dplyr::mutate(a, v = b$v)", "a <- tidyr::replace_na(a, list(v = 0))")
+  pl_ways("filled in two ways", c(read, edits[[1L]]), c(read, edits[[2L]]), gaps, lazy = unsure,
+          earlier = unsure)
+  pl_ways("filled in two ways, the other way round", c(read, edits[[2L]]), c(read, edits[[1L]]),
+          gaps)
+  # The audit does not know what was done to `d`, which cannot be followed.
+  top <- c("note <- readr::read_csv('n.csv', col_types = 'c', lazy = LAZY)$name",
+           "u <- data.frame(v = c(1, 1, 2), w = 1:3)", "k <- data.frame(id = 1:3, v = c(1, 2, 2))",
+           "d <- structure(k, note = note)")
+  pl_ways("a join where groups were counted",
+          c(top, "e <- dplyr::summarise(d, n = dplyr::n(), .by = v)"),
+          c(top, "e <- dplyr::left_join(k, u, by = 'v', relationship = 'many-to-many')"),
+          list(n.csv = c("name", "abc")), pl_says(new = "join_many_to_many"))
+})
+
+test_that("a problem that shows in part of the rows is asked about in the rows they were taken from", {
+  skip_if_not_installed("readr")
+  read <- pl_reads("a")
+  code <- "text_number"
+  new <- pl_says(new = code)
+  unsure <- pl_says(not_before = code)
+  # Nearly all of the text is numbers once the long words are left out.
+  text <- function(...) list(a.csv = pl_rows(c(1:19, "x", ...)))
+  mixed <- text("xyz", "xyz2", "xyz3")
+  short <- "a <- dplyr::filter(a, nchar(txt) < 3) |> dplyr::arrange(txt)"
+  pl_ways("rows left out now", read, c(read, short), mixed, new, lazy = unsure)
+  pl_ways("rows left out before", c(read, short), read, mixed, pl_says(gone = 1L),
+          lazy = pl_says(open = 1L))
+  made <- "a <- dplyr::mutate(a, txt = ifelse(v == 1, 'x', v))"
+  pl_ways("made by the step", read, c(read, made), list(a.csv = pl_rows(rep(c("q", "r"), 10))), new,
+          lazy = unsure)
+  codes <- list(a.csv = pl_rows(rep(c("q", "r"), 11), v = c(9999, rep(12:15, 5), 9999),
+                                id = c(1:21, 1)))
+  one <- pl_says(new = "distinct_arbitrary")
+  pl_ways("a row that was there twice", read,
+          c(read, "a <- dplyr::distinct(a, id, .keep_all = TRUE)"), codes, one,
+          later = pl_says(new = one$new, open = 2L),
+          earlier = pl_says(new = one$new, not_before = c("near_unique", "sentinel")))
+  # In a loop over files it is asked about in the rows of the same file.
+  loop <- function(...) {
+    c("for (g in c('a', 'b')) {",
+      "  p <- readr::read_csv(paste0(g, '.csv'), col_types = 'ddc', lazy = LAZY)", ..., "}")
+  }
+  others <- list(b.csv = pl_rows(c(letters[1:9], "xyz")))
+  pl_ways("in a loop", loop("  p <- dplyr::arrange(p, txt)"),
+          loop("  p <- dplyr::filter(p, nchar(txt) < 3) |> dplyr::arrange(txt)"), c(text(), others),
+          pl_says(new = code, gone = 1L), lazy = pl_says(), later = pl_says(open = 1L),
+          earlier = new, files_after = c(mixed, others))
+  short <- "p <- dplyr::filter(p, nchar(txt) < 3) |> dplyr::arrange(txt)"
+  all <- sub("'b'", "'b', 'c'", loop(paste(" ", short)))
+  one <- sub("  p <- dplyr", "  if (g == 'a') p <- dplyr", all)
+  files <- stats::setNames(rep(mixed, 3L), c("a.csv", "b.csv", "c.csv"))
+  pl_ways("in one turn of a loop, and now in all", one, all, files, pl_says(new = c(code, code)),
+          lazy = pl_says(not_before = c(code, code)))
+  pl_ways("in all, and now in one turn of a loop", all, one, files, pl_says(gone = 2L),
+          lazy = pl_says(open = 2L))
+  # Stacked on others it does not show, and is not known to be gone.
+  both <- c(read, pl_reads("b"))
+  stacked <- "s <- dplyr::bind_rows(a, b)"
+  files <- c(text(), list(b.csv = pl_rows(letters[1:9])))
+  pl_ways("stacked before", c(both, stacked), both, files, later = pl_says(open = 1L),
+          earlier = unsure)
+  pl_ways("stacked now", both, c(both, stacked), files, later = pl_says(open = 1L),
+          earlier = unsure)
+})
+
+test_that("a table is asked about at the steps that may stand for the one that made it", {
+  skip_if_not_installed("readr")
+  bad <- pl_rows(c("a", "n/a", "b"))
+  clean <- pl_rows(c("a", "c", "b"))
+  files <- list(a.csv = clean, b.csv = bad, c.csv = clean, d.csv = bad)
+  sorted <- "d <- dplyr::arrange(d, txt)"
+  words <- "na_words"
+  new <- pl_says(new = words)
+  unsure <- pl_says(not_before = words)
+  lost <- pl_says(open = 1L)
+  # `d` is another file now, and what it was goes by another name.
+  pl_ways("a name for another file", pl_reads("d"),
+          c(pl_reads("d", "'b.csv'"), sorted, pl_reads("e", "'d.csv'")), files, new, lazy = unsure,
+          later = pl_says(), earlier = pl_says(not_before = c(words, words)))
+  read <- c(pl_reads("d", "'a.csv'"), pl_reads("b"))
+  move <- "dplyr::mutate(d, txt = b$txt)"
+  pl_ways("a name for another step", c(read, paste("k <-", move)),
+          c(read, paste("m <-", move), "k <- dplyr::mutate(d, txt = sub('a', 'n/a', txt))"), files,
+          new, lazy = unsure, later = lost, earlier = pl_says(not_before = c(words, words, words)))
+  # The name says that it is one table of the other run, and the call that it is
+  # another one. Nothing is known then until both are clear of it.
+  top <- "cfg <- readr::read_csv('cfg.csv', col_types = 'c', lazy = LAZY)"
+  two <- c(list(cfg.csv = c("path", "a.csv", "c.csv")), files)
+  none <- function(name) sprintf("%1$s <- dplyr::filter(%1$s, v > 9)", name)
+  all <- function(name) sprintf("%1$s <- dplyr::filter(%1$s, v > 0)", name)
+  both <- function(first) {
+    c(top, pl_reads("x", "cfg$path[1]"), first("x"), pl_reads("y", "cfg$path[2]"), all("y"))
+  }
+  now <- c(top, pl_reads("y", "cfg$path[1]"), none("y"))
+  pl_ways("the name of a table that was dropped", both(none), now, two,
+          lazy = pl_says(not_before = "empty_result", open = 1L),
+          later = pl_says(not_before = "empty_result", open = 1L),
+          earlier = pl_says(not_before = "empty_result", open = 1L))
+  pl_ways("and nothing in either", both(all), now, two, pl_says(new = "empty_result"))
+  # Of two reads of one file it is the one with the same call.
+  twice <- function(name) {
+    c(top, pl_reads(name, "cfg$path[1]"), pl_reads(name, "'./a.csv'"),
+      sprintf("%1$s <- dplyr::arrange(%1$s, txt)", name))
+  }
+  pl_ways("a new name for a table that is read twice", twice("x"), twice("y"),
+          replace(two, "a.csv", list(bad)))
+  # Of tables without a name another file is another one.
+  of <- function(path, more = "") {
+    sprintf("readr::read_csv(%s, col_types = 'ddc', lazy = LAZY%s)", path, more)
+  }
+  seen <- sprintf("print(dplyr::count(%s))", of(c("'a.csv'", "'c.csv'")))
+  now <- c(seen, sprintf("print(dplyr::count(%s, txt))", of("'b.csv'")))
+  utils::capture.output(pl_ways("one more table without a name", seen, now, files, new))
+  # A part of a file is not all of it.
+  whole <- "d <- readr::read_csv('b.csv', col_types = 'cdc', lazy = LAZY)"
+  parts <- c("d <- readr::read_csv('b.csv', n_max = 1, col_types = 'ddc', lazy = FALSE)",
+             pl_reads("d", "'b.csv'"))
+  pl_ways("a part of the file before it now", whole, parts, files, later = lost, earlier = unsure)
+  pl_ways("a part of the file before it, before", parts, whole, files, later = lost,
+          earlier = unsure)
+  # Of which part it is a variable does not say.
+  top <- c("n <- 9", "u <- data.frame(txt = c('a', 'a', 'b'), w = 1:3)")
+  part <- of("'p.csv'", ", n_max = n")
+  some <- c(top, sprintf("print(dplyr::left_join(%s, u, by = 'txt'))", part))
+  towns <- list(p.csv = pl_rows(c("a", "b", "Rome", "ROME")))
+  utils::capture.output(pl_ways("a part that a variable gives", some, some, towns, later = lost,
+                                earlier = pl_says(not_before = "category_variants")))
+  # A step that was not there before, of a column that nothing had read.
+  made <- "d <- dplyr::mutate(d, txt = ifelse(v == 1, 'n/a', txt))"
+  pl_ways("a new step", pl_reads("d", "'a.csv'"), c(pl_reads("d", "'a.csv'"), made), files, new,
+          lazy = unsure)
+  # What is looked for in tables that enter the pipeline is not looked for in
+  # one that is made of them.
+  read <- pl_reads("d")
+  one <- list(d.csv = pl_rows(rep("a", 4)))
+  constant <- pl_says(not_before = "constant")
+  pl_ways("one value", c(read, "k <- dplyr::arrange(d, v)"), c(read, "k <- dplyr::arrange(d, txt)"),
+          one, earlier = constant)
+  pl_ways("one value, sorted by it", c(read, "k <- dplyr::arrange(d, txt)"), read, one,
+          earlier = constant)
+})
+
+test_that("in a loop over files each file has findings of its own", {
+  skip_if_not_installed("readr")
+  file <- function(from, txt = "c") pl_rows(c("a", txt, "b"), v = 3:1, id = from + 1:3)
+  loop <- function(files, ...) {
+    c(sprintf("for (f in c(%s)) {", paste0("'", files, ".csv'", collapse = ", ")),
+      pl_reads("  d", "f"), ..., "}")
+  }
+  by_v <- "  d <- dplyr::arrange(d, v)"
+  by_txt <- "  d <- dplyr::arrange(d, txt)"
+  # The words of `n` were bad, and those of `m` are now.
+  before <- list(a.csv = file(0), m.csv = file(3), n.csv = file(6, "n/a"))
+  after <- list(a.csv = file(0), m.csv = file(3, "n/a"), n.csv = file(6))
+  moved <- pl_says(new = "na_words", gone = 1L)
+  gone <- pl_says(gone = 1L)
+  unsure <- pl_says(not_before = "na_words")
+  all <- c("a", "m", "n")
+  pl_ways("the same files", loop(all, by_txt), loop(all, by_txt), before, moved,
+          files_after = after)
+  pl_ways("the last one left out", loop(all, by_txt), loop(c("a", "m"), by_txt), before, moved,
+          files_after = after)
+  pl_ways("and sorted in another way", loop(all, by_v), loop(c("a", "m"), by_txt, by_v), before,
+          moved, lazy = unsure, earlier = unsure, files_after = after)
+  # What base R did in a loop is one step, given the tables of all the turns. With
+  # these in another order it is not the same step.
+  by_base <- function(files) {
+    c(sprintf("files <- c(%s)", toString(sprintf("'%s.csv'", files))), "for (f in files) {",
+      pl_reads("  d", "f"), "  d <- d[order(d$txt), ]", "}")
+  }
+  pl_ways("in another order", by_base(all), by_base(rev(all)),
+          list(a.csv = file(0, "n/a"), m.csv = file(3), n.csv = file(6)), lazy = unsure,
+          later = pl_says(not_before = "na_words", open = 1L), earlier = unsure)
+  # `d` is the last file in both, and any other one has no name.
+  pl_ways("another file in the last place", loop(c("a", "n"), by_txt), loop(c("a", "m"), by_txt),
+          before, files_after = after)
+  pl_ways("another file in the first place", loop(c("n", "a"), by_txt), loop(c("m", "a"), by_txt),
+          before, moved, files_after = after)
+  # What is done once more after the loop is done to the last file.
+  once <- "d <- dplyr::arrange(d, txt)"
+  pl_ways("once more after it", loop(all, by_txt), c(loop(all, by_txt), once), before, moved,
+          files_after = after)
+  pl_ways("after it", loop(all, by_v), c(loop(all, by_v), once), before, moved, lazy = pl_says(),
+          later = gone, earlier = unsure, files_after = after)
+  pl_ways("another last one", c(loop(c("a", "m"), by_txt), once),
+          c(loop(c("a", "n"), by_txt), once), before, pl_says(new = "na_words"))
+  # Once more after the loop there is nothing left to leave out, in both runs.
+  part <- "  d <- dplyr::filter(d, !is.na(txt))"
+  gaps <- list(a.csv = pl_rows(c("a", "b", "")), m.csv = pl_rows(c("c", "d", "")))
+  pl_ways("another last one, and nothing left out", c(loop(c("a", "m"), part), part),
+          c(loop(c("m", "a"), part), part), gaps)
+  # And a declared key that does not hold in one of them is not that of another.
+  key <- "  d <- dplyr::arrange(d, id)"
+  twice <- pl_rows(letters[1:3], id = c(1, 1, 3))
+  pl_ways("a key", loop(all, key), loop(c("a", "m"), key),
+          list(a.csv = twice, m.csv = file(3), n.csv = twice), gone, keys = list(d = "id"))
+})
+
+test_that("a declared key is looked for in the last turn of a loop, and is not gone from another one", {
+  skip_if_not_installed("readr")
+  loop <- function(files, line) {
+    files <- toString(sprintf("'%s.csv'", files))
+    c(sprintf("for (f in c(%s)) {", files), "  d <- readr::read_csv(f, col_types = 'ddc', lazy = LAZY)",
+      line, "}")
+  }
+  sorts <- "  d <- dplyr::arrange(d, id)"
+  once <- pl_rows(c("a", "b", "c"))
+  twice <- pl_rows(c("a", "b", "c"), id = c(1, 1, 3))
+  files <- list(a.csv = once, b.csv = twice, c.csv = twice)
+  key <- "key_invalid"
+  # The table of `b` has a name when it is the last one: nobody looked at it next to
+  # that of `c`, which is new, or gone.
+  pl_ways("a file more", loop(c("a", "b"), sorts), loop(c("a", "b", "c"), sorts), files,
+          pl_says(new = key), keys = list(d = "id"))
+  pl_ways("a file less", loop(c("a", "b", "c"), sorts), loop(c("a", "b"), sorts), files,
+          pl_says(gone = 1L), keys = list(d = "id"))
+  pl_ways("another order", loop(c("b", "c"), sorts), loop(c("c", "b"), sorts), files,
+          keys = list(d = "id"))
+  stacks <- "  all <- dplyr::bind_rows(d, if (f != start) all)"
+  stacked <- function(files) c(sprintf("start <- '%s.csv'", files[[1L]]), loop(files, stacks))
+  pl_ways("all of them, in another order", stacked(c("a", "b", "c")), stacked(c("c", "b", "a")), files,
+          keys = list(all = "id"))
+})
+
+test_that("in a loop over groups a turn is not known to be that of another run", {
+  skip_if_not_installed("readr")
+  read <- "d <- readr::read_csv('d.csv', col_types = 'dcdc', lazy = LAZY)"
+  file <- function(...) {
+    list(d.csv = c("id,txt,v,grp", paste(1:4, c(...), 4:1, c("x", "y", "z", "w"), sep = ",")))
+  }
+  clean <- file("a", "b", "c", "d")
+  first <- file("n/a", "b", "c", "d")
+  third <- file("a", "b", "n/a", "d")
+  new <- pl_says(new = "na_words")
+  unsure <- pl_says(not_before = "na_words")
+  loop <- function(...) {
+    c(read, sprintf("for (g in c(%s)) {", paste0("'", c(...), "'", collapse = ", ")),
+      "  p <- dplyr::arrange(dplyr::filter(d, grp == g), txt)", "}")
+  }
+  pl_ways("another group", loop("x", "y"), loop("x", "z"), third, lazy = unsure, earlier = unsure)
+  # By a function every group is made into the table by a statement of its own.
+  calls <- function(...) {
+    c(read, "one <- function(g) dplyr::arrange(dplyr::filter(d, grp == g), txt)",
+      sprintf("p <- one('%s')", c(...)))
+  }
+  pl_ways("a call less", calls("x", "y", "z"), calls("x", "y"), clean, new, lazy = unsure,
+          earlier = unsure, files_after = first)
+  pl_ways("another call", calls("x", "y"), calls("z", "y"), third, lazy = unsure, earlier = unsure)
+  # The parts have names, which say which is which.
+  named <- c(read, "for (g in c('x', 'y')) assign(g, dplyr::filter(d, grp == g))",
+             "x <- dplyr::arrange(x, txt)")
+  pl_ways("a loop that gives each of them a name", named, named, clean, new, earlier = unsure,
+          files_after = first)
+})
+
+test_that("the files of a loop are told apart as far as their paths are known", {
+  skip_if_not_installed("readr")
+  bad <- function(from) pl_rows(c("a", "n/a"), id = from + 0:1)
+  clean <- function(from) pl_rows(c("a", "c"), id = from + 0:1)
+  files <- list(a.csv = clean(1), b.csv = bad(3), c.csv = clean(5), d.csv = bad(7),
+                e.csv = pl_rows(c("d", "e"), id = 9:10))
+  with <- function(...) c(list(cfg.csv = c("path", paste0(c(...), ".csv"))), files)
+  top <- "cfg <- readr::read_csv('cfg.csv', col_types = 'c', lazy = LAZY)"
+  new <- pl_says(new = "na_words")
+  either <- pl_says(not_before = "na_words", open = 1L)
+  moved <- pl_says(new = "na_words", gone = 1L)
+  # Of `cfg` the paths are not read, and of the loop the turns are known by their order.
+  one <- c(top, "for (i in seq_len(nrow(cfg))) {", pl_reads("  d", "cfg$path[i]"),
+           "  d <- dplyr::arrange(d, txt)", "}")
+  pl_ways("the same files", one, one, with("a", "b"))
+  pl_ways("a bad file for a good one", one, one, with("a", "c"), new, files_after = with("a", "b"))
+  pl_ways("one more at the end", one, one, with("a", "b"), lazy = either, later = either,
+          earlier = either, files_after = with("a", "b", "c"))
+  pl_ways("one more in front", one, one, with("a", "b"), lazy = either, later = either,
+          earlier = either, files_after = with("c", "a", "b"))
+  # A run that knows all its files did not read the list of the other one in a turn.
+  named <- c("for (p in c('b.csv', 'a.csv')) {", pl_reads("  d", "p"),
+             "  d <- dplyr::arrange(d, txt)", "}")
+  pl_ways("named in the script", one, named, with("b", "a"))
+  pl_ways("named in a list", named, one, with("b", "a"))
+  # In memory, and the word comes in at the step.
+  made <- function(name, how) {
+    c(top, "for (i in seq_len(nrow(cfg))) {", pl_reads(name, "cfg$path[i]", "FALSE"),
+      sprintf("%1$s <- dplyr::mutate(%1$s, txt = %2$s('c', 'n/a', txt))", name, how), "}")
+  }
+  good <- list(before = with("a", "e"), more = with("e", "e", "a"), turned = with("e", "a"))
+  pl_ways("told in other words, a file more", made("d", "sub"), made("d", "gsub"), good$before,
+          moved, lazy = either, later = either, earlier = either, files_after = good$more)
+  pl_ways("told in other words, a file more in front", made("d", "sub"), made("d", "gsub"),
+          good$before, lazy = either, later = either, earlier = either,
+          files_after = with("e", "a", "e"))
+  pl_ways("under another name, a file more", made("d", "sub"), made("k", "sub"), good$before,
+          lazy = either, later = either, earlier = either, files_after = good$more)
+  pl_ways("under another name in other words, turned round", made("d", "sub"), made("k", "gsub"),
+          good$before, moved, lazy = either, later = pl_says(new = "na_words", open = 1L),
+          earlier = pl_says(new = "na_words", open = 1L), files_after = good$turned)
+})
+
+test_that("tables of one name are told apart by two files that are known, and by no less", {
+  skip_if_not_installed("readr")
+  skip_if_not_installed("vroom")
+  good <- function(from) pl_rows(c("a", "b"), id = from + 0:1)
+  bad <- function(from) pl_rows(c("a", "n/a"), id = from + 0:1)
+  files <- list(a.csv = good(1), b.csv = bad(3))
+  # vroom() is given a list, and of an element of a vector it is not on record
+  # which file it was, also in a run that read everything.
+  read <- function(name, path) {
+    sprintf("%s <- vroom::vroom(%s, altrep = LAZY, col_types = 'ddc', show_col_types = FALSE)", name, path)
+  }
+  fs <- "fs <- c('a.csv', 'b.csv')"
+  ways <- list(
+    "written out" = c(read("x", "'a.csv'"), read("y", "'b.csv'")),
+    "elements" = c(fs, read("x", "fs[1]"), read("y", "fs[2]")),
+    "a loop" = c(fs, "for (f in fs) {", read("  d", "f"), "}"),
+    "a loop over numbers" = c(fs, "for (i in 1:2) {", read("  d", "fs[i]"), "}")
+  )
+  for (pair in list(1:2, 2:1, 3:4, 4:3)) {
+    expect_identical(pl_in_full(ways[[pair[[1L]]]], ways[[pair[[2L]]]], files), pl_says(),
+                     label = paste(names(ways)[pair], collapse = ", then "))
+  }
+  # What a step of base R made in a loop goes back to no file.
+  loop <- function(...) {
+    c("for (f in c('a.csv', 'b.csv', 'a.csv')) {", pl_reads("  d", "f"), ...,
+      "  d <- dplyr::filter(d, v > 0)", "}")
+  }
+  sorted <- loop("  d <- d[order(d$v), ]")
+  expect_identical(pl_in_full(loop(), sorted, files)$new, "na_words")
+  expect_identical(pl_in_full(sorted, loop(), files), pl_says(gone = 1L))
+  # A function reads two files into tables that have a name, or does one step more.
+  load <- function(...) {
+    c("load <- function(p) {", pl_reads("  d", "p"), ..., "  d", "}", "x <- load('a.csv')",
+      "y <- load('b.csv')")
+  }
+  more <- load("  d <- dplyr::mutate(d, w = 1)")
+  twice <- list(a.csv = good(1), b.csv = pl_rows(c("a", "b"), id = c(3, 3)))
+  expect_identical(pl_in_full(load(), more, twice, keys = list(y = "id")), pl_says())
+  expect_identical(pl_in_full(more, load(), twice, keys = list(y = "id")), pl_says())
+  # `d` was sorted when it was the second file, and is bad in the first one now.
+  lines <- c("load <- function(p) readr::read_csv(p, col_types = 'ddc', lazy = LAZY)",
+             "d <- load('a.csv')", "d <- load('b.csv')", "d <- dplyr::arrange(d, txt)")
+  pl_ways("another file of the name", lines, lines, files, pl_says(new = "na_words"), lazy = pl_says(),
+          later = pl_says(), earlier = pl_says(not_before = "na_words"),
+          files_after = list(a.csv = bad(1), b.csv = bad(3)))
+})
+
+test_that("a file whose path was not read is known by how the script gives it", {
+  skip_if_not_installed("readr")
+  bad <- function(from) pl_rows(c("a", "n/a"), id = from + 0:1)
+  clean <- function(from) pl_rows(c("a", "c"), id = from + 0:1)
+  files <- list(a.csv = clean(1), b.csv = bad(3), c.csv = clean(5), d.csv = bad(7))
+  with <- function(...) c(list(cfg.csv = c("path", paste0(c(...), ".csv"))), files)
+  top <- "cfg <- readr::read_csv('cfg.csv', col_types = 'c', lazy = LAZY)"
+  sorted <- "d <- dplyr::arrange(d, txt)"
+  new <- pl_says(new = "na_words")
+  unsure <- pl_says(not_before = "na_words")
+  either <- pl_says(not_before = "na_words", open = 1L)
+  # The path is a value in the call, which does not show it.
+  value <- c(top, "for (i in seq_len(nrow(cfg))) {", "  p <- cfg$path[i]",
+             "  d <- rlang::inject(readr::read_csv(!!p, col_types = 'ddc', lazy = LAZY))", sorted, "}")
+  pl_ways("a value, a bad file for a good one", value, value, with("a", "c"), new,
+          files_after = with("a", "b"))
+  pl_ways("a value, turned round", value, value, with("a", "b"), lazy = either, later = either,
+          earlier = either, files_after = with("b", "a"))
+  # A loop that is written out, turn by turn.
+  loop <- function(lazy) {
+    c(top, "for (i in seq_len(nrow(cfg))) {", pl_reads("d", "cfg$path[i]", lazy), sorted, "}")
+  }
+  turns <- function(paths, lazy = "LAZY") {
+    c(top, unlist(lapply(paths, function(path) c(pl_reads("d", path, lazy), sorted))))
+  }
+  paths <- c("cfg$path[1]", "cfg$path[2]")
+  pl_ways("written out", loop("LAZY"), turns(paths), with("a", "b"), later = either,
+          earlier = either)
+  pl_ways("written out, tables in memory", loop("FALSE"), turns(paths, "FALSE"), with("a", "b"),
+          lazy = either, later = either, earlier = either)
+  others <- c("cfg[['path']][1]", "cfg[['path']][2]")
+  pl_ways("in other words", turns(paths), turns(others), with("a", "b"))
+  pl_ways("in other words, turned round", turns(paths), turns(rev(others)), with("a", "b"))
+  # A table that is read in the call of another step has no name.
+  by <- function(read, path, more = "") {
+    sprintf("%s(%s, col_types = 'ddc', lazy = LAZY%s)", read, path, more)
+  }
+  join <- function(path) {
+    c(top, "u <- data.frame(id = 1:8, w = 8:1)",
+      sprintf("k <- dplyr::left_join(u, %s, by = 'id')", by("readr::read_csv", path)))
+  }
+  pl_ways("without a name", join(paths[[1L]]), join(others[[1L]]), with("a", "b"), new,
+          lazy = unsure, earlier = unsure, files_after = with("b", "a"))
+  pl_ways("without a name, bad in both", join(paths[[2L]]), join(others[[2L]]), with("a", "b"))
+  listed <- function(...) c(top, "t <- list()", sprintf("t$x <- dplyr::arrange(%s, txt)", by(...)))
+  pl_ways("without a name, by another function", listed("readr::read_csv", paths[[1L]]),
+          listed("readr::read_delim", others[[1L]], ", delim = ','"), with("b", "d"),
+          later = either, earlier = either)
+})
+
+test_that("a file is known by its path where that was read, or is written out", {
+  skip_if_not_installed("readr")
+  files <- list(cfg.csv = c("path", "a.csv"), a.csv = pl_rows(c("a", "c")),
+                b.csv = pl_rows(c("b", "n/a")), c.csv = pl_rows(c("g", "h")),
+                d.csv = pl_rows(c("d", "n/a")), e.csv = pl_rows(c("e", "f")))
+  top <- "cfg <- readr::read_csv('cfg.csv', col_types = 'c', lazy = LAZY)"
+  # Of these the first path is written out, and the second is not.
+  among <- function(...) {
+    c(top, sprintf("for (p in list(%s)) {", paste(c(...), collapse = ", ")), pl_reads("d", "p"),
+      "d <- dplyr::arrange(d, txt)", "}")
+  }
+  before <- among("'b.csv'", "cfg$path[1]")
+  after <- replace(files, "cfg.csv", list(c("path", "d.csv")))
+  new <- pl_says(new = "na_words")
+  pl_ways("one of two is written out", before, before, files, new, files_after = after)
+  pl_ways("and comes after it now", before, among("cfg$path[1]", "'b.csv'"), files, new,
+          files_after = after)
+  # Two that are both known are not one, whichever the other file is.
+  pl_ways("another one is written out", before, among("'d.csv'", "cfg$path[1]"), files,
+          pl_says(new = "na_words", gone = 1L))
+  # Nor are they when one call has read them.
+  edit <- "d <- dplyr::mutate(d, txt = sub('c', 'n/a', txt))"
+  two <- c(top, "p <- 'c.csv'", pl_reads("e", "p"), pl_reads("d", "cfg$path[1]"), edit)
+  one <- c(top, "p <- 'e.csv'", pl_reads("d", "p"), edit)
+  pl_ways("another call reads the table now", two, one, files, pl_says(gone = 1L))
+  pl_ways("another call read the table before", one, two, files, new)
+  # Read by its path in one run, and by a variable in the other.
+  both <- function(...) {
+    read <- "vroom::vroom(%s, altrep = LAZY, col_types = 'ddc', show_col_types = FALSE)"
+    sprintf("t <- list(%s)", paste(sprintf(read, c(...)), collapse = ", "))
+  }
+  pl_ways("in a list", both("'a.csv'", "'b.csv'"),
+          c("fs <- c('a.csv', 'b.csv')", both("fs[1]", "fs[2]")), files,
+          later = pl_says(open = 1L), earlier = pl_says(not_before = "na_words"))
+})
+
+test_that("what is made of the files of a loop after it is not one of its turns", {
+  skip_if_not_installed("readr")
+  files <- list(a.csv = pl_rows(letters[1:3]), b.csv = pl_rows(c("a", "n/a", "c")),
+                c.csv = pl_rows(letters[4:6]))
+  with <- function(...) c(list(cfg.csv = c("path", paste0(c(...), ".csv"))), files)
+  top <- "cfg <- readr::read_csv('cfg.csv', col_types = 'c', lazy = LAZY)"
+  stacked <- c(top, "all <- list()", "for (i in seq_len(nrow(cfg))) {",
+               pl_reads("  d", "cfg$path[i]"), "  all[[i]] <- d", "}",
+               "all <- dplyr::bind_rows(all)")
+  lost <- pl_says(open = 1L)
+  unsure <- pl_says(not_before = "na_words")
+  pl_ways("the last file leaves", stacked, stacked, with("a", "b", "c"), later = lost,
+          earlier = unsure, files_after = with("a", "b"))
+  pl_ways("the first file leaves", stacked, stacked, with("a", "b", "c"), later = lost,
+          earlier = unsure, files_after = with("b", "c"))
+  # What is saved and read back goes by a file that is known, and it is not known
+  # what was saved in it.
+  saved <- function(x, y) {
+    c(top, pl_reads(x, "cfg$path[1]"), sprintf("saveRDS(%s, 't.rds')", x),
+      sprintf("%s <- readRDS('t.rds')", y))
+  }
+  rows <- "duplicate_rows"
+  twice <- list(cfg.csv = c("path", "a.csv"),
+                a.csv = pl_rows(c("a", "a", "b"), c(5, 5, 6), c(1, 1, 2)))
+  pl_ways("saved and read back, and renamed", saved("x", "y"), saved("k", "m"), twice,
+          lazy = pl_says(not_before = rows, open = 1L),
+          later = pl_says(not_before = rows, open = 2L),
+          earlier = pl_says(not_before = c(rows, rows), open = 1L))
+})
+
 test_that("a check that needed a value that was not in memory was not made, and no other", {
   skip_if_not_installed("readr")
   # What a run says that could read the value, and what is said of it next to a
-  # run that could not.
+  # run that could not. A column that lost its zeros is not among the ones that
+  # are listed as guessed, so that `list` is not known to be the same either.
   values <- c(input = "in.csv", none = "zz", class = "NA", key = "id", word = "z", never = "never",
               group = "g")
   files <- list(
@@ -8150,11 +10300,16 @@ test_that("a check that needed a value that was not in memory was not made, and 
   r <- "r <- utils::read.csv('r.csv')"
   many <- c("join_many_to_many", "join_unmatched")
   cases <- list(
-    "the file it is read from" = list("d <- utils::read.csv(input)", "leading_zeros"),
-    "the file it is read from, without a name" = list("invisible(utils::read.csv(input))", "leading_zeros"),
-    "the words for a missing value" = list("d <- utils::read.csv('in.csv', na.strings = none)", "leading_zeros"),
+    "the file it is read from" = list("d <- utils::read.csv(input)", "leading_zeros", list = "types_guessed"),
+    "the file it is read from, without a name" = list(
+      "invisible(utils::read.csv(input))", "leading_zeros", list = "types_guessed"
+    ),
+    "the words for a missing value" = list(
+      "d <- utils::read.csv('in.csv', na.strings = none)", "leading_zeros", list = "types_guessed"
+    ),
     "the words for a missing value, to read.table()" = list(
-      "d <- utils::read.table('in.csv', header = TRUE, sep = ',', na.strings = none)", "leading_zeros"
+      "d <- utils::read.table('in.csv', header = TRUE, sep = ',', na.strings = none)", "leading_zeros",
+      list = "types_guessed"
     ),
     "the words for a missing value, to readr" = list(
       "d <- readr::read_csv('big.csv', na = none, show_col_types = FALSE)", "big_int"
@@ -8199,7 +10354,8 @@ test_that("a check that needed a value that was not in memory was not made, and 
     # Of what is only worth knowing it is not said that it is gone.
     listed <- vapply(eager$flags, function(f) f$code %in% codes && f$severity != "info", logical(1L))
     expect_identical(says(lazy), pl_says(open = sum(listed)), label = name)
-    expect_identical(says(run(FALSE, run(TRUE))), pl_says(not_before = sort(codes)), label = name)
+    expect_identical(says(run(FALSE, run(TRUE))), pl_says(not_before = sort(c(codes, cases[[name]]$list))),
+                     label = name)
     # On record at the step, in the area of the report the finding belongs to.
     given <- Filter(function(u) identical(u$kind, "given"), lazy$unchecked)
     expect_length(given, 1L)
@@ -8584,14 +10740,16 @@ test_that("what is not known of a step in one of two runs is not a difference be
   }
   either <- list(c(TRUE, TRUE), c(TRUE, FALSE), c(FALSE, TRUE))
 
-  # Files read in a loop go by their order when their paths were not read.
+  # Files read in a loop go by their order when their paths were not read. Then
+  # a problem that one turn had before and another has now is not known to be
+  # gone, or new: the files may be in another order.
   loop <- c("for (at in list(p, q)) {", "  d <- utils::read.csv(at)", "  d <- dplyr::filter(d, id > 0)", "}")
   for (lazy in either) {
     label <- paste(lazy, collapse = " then ")
     expect_identical(says(loop, files(b = words), files(b = words), lazy), pl_says(), label = label)
     expect_identical(says(loop, files(), files(b = words), lazy), pl_says(new = "na_words"), label = label)
     expect_identical(says(loop, files(a = words), files(), lazy), pl_says(gone = 1L), label = label)
-    expect_identical(says(loop, files(a = words), files(b = words), lazy), pl_says(new = "na_words", gone = 1L),
+    expect_identical(says(loop, files(a = words), files(b = words), lazy), pl_says(not_before = "na_words", open = 1L),
                      label = label)
     # A table that has no name either is the same one in the same turn, and in
     # another turn it is not known to be.
@@ -8666,6 +10824,11 @@ test_that("a table that has another name may be the same one when a path was not
     # A table that kept its name is known by it, and is not the one that has another.
     kept <- says(read(a = "p", b = "q"), read(a = "p", b = "q", more = "'a.csv'"), files(words), files(words), lazy)
     expect_identical(kept, pl_says(new = c("na_words", guessed(1L))), label = label)
+    # And one that both runs have is not the one that one of them has alone.
+    some <- function(name, from) sprintf("%s <- dplyr::filter(p, id > %d)", name, from)
+    fewer <- says(c(read(p = "p"), some("one", 5L), some("both", 1L)), c(read(p = "p"), some("both", 6L)),
+                  files(), files(), lazy)
+    expect_identical(fewer[c("new", "gone")], list(new = "empty_result", gone = 1L), label = label)
     # Nor is a table the one that another verb made: each of them brought in what it has.
     made <- says(c(read(one = "p"), "two <- dplyr::bind_rows(one, data.frame(id = 9L, txt = 'n/a'))"),
                  c(read(three = "p"), "four <- dplyr::mutate(three, txt = replace(txt, id == 2, 'n/a'))"),
@@ -8938,6 +11101,15 @@ test_that("the steps of two runs are paired by what they make and do, then by fi
   vroom <- c("d", "vroom", "vroom(p)", "p.csv")
   other <- c("d", "read_csv", "read_csv(q)", "q.csv")
   expect_identical(pairs(steps(other, vroom, keep), steps(read, other, keep)), c("n2", "n1", "n3"))
+  # A file that is read into two tables, and one whose path one of the runs did not read.
+  into <- function(name, op, file) c(name, op, paste0(op, "(x)"), file)
+  expect_identical(pairs(steps(into("e", "vroom", "p.csv"), into("d", "vroom", "p.csv")),
+                         steps(into("d", "read_csv", "p.csv"), into("e", "read_csv", "p.csv"))), c("n2", "n1"))
+  unread <- "<unread>"
+  expect_identical(pairs(steps(into("d", "vroom", unread)),
+                         steps(into("d", "read_csv", "p.csv"), into("e", "read_csv", unread))), "n1")
+  expect_identical(pairs(steps(into("d", "vroom", "p.csv"), into("e", "vroom", unread)),
+                         steps(into("d", "read_csv", unread))), c("n1", NA))
   # The turns of a loop: by their files, and by their order where the files
   # are others altogether.
   turn <- function(file, last = FALSE, op = "read_csv") {

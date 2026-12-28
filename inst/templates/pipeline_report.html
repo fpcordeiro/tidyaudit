@@ -671,7 +671,7 @@ function flagMini(f) {
   return '<div class="flag-mini ' + f.severity + '">' + sevDot(f.severity) + '<div><div class="t">' + rich(f.title) + ruleTag(f) + '</div>' +
     (f.detail ? '<div class="dt">' + rich(f.detail) + '</div>' : '') + '</div></div>';
 }
-function ruleTag(f) { var a = AREA[f.area]; return (a ? '<span class="atag" title="' + esc(a.checks) + '">' + esc(a.title) + '</span>' : '') + (f['new'] ? '<span class="atag new" title="Not present in the earlier run">new</span>' : (f.not_checked_before ? '<span class="atag" title="The earlier run did not examine what this finding is about, so it is not known to be new">not checked before</span>' : '')); }
+function ruleTag(f) { var a = AREA[f.area]; return (a ? '<span class="atag" title="' + esc(a.checks) + '">' + esc(a.title) + '</span>' : '') + (f['new'] ? '<span class="atag new" title="Not present in the earlier run">new</span>' : (f.not_checked_before ? '<span class="atag" title="One of the two runs did not examine all it takes to say whether this is new">not checked before</span>' : '')); }
 function codeBlock(n) {
   var st = S[n.stmt];
   if (!st || !st.code) return '';
@@ -1014,9 +1014,9 @@ function renderOverview() {
     var gone = A(D.drift.resolved);
     var listed = function (fs) { return '<div class="card">' + fs.map(function (f) { return '<div class="gap">' + sevDot(f.severity) + ' ' + rich(f.title) + ' <span class="mono muted">' + esc(f.where || '') + '</span></div>'; }).join('') + '</div>'; };
     if (gone.length) h += '<details class="fold"><summary>' + gone.length + ' finding' + (gone.length === 1 ? '' : 's') + ' from the earlier run no longer appear' + (gone.length === 1 ? 's' : '') + '</summary>' + listed(gone) + '</details>';
-    // Not the same as gone: this run did not examine what they are about.
+    // Not the same as gone: one of the runs did not examine what would tell.
     var lost = A(D.drift.unconfirmed);
-    if (lost.length) h += '<details class="fold" open><summary>' + lost.length + ' finding' + (lost.length === 1 ? '' : 's') + ' from the earlier run could not be looked for in this run: what ' + (lost.length === 1 ? 'it is' : 'they are') + ' about was not examined</summary>' + listed(lost) + '</details>';
+    if (lost.length) h += '<details class="fold" open><summary>' + lost.length + ' finding' + (lost.length === 1 ? '' : 's') + ' from the earlier run could not be looked for: one of the two runs did not examine all it takes to say whether ' + (lost.length === 1 ? 'it is' : 'they are') + ' gone</summary>' + listed(lost) + '</details>';
     h += '</div>';
   }
 

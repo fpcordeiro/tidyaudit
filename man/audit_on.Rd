@@ -69,7 +69,8 @@ no longer appears, or as one that could not be looked for. A step is known
 by the table it makes and by its call, and in a loop over files by the
 file. If the script was edited in between, it is known by what is still
 the same of these: a file read with another function is the same step, and
-a table that was only given another name is the same table. Two files are
+a table that was only given another name is the same table, if the audit
+knows the file it was read from or the call that made it. Two files are
 the same if they are in the same place, or in the same place as seen from
 the directory the run began in. What one of the runs does not know,
 because it was not in memory (see the details of \code{\link[=audit_pipeline]{audit_pipeline()}}), is

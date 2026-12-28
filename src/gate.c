@@ -14,8 +14,8 @@
  *     readable. Such a vector computes from what is in its two slots and from
  *     nothing else, so both are looked at, whatever each is used for;
  *   - a vector in any other deferred form, only once R can hand out its data
- *     without work: its values are in memory. Never while the session is
- *     closing, when what it is made of may be gone;
+ *     without work: its values are in memory. Never once what it is made of
+ *     is gone, nor while the session closes, when it may be;
  *   - a list or an expression vector, when every element is readable, at any
  *     depth;
  *   - a call, a formula, a pair list, when everything written into it is;
@@ -80,14 +80,27 @@ typedef struct {
   pl_set met;
 } pl_seen;
 
-/* Set while the session is closing (see tidyaudit_closing()). */
+/* Set while the audit is ended by its session closing (see
+   tidyaudit_closing()). */
 static int pl_closing = 0;
 
+/* TRUE when `x`, a vector in a package's deferred form, has nothing left to
+   be asked for: the handle on what it is made of is empty, and it has no
+   values of its own. A package lets go of what it holds when the session
+   closes, and code of the script's can still run after that, in a finalizer,
+   with the audit on. A column of arrow asked for its data then takes the
+   whole process down, and nothing can catch it. */
+static int pl_gone(SEXP x) {
+  SEXP slot = R_altrep_data1(x);
+  return TYPEOF(slot) == EXTPTRSXP && R_ExternalPtrAddr(slot) == NULL &&
+    R_altrep_data2(x) == R_NilValue;
+}
+
 /* TRUE when the values of `x`, a vector in a package's deferred form, are in
-   memory. Asking calls the package, which a session that is closing may have
-   told to let go of what `x` is made of: nothing is asked then. */
+   memory. Asking calls the package, so nothing is asked of a vector that has
+   nothing left, nor of any while the session closes on the audit. */
 static int pl_made(SEXP x) {
-  return !pl_closing && DATAPTR_OR_NULL(x) != NULL;
+  return !pl_closing && !pl_gone(x) && DATAPTR_OR_NULL(x) != NULL;
 }
 
 static pl_seen pl_fresh(void) {
@@ -360,10 +373,10 @@ static void pl_form(const pl_seen *seen, char *into, size_t size) {
  * An audit that is still running when its session closes is finished by a
  * function R runs on the way out. R runs those newest first, and so before
  * this one the ones by which packages free what they made during the audit:
- * the data behind every column they have not converted yet. A column of arrow
- * asked for its data after that takes the whole process down, and nothing
- * can catch it. So from then on no vector in a package's deferred form is
- * said to be in memory, and nobody asks it for anything.
+ * the data behind every column they have not converted yet. pl_gone() knows
+ * that of a vector with the usual handle. A package can keep one elsewhere,
+ * so from then on no vector in a package's deferred form is said to be in
+ * memory, and nobody asks it for anything.
  */
 SEXP tidyaudit_closing(SEXP on) {
   int was = pl_closing;

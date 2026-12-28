@@ -516,12 +516,13 @@
     if (is.na(keep_all) && !diag$sorted) {
       .pl_away(".keep_all", c("distinct", "distinct_arbitrary"))
     }
-    diag$keep_all <- isTRUE(keep_all)
+    # NA when it is not known.
+    diag$keep_all <- keep_all
     # Dropping an exact copy loses nothing. Only rows that differ from the
     # one kept make the choice matter.
     # It takes every value of every column of the input: only when all of
     # them are in memory (pipeline-gate.R).
-    if (diag$keep_all && !diag$sorted && as.double(n_in) * .pl_ncol(x) <= s$opts$dup_cells) {
+    if (isTRUE(keep_all) && !diag$sorted && as.double(n_in) * .pl_ncol(x) <= s$opts$dup_cells) {
       left <- .pl_names(x)[!.pl_cols_ok(x)]
       if (length(left)) {
         diag$conflicting <- .pl_unexamined(.pl_why_cols(left))
@@ -867,7 +868,7 @@
     number <- function(col) .pl_numeric_column(.pl_col_prof(s, node, col))
     cols <- Filter(number, setdiff(node$col_names, but))
     .pl_away(gone, c("leading_zeros", "big_int"), cols)
-    if (length(cols)) .pl_away(gone, "types_guessed")
+    .pl_away(gone, "types_guessed", cols)
   }
   if (!text_reader || node$nrow == 0L || isTRUE(diag$types_declared)) {
     # Not wanted.

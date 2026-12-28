@@ -1674,7 +1674,7 @@
 # records of .pl_unchecked() use. A code that is not listed comes from a check
 # that is always made: it rests on names, types or numbers of rows.
 .pl_check_of <- list(
-  join_float_key = "join", join_key_type = "join", join_na_keys = "join",
+  join_float_key = "join", join_na_keys = "join",
   join_recoverable = "join", join_many_to_many = "join", join_row_growth = "join",
   join_no_match = "join", join_unmatched = "join", join_rows_lost = "join",
   filter_na = "filter", drop_na = "drop_na",
@@ -1699,6 +1699,10 @@
 # they find.
 .pl_by_column <- c("columns", "edit", "na_rm", "text")
 
+# The findings about a step that list the columns they hold for, and that can be
+# raised without all of the columns having been looked at.
+.pl_lists_columns <- c("missing_rose", "types_guessed")
+
 # The findings about the table a step left that are read off the first one it
 # was given as well.
 .pl_from_input <- c("empty_result", "missing_rose", "pivot_list")
@@ -1719,10 +1723,13 @@
   if (identical(u$kind, "given")) {
     return(any(vapply(u$unsaid, function(a) {
       if (is.null(a$codes)) return(.pl_basis(f) == "step")
-      f$code %in% a$codes && (is.null(a$columns) || any(unlist(f$columns) %in% a$columns))
+      f$code %in% a$codes && (is.null(a$columns) || f$code %in% .pl_lists_columns ||
+                                any(unlist(f$columns) %in% a$columns))
     }, logical(1L))))
   }
   if (!identical(u$kind, .pl_check_of[[f$code]])) return(FALSE)
+  # A table can have more than one declared key, under each of its names one.
+  if (identical(u$kind, "key")) return(setequal(unlist(f$columns), u$columns))
   !u$kind %in% .pl_by_column || any(unlist(f$columns) %in% u$columns)
 }
 

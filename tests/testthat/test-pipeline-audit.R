@@ -162,6 +162,31 @@ test_that("changes made outside tracked verbs are adopted and linked", {
   expect_equal(pl_named(audit, "out")$parents, wide$id)
 })
 
+test_that("a step is not linked to a table that is gone and whose place it took", {
+  # Two steps that return a table which is in the same place.
+  audit <- pl_run(c(
+    "collect.held <- function(x, ...) x$table",
+    "held <- structure(list(table = data.frame(id = 1:3)), class = 'held')",
+    "x <- dplyr::collect(held)", "rm(x)", "y <- dplyr::collect(held)",
+    "k <- dplyr::filter(y, id > 1)"))
+  expect_identical(pl_named(audit, "k")$parents, pl_named(audit, "y")$id)
+  # R gives the place of a table that is gone to another one when it needs one.
+  turn <- function(i) c(
+    "d <- data.frame(id = c(1, 2, 3), v = c(5, 6, 7))", "d <- dplyr::filter(d, id > 0)",
+    "gc()", "d <- dplyr::arrange(d, id)", "d <- dplyr::slice_head(d, n = 9)"
+  )
+  audit <- pl_run(unlist(lapply(1:20, turn)))
+  ops <- vapply(audit$nodes, function(n) n$op, "")
+  given <- vapply(audit$nodes[ops %in% c("arrange", "slice_head")], function(n) n$parents, "")
+  before <- match(names(given), names(audit$nodes)) - 1L
+  expect_length(given, 40L)
+  expect_identical(unname(given), names(audit$nodes)[before])
+  # One that returns what it was given does not take its place.
+  audit <- pl_run(c("d <- data.frame(id = 1:3)", "e <- dplyr::ungroup(d)",
+                    "k <- dplyr::filter(d, id > 1)"))
+  expect_identical(pl_named(audit, "k")$parents, pl_named(audit, "d")$id)
+})
+
 test_that("files link scripts, and overwriting an input is flagged", {
   # The paths go into script text, where a backslash would start an escape.
   dir <- normalizePath(tempfile("pl-io-"), winslash = "/", mustWork = FALSE)

@@ -1883,6 +1883,59 @@ test_that("scripts named by a relative path are found after an earlier one chang
                c("one.R", "two.R"))
 })
 
+test_that("base's source() is known by what it is, whatever it is called", {
+  outer <- tidyaudit:::.pl_source_frame()
+  file <- pl_script("frame <- tidyaudit:::.pl_source_frame()")
+  on.exit(unlink(file), add = TRUE)
+  found <- function(run) {
+    env <- new.env()
+    run(file, local = env)
+    !identical(env$frame, outer)
+  }
+  # Called by a name, from a list, and as it is.
+  ways <- list(
+    named = function(fn, ...) {
+      source <- fn
+      source(...)
+    },
+    listed = function(fn, ...) {
+      tools <- list(source = fn)
+      tools$source(...)
+    },
+    given = function(fn, ...) do.call(fn, list(...))
+  )
+  # A copy with a line of its own is not base's. A function that calls base's
+  # is not either, and base's is the one that runs the file.
+  copy <- base::source
+  body(copy) <- call("{", quote(NULL), body(copy))
+  own <- function(...) base::source(...)
+  for (way in names(ways)) {
+    run <- function(fn) function(...) ways[[way]](fn, ...)
+    expect_true(found(run(base::source)), label = way)
+    expect_true(found(run(own)), label = way)
+    expect_false(found(run(copy)), label = way)
+  }
+})
+
+test_that("an audit ends with the file it was started in when that file has a source() of its own", {
+  on.exit(pl_end(), add = TRUE)
+  file <- pl_script(c(
+    "tidyaudit::audit_on(open = FALSE, quiet = TRUE)",
+    "x <- data.frame(id = 1:3)", "y <- dplyr::filter(x, id > 1)"
+  ))
+  own <- pl_script(c("source <- function(f, ...) base::source(f, ...)", readLines(file)))
+  on.exit(unlink(c(file, own)), add = TRUE)
+  for (path in c(file, own)) {
+    # What the file defines is there for the call that runs it.
+    (function() source(path, local = TRUE))()
+    expect_true(pl_clean())
+    audit <- audit_last()
+    expect_identical(audit$name, basename(path))
+    expect_identical(unname(vapply(audit$nodes, `[[`, "", "op")), c("data.frame", "filter"))
+    expect_false(audit$failed)
+  }
+})
+
 test_that("a script sourced with chdir = TRUE is shown as it was written", {
   dir <- pl_dir()
   on.exit(unlink(dir, recursive = TRUE), add = TRUE)
@@ -5915,6 +5968,8 @@ test_that("source() is given what it would come to, in its own order, and no mor
   writeLines(c("options(pl_ran = basename(getwd()))", "2 + 2"), child)
   broken <- file.path(dir, "broken.R")
   writeLines("one <-", broken)
+  dir.create(file.path(dir, "sub"))
+  writeLines("setwd('sub')", file.path(dir, "moves.R"))
   file <- sprintf("say('file', '%s')", child)
   calls <- c(
     file,
@@ -5934,18 +5989,29 @@ test_that("source() is given what it would come to, in its own order, and no mor
     paste0(file, ", chdir = say('chdir', 1)"),
     paste0(file, ", chdir = say('chdir', 'TRUE')"),
     paste0(file, ", chdir = say('chdir', 'no')"),
+    paste0(file, ", chdir = say('chdir', NA)"),
     paste0(file, ", local = say('local', TRUE), spaced = say('spaced', FALSE)"),
+    # `chdir` is looked at when the file was read, and what it does to that
+    # file comes too late.
+    sprintf("say('file', '%s'), chdir = say('chdir', TRUE)", broken),
+    sprintf(paste("{ cat('2 + 2', file = '%1$s'); '%1$s' },",
+                  "chdir = { cat('3 + 3', file = '%1$s'); FALSE }"), file.path(dir, "changed.R")),
+    # A file named without a folder moves the session nowhere, and nobody
+    # brings it back from where the script goes.
+    sprintf("{ setwd('%s'); 'moves.R' }, chdir = TRUE", dir),
+    sprintf("'%s', chdir = TRUE", file.path(dir, "moves.R")),
     # Files there is nothing to read from.
     sprintf("say('file', '%s')", broken), "say('file', '')", "say('file', character())",
     "say('file', 7)", ""
   )
   lines <- c(
-    "asked <- list(); got <- list(); now <- character()",
+    "asked <- list(); got <- list(); now <- character(); home <- getwd()",
     "say <- function(what, value) { now <<- c(now, what); value }",
     unlist(lapply(seq_along(calls), function(i) c(
       "now <- character(); options(pl_ran = NULL)",
       sprintf("got[[%d]] <- tryCatch(source(%s), error = function(e) conditionMessage(e))", i, calls[[i]]),
-      sprintf("asked[[%d]] <- c(now, ran = getOption('pl_ran'))", i)
+      sprintf("asked[[%d]] <- c(now, ran = getOption('pl_ran'), at = basename(getwd()))", i),
+      "setwd(home)"
     )))
   )
   plain <- pl_counted(lines, audited = FALSE)
@@ -5955,8 +6021,14 @@ test_that("source() is given what it would come to, in its own order, and no mor
     expect_identical(env$asked[[i]], plain$asked[[i]], label = calls[[i]])
     expect_identical(env$got[[i]], plain$got[[i]], label = calls[[i]])
   }
-  expect_identical(plain$asked[[2L]], "local")
-  expect_named(plain$asked[[12L]], c("", "", "ran"))
+  here <- basename(getwd())
+  expect_identical(plain$asked[[2L]], c("local", at = here))
+  expect_identical(plain$asked[[12L]], c("file", "chdir", ran = basename(dir), at = here))
+  at <- function(text) grep(text, calls, fixed = TRUE)
+  expect_identical(plain$asked[[at("broken.R'), chdir")]], c("file", at = here))
+  expect_identical(plain$got[[at("changed.R")]]$value, 4)
+  moved <- vapply(plain$asked[at("moves.R")], `[[`, "", "at")
+  expect_identical(moved, c("sub", here))
 
   # What is not in memory of a file that R does not come to is not read.
   skip_if_not_installed("readr")

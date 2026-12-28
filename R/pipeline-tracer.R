@@ -1526,7 +1526,13 @@
   # registration, or later uses of the variable would link to the wrong node.
   # If more of the table was in memory by now, what is on record of that here
   # is noted for the steps that are given the table from now on.
+  #
+  # What is on record at this place can also be a table that is gone: R gives
+  # its place to another one, and in a loop that is soon one of the same shape,
+  # whose columns begin and end as those did. A step returned the table on
+  # record only if it was given that table, or a variable holds it.
   first <- .pl_find(s, fp)
+  if (!is.null(first) && !first %in% parents && is.null(.pl_env_name(s, fp$addr))) first <- NULL
   if (is.null(first)) {
     assign(fp$addr, id, envir = s$addr)
   } else if (!identical(node$cols, s$nodes[[first]]$cols)) {

@@ -66,27 +66,20 @@
 .pl_same_objects <- function(x, y) .Call(C_pl_same_objects, x, y)
 
 # TRUE when the call in frame `k` of the call stack runs base's own function
-# `name`.
+# `name`, whatever it was called by. A script can have a function by that name,
+# or a copy of base's with changes of its own: base's function is the one whose
+# body is the very object that base has.
 #
-# sys.function() would hand over the function that runs there. It makes a copy
-# to do so, of all that hangs on the function as well, and that reads a value
-# that is not in memory. So the function is told by its frame, which shows that
-# it was made in base and has the arguments of the one it is taken for. A copy
-# of that one that a script made its own changes to shows the same. It is
-# found by the name it was called by, where that name can be looked up without
-# running anything.
+# sys.function() makes a copy of the function it hands over, and of all that
+# hangs on it, which reads a value that is not in memory. So it is asked only
+# for a function that was made in base and has the arguments of the one it is
+# taken for. The frame shows both.
 .pl_runs <- function(k, name) {
   known <- get(name, envir = baseenv())
   frame <- sys.frame(k)
-  if (!.pl_same_env(parent.env(frame), .BaseNamespaceEnv) ||
-      !all(names(formals(known)) %in% names(frame))) {
-    return(FALSE)
-  }
-  fn <- sys.call(k)[[1L]]
-  if (is.symbol(fn)) {
-    fn <- .pl_find_fn(as.character(fn), sys.frame(sys.parents()[[k]]), raw = TRUE)
-  }
-  !is.function(fn) || .pl_is_fn(fn, known)
+  .pl_same_env(parent.env(frame), .BaseNamespaceEnv) &&
+    all(names(formals(known)) %in% names(frame)) &&
+    rlang::is_reference(body(sys.function(k)), body(known))
 }
 
 # What stands for a value of the script's that the audit came to, in a

@@ -238,7 +238,7 @@ audit_pipeline <- function(scripts, name = NULL, report = NULL,
       # frame is this one.
       ofile <- scripts[[i]]
       .pl_run_script(s, .pl_script_path(scripts[[i]], paths[[i]]), env, echo = echo,
-                     chdir = chdir, label = scripts[[i]])
+                     chdir = isTRUE(chdir), label = scripts[[i]])
     }
   }
   finished <- TRUE
@@ -744,9 +744,18 @@ audit_last <- function() .pl$last
   # only if the session does, so a function the script defines prints the same
   # with and without the audit.
   if (!isTRUE(getOption("keep.source"))) exprs <- parse(text = lines, keep.source = FALSE)
-  if (isTRUE(chdir)) {
-    old <- setwd(dirname(file))
-    on.exit(setwd(old), add = TRUE)
+  # As in source(): `chdir` is looked at once the file was read, and there is
+  # nowhere to go for a file that is named without a folder.
+  if (chdir) {
+    path <- dirname(file)
+    if (path != ".") {
+      owd <- getwd()
+      if (is.null(owd)) {
+        stop(simpleError("cannot 'chdir' as current directory is unknown", call))
+      }
+      on.exit(setwd(owd), add = TRUE)
+      setwd(path)
+    }
   }
   out <- NULL
   for (i in seq_along(exprs)) {
@@ -1041,11 +1050,11 @@ audit_last <- function() .pl$last
 # which file is run, because a script that ran must never be replaced by the
 # report, and where it runs, because the scripts of audit_pipeline() share an
 # environment of their own and not the global one. Whatever else the call
-# says is left for source() to evaluate, if and when it would. source() looks
-# at `local` first, then at `echo`, and stops there if it can make nothing of
-# them; and it does not look at `file` at all when it is given `exprs`. So it
-# is done here in the same order, and a call that will not come to `file` is
-# handed on with that not evaluated.
+# says is left to be evaluated if and when source() would. source() looks at
+# `local` first, then at `echo`, and stops there if it can make nothing of
+# them; it does not look at `file` at all when it is given `exprs`, and at
+# `chdir` only when it has read the file. So it is done here in the same order,
+# and a call that will not come to `file` is handed on with that not evaluated.
 .pl_source <- function(file, local = FALSE, echo = FALSE, chdir = FALSE) {
   given <- names(match.call(expand.dots = FALSE))[-1L]
   s <- .pl$session
@@ -1072,8 +1081,7 @@ audit_last <- function() .pl$last
     }
   }
   followed <- !s$paused && !is.null(script)
-  simple <- followed && all(given %in% c("file", "local", "echo", "chdir"))
-  if (simple && (!"chdir" %in% given || flag(chdir))) {
+  if (followed && all(given %in% c("file", "local", "echo", "chdir"))) {
     return(invisible(.pl_run_script(s, script, where, echo = echo, chdir = chdir,
                                     call = sys.call())))
   }
@@ -1083,13 +1091,12 @@ audit_last <- function() .pl$last
   # time. A constant needs no replacing. `local` is replaced whenever it was
   # given: an expression that came to FALSE here may not come to FALSE again.
   # Anything but an environment for it is for source() to refuse, in its own
-  # words, and so is an `echo` or a `chdir` that is neither TRUE nor FALSE.
+  # words, and so is an `echo` that is neither TRUE nor FALSE.
   written <- sys.call()
   call <- match.call(expand.dots = FALSE)
   call[[1L]] <- quote(source)
   if (reads && is.language(call$file)) call["file"] <- list(.pl_inline(file))
   if (is.environment(where) && is.language(call$echo)) call["echo"] <- list(.pl_inline(echo))
-  if (simple && is.language(call$chdir)) call["chdir"] <- list(.pl_inline(chdir))
   if ("local" %in% given || !identical(where, globalenv())) {
     call["local"] <- list(.pl_inline(where))
   }

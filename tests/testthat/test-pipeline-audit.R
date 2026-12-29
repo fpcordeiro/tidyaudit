@@ -1411,6 +1411,8 @@ test_that("the way a session ends decides whether a script under Rscript failed"
   # nothing then, and only a new error message does.
   expect_false(verdict(own_last = TRUE)$failed)
   expect_true(verdict(own_last = TRUE, message = "new words")$failed)
+  # One that a handler took does not.
+  expect_false(verdict(own_last = TRUE, message = "new words", handled = TRUE)$failed)
   # Where the audit runs the statements itself it sees their errors itself.
   expect_false(verdict(callback = FALSE)$failed)
   expect_true(verdict(callback = FALSE, status = 1L)$failed)
@@ -2252,9 +2254,9 @@ test_that("under Rscript an error fails the run however the session is told to e
   expect_true(says("own.html", '"failed":true'))
   expect_true(says("own.html", "same words"))
 
-  # The same `.Last()` in a script that reaches its end.
+  # One in a script that reaches its end, with an error that it handles.
   fine <- pl_rscript(c(
-    ".Last <- function() invisible(NULL)",
+    ".Last <- function() tryCatch(stop('no lock file'), error = function(e) NULL)",
     on("fine.html"), "r <- try(stop('handled'), silent = TRUE)", step
   ))
   expect_equal(fine$status, 0L)

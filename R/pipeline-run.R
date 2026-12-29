@@ -1512,7 +1512,10 @@ audit_last <- function() .pl$last
     own_last = exists(".Last", envir = globalenv(), inherits = FALSE),
     # The message of the error R last reported, when there is a new one since
     # the statement that is running began.
-    message = if (unseen) .pl_errmsg_text(s) else NULL
+    message = if (unseen) .pl_errmsg_text(s) else NULL,
+    # Whether R only handed that error to a handler. One that it reports ends
+    # its line, and so does one that went through try().
+    handled = !grepl("\n$", geterrmessage(), useBytes = TRUE)
   )
 }
 
@@ -1530,7 +1533,7 @@ audit_last <- function() .pl$last
 #    session that R closed in good order ran `.Last()`, and one it halted did
 #    not. With a `.Last()` of the script's own in the way of the audit's, or
 #    in a sourced script, a new error message is the only sign left of an
-#    error.
+#    error, and it is none when a handler took that error.
 .pl_exit_verdict <- function(f) {
   failed <- function(message, status = NULL) {
     list(failed = TRUE, message = message, status = status, unread = FALSE)
@@ -1552,7 +1555,7 @@ audit_last <- function() .pl$last
       return(failed(f$message %||% "The session ended before this statement finished."))
     }
   }
-  if (is.null(f$message)) fine else failed(f$message)
+  if (is.null(f$message) || isTRUE(f$handled)) fine else failed(f$message)
 }
 
 # The status quit() was called with, the way R reads it: anything that is not

@@ -9421,10 +9421,12 @@ test_that("a column of one table is not that of another by the same name", {
              "j <- dplyr::arrange(j, txt)", "j <- dplyr::select(j, id, txt)")
   pl_unseen("a column of the first table", lines,
             list(a.csv = c("id,cust,txt", "1,k7,p", "2,k8,q"), b.csv = c("id,txt", "k7,n/a", "k8,x")), n = 2L)
-  # They are joined by the `id` of `b`, and `j` has the one of `a`.
+  # They are joined by the `id` of `b`, and `j` has the one of `a`. In `a` it is the same
+  # when each row of that has its match, and in `b` it has another name.
   lines <- c(read, "j <- dplyr::right_join(a, b, by = c(cust = 'id'))", "j <- dplyr::arrange(j, id)")
-  pl_unseen("a key that goes by the other name", lines,
-            list(a.csv = c("id,cust,memo", "p1,k7,p", "p2,n/a,q"), b.csv = c("id,txt", "k7,x", "n/a,y")), n = 2L)
+  keys <- function(...) list(a.csv = c("id,cust,memo", "p1,k7,p", ...), b.csv = c("id,txt", "k7,x", "n/a,y"))
+  pl_unseen("a key that goes by the other name", lines, keys("p2,n/a,q"), n = 1L)
+  pl_unseen("a key that goes by the other name, and not all match", lines, keys("p2,n/a,q", "p3,k9,r"), n = 2L)
   # The names of the tables take the place of `txt`.
   lines <- c(sub("ccc", "cc", read), "s <- dplyr::bind_rows(x = a, y = b, .id = 'txt')",
              "s <- dplyr::arrange(s, id)")
@@ -9597,6 +9599,43 @@ test_that("what a step may have made is not taken for what was found further up"
   before <- c(read, "s <- dplyr::arrange(d, txt)")
   after <- c(read, "e <- dplyr::mutate(d, word = txt)", "s <- dplyr::arrange(e, word)")
   pl_ways("by another name", before, after, then, pl_says(new = "na_words"), lazy = unsure, later = unsure)
+})
+
+test_that("a join that gives every row of a table once leaves nothing out", {
+  skip_if_not_installed("readr")
+  read <- c(pl_reads("a"), "k <- data.frame(id = as.numeric(IDS), w = 1)")
+  file <- function(...) list(a.csv = pl_rows(c(11:29, ...)))
+  # Each finding is about one of the rows, or about a share of all of them.
+  says <- function(label, step, ids, words = TRUE, share = words) {
+    lines <- c(gsub("IDS", ids, read, fixed = TRUE), step, "s <- dplyr::arrange(j, txt)")
+    codes <- c("na_words", "text_number")
+    unsure <- pl_says(new = codes[c(words, share)], not_before = codes[!c(words, share)])
+    pl_ways(paste0(label, ": ", step), lines, lines, file("30"), pl_says(new = codes), lazy = unsure,
+            earlier = unsure, files_after = file("n/a"))
+  }
+  every <- c("left_join(a, k, by = 'id')", "right_join(k, a, by = 'id')", "full_join(a, k, by = 'id')",
+             "inner_join(a, k, by = 'id')", "semi_join(a, k, by = 'id')")
+  for (join in every) says("a match for each", paste0("j <- dplyr::", join), "1:20")
+  for (join in every[1:3]) says("not a match for each", paste0("j <- dplyr::", join), "1:12")
+  says("no match", "j <- dplyr::anti_join(a, k, by = 'id')", "30:32")
+  says("a match for each", "j <- merge(a, k, by = 'id')", "1:20")
+  says("not a match for each", "j <- merge(a, k, by = 'id', all.x = TRUE)", "1:12")
+  # With more rows there is another share of them.
+  for (join in every[1:4]) says("some twice", paste0("j <- dplyr::", join), "c(1:20, 1:3)", share = FALSE)
+  # It can be the second table as well, when each of its rows has a match.
+  says("a match for each", "j <- dplyr::left_join(k, a, by = 'id')", "1:20")
+  says("some twice", "j <- dplyr::left_join(k, a, by = 'id')", "c(1:20, 1:3)", share = FALSE)
+  # As many rows are not the same ones, when one was left out and another one is there twice.
+  for (join in c("inner_join(a, k, by = 'id')", "right_join(a, k, by = 'id')", "left_join(k, a, by = 'id')")) {
+    says("one for another", paste0("j <- dplyr::", join), "c(1, 1, 3:20)", words = FALSE)
+  }
+  # Of two rows that match, the second one was left out, and that is the one with the word.
+  lines <- c(gsub("IDS", "1:19", read, fixed = TRUE),
+             "j <- dplyr::left_join(k, a, by = 'id', multiple = 'first')", "s <- dplyr::arrange(j, txt)")
+  twice <- function(...) list(a.csv = pl_rows(c(11:28, ...), id = c(1:19, 19)))
+  pl_ways("the first match", lines, lines, twice("x", "n/a"), lazy = pl_says(not_before = "na_words"),
+          later = pl_says(open = 2L), files_after = twice("n/a", "x"),
+          earlier = pl_says(not_before = c("na_words", "near_unique", "text_number")))
 })
 
 test_that("a step that changes no more than the case of a text and the space around it is known by its call", {
@@ -10652,7 +10691,7 @@ test_that("a file whose path was not read is known by how the script gives it", 
       sprintf("k <- dplyr::left_join(u, %s, by = 'id')", by("readr::read_csv", path)))
   }
   pl_ways("without a name", join(paths[[1L]]), join(others[[1L]]), with("a", "b"), new,
-          lazy = unsure, earlier = unsure, files_after = with("b", "a"))
+          files_after = with("b", "a"))
   pl_ways("without a name, bad in both", join(paths[[2L]]), join(others[[2L]]), with("a", "b"))
   listed <- function(...) c(top, "t <- list()", sprintf("t$x <- dplyr::arrange(%s, txt)", by(...)))
   pl_ways("without a name, by another function", listed("readr::read_csv", paths[[1L]]),

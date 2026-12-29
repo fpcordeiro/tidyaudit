@@ -1082,6 +1082,34 @@
 # The kind of join a step made: "left", "full" and so on.
 .pl_join_type <- function(node) gsub("^merge \\(|\\)$|_join$", "", node$diag$type %||% "")
 
+# TRUE when a join gave every row of the table of step `up`, once or more, with what that
+# one has in the columns `cols`: it is of a kind that keeps them all, or each was seen to
+# have a match. Of a column that both tables have it is the one of either of them, unless
+# they were joined by it.
+.pl_joins_all <- function(x, node, up, cols) {
+  given <- unlist(node$parents)
+  if (!identical(node$class, "join") || length(given) != 2L) return(FALSE)
+  # As in .pl_called_above(), the step can be one that handed on one of the two.
+  at <- match(c(up, unlist(x$nodes[[up]]$parents)), given)
+  at <- at[!is.na(at)][1L]
+  above <- vapply(cols, .pl_called_above, character(1L), x = x, up = up, id = node$id)
+  if (is.na(at) || anyNA(above)) return(FALSE)
+  type <- .pl_join_type(node)
+  # These give no row twice, and nothing of the second table.
+  if (type %in% c("semi", "anti")) return(at == 1L && isTRUE(node$nrow == x$nodes[[up]]$nrow))
+  if (at == 2L) {
+    # Of this one a row that has a match can be left out for another one, and its keys can
+    # have a column of their own.
+    call <- .pl_call_of(node)
+    if (is.null(call) || any(c("multiple", "keep") %in% names(call))) return(FALSE)
+  }
+  unmatched <- node$diag[[c("n_only_x", "n_only_y")[[at]]]]
+  both <- Reduce(`&`, lapply(x$nodes[given], function(t) cols %in% t$col_names))
+  by <- node$diag$by_x[node$diag$by_x == node$diag$by_y]
+  keeps_all <- list(c("full", "left", "nest"), c("full", "right"))[[at]]
+  (type %in% keeps_all || isTRUE(unmatched == 0L)) && !any(both & !cols %in% by)
+}
+
 # What the table of step `up` calls the column that the table of step `id`,
 # made from it, calls `col`: the very same vector, whatever its name, or else
 # the column of that name. NA when it has neither.
@@ -1103,7 +1131,9 @@
   if (is.na(k) && identical(below$class, "join") && identical(role[!is.na(role)][1L], "y")) {
     type <- .pl_join_type(below)
     key <- match(col, below$diag$by_x)
-    if (type %in% c("semi", "anti", if (!is.na(key)) c("left", "inner"))) return(NA_character_)
+    # With `keep = TRUE` each of the two has a column of its own for a key.
+    from_one <- c("left", "inner", if (isTRUE(.pl_call_of(below)[["keep"]])) c("right", "full"))
+    if (type %in% c("semi", "anti", "nest", if (!is.na(key)) from_one)) return(NA_character_)
     if (!is.na(key)) col <- below$diag$by_y[[key]]
   }
   above$col_names[if (is.na(k)) match(col, above$col_names) else k]
@@ -1351,13 +1381,13 @@
 
 # TRUE when the columns `cols` of step `id` of a run have what they had in the
 # table of step `up`, which it was made from, and in as many rows. A step that
-# sorts, or finds no row to leave out, makes other vectors of the same values.
-# Without columns it is asked of the rows alone.
+# sorts, or finds no row to leave out, makes other vectors of the same values, and so
+# does a join that gives every row once. Without columns it is asked of the rows alone.
 .pl_keeps <- function(x, id, up, cols = NULL) {
   node <- x$nodes[[id]]
   isTRUE(node$nrow == x$nodes[[up]]$nrow) && !node$op %in% .pl_repeats &&
     (!length(cols) || all(.pl_passed_on(x, id, up, cols)) || .pl_chooses(node, unlist(cols)) ||
-       .pl_sorts(node))
+       .pl_sorts(node) || .pl_joins_all(x, node, up, unlist(cols)))
 }
 
 # TRUE when there is no value in column `col` of step `id` of a run that was not
@@ -1424,8 +1454,7 @@
   if (code %in% c(.pl_one_value, "category_variants")) {
     return(.pl_only_given(x, id, col, several = code %in% .pl_one_value))
   }
-  up <- unlist(x$nodes[[id]]$parents)
-  length(up) == 1L && .pl_keeps(x, id, up, col)
+  any(vapply(unlist(x$nodes[[id]]$parents), .pl_keeps, logical(1L), x = x, id = id, cols = col))
 }
 
 # TRUE when a finding `code` about columns of the table of step `up` would be
@@ -1440,15 +1469,7 @@
   once <- code != "key_invalid"
   switch(
     node$class,
-    join = {
-      given <- unlist(node$parents)
-      type <- .pl_join_type(node)
-      # Of a column that both tables have it is the one of either of them, unless
-      # they were joined by it.
-      both <- Reduce(`&`, lapply(x$nodes[given], function(t) cols %in% t$col_names))
-      by <- node$diag$by_x[node$diag$by_x == node$diag$by_y]
-      type %in% c("full", c("left", "right")[match(up, given)]) && !any(both & !cols %in% by)
-    },
+    join = .pl_joins_all(x, node, up, cols),
     bind = {
       call <- .pl_call_of(node)
       id <- call[[".id"]] %||% ""

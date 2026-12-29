@@ -1730,7 +1730,10 @@
   if (!identical(u$kind, .pl_check_of[[f$code]])) return(FALSE)
   # A table can have more than one declared key, under each of its names one.
   if (identical(u$kind, "key")) return(setequal(unlist(f$columns), u$columns))
-  !u$kind %in% .pl_by_column || any(unlist(f$columns) %in% u$columns)
+  about <- unlist(f$columns)
+  if (!u$kind %in% .pl_by_column || any(about %in% u$columns)) return(TRUE)
+  # A column without a name is listed by its place.
+  any(is.na(about) | !nzchar(about)) && any(grepl("^column [0-9]+$", u$columns))
 }
 
 # What each area of the report did not look at, in a few words, for the areas

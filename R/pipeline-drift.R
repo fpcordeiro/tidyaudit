@@ -521,6 +521,24 @@
   x$children <- .pl_children(x)
   x$via_file <- .pl_via_file(x)
   x$lineage <- .pl_lineage()
+  # The columns are looked up for every finding that is asked about: by their names, as
+  # findings have them, and by their profiles. One that was examined further down has
+  # another profile there (`late`), and had one or more before (`early`). The call of a
+  # step is parsed once (`parsed`).
+  x$nodes <- lapply(x$nodes, function(node) {
+    if (length(node$col_names)) node$col_names <- .pl_valid_text(node$col_names)
+    node$parsed <- new.env(hash = FALSE, parent = emptyenv())
+    node
+  })
+  x$early <- list2env(if (length(x$late)) split(names(x$late), unname(x$late)) else list())
+  x$late <- list2env(as.list(x$late %||% character()))
+  x$nested <- names(x$columns)[vapply(x$columns, function(p) {
+    identical(.subset2(p, "kind"), "nested")
+  }, logical(1L))]
+  x$columns <- .pl_keyed(x$columns)
+  # What is known of the rules by which its steps left out rows (pipeline-rules.R).
+  x$rules <- new.env(hash = TRUE, parent = emptyenv())
+  assign("code", code, envir = x$rules)
   at <- vapply(x$unchecked, function(u) u$node %||% "", character(1L))
   side <- list(
     x = x, steps = .pl_steps(x, files),
@@ -533,10 +551,10 @@
     # The statements that say what the functions of the scripts do.
     code = code, defines = grep("\\bfunction\\b|\\\\\\(", code, value = TRUE, perl = TRUE),
     said = new.env(hash = TRUE, parent = emptyenv()),
+    unseen = new.env(hash = TRUE, parent = emptyenv()),
     clear = list(below = new.env(hash = TRUE, parent = emptyenv()),
                  above = new.env(hash = TRUE, parent = emptyenv())),
     may_be_of = new.env(hash = TRUE, parent = emptyenv()),
-    rules = new.env(hash = TRUE, parent = emptyenv()),
     kinds = new.env(hash = TRUE, parent = emptyenv())
   )
   stopped <- files[!nzchar(names(files))]
@@ -1000,17 +1018,42 @@
   stats::setNames(called, up)[open]
 }
 
-# The same for a column that none of the tables step `id` was given has, as when it
-# was packed into another one by `nest()` and is a column again: the nearest that
-# have one of that name.
+# The same by the name of the column, which is what a problem is known by further
+# down. A column can be gone and come back, packed into another one by `nest()`,
+# put below others by `pivot_longer()`, or made anew. Then these are the nearest
+# tables that have one of its name with values in it.
 .pl_unseen_by_name <- function(side, f, id) {
-  has <- function(node) unlist(f$columns) %in% .pl_valid_text(node$col_names)
   if (!length(side$left) || !.pl_about_column(f)) return(list())
-  up <- .pl_nearest_above(side$x, id, has)
-  open <- vapply(up, function(to) {
-    any(vapply(side$left[[to]], .pl_covers, logical(1L), f = f))
-  }, logical(1L))
-  stats::setNames(rep(list(unlist(f$columns)), sum(open)), up[open])
+  x <- side$x
+  name <- unlist(f$columns)
+  if (is.null(side$unseen$named)) {
+    # The steps that left something out, in order, by the names of the columns they have. A
+    # name can be empty, or missing, and that of a list cannot.
+    called <- lapply(x$nodes[intersect(side$steps$id, names(side$left))], `[[`, "col_names")
+    of <- paste0(".", unlist(called, use.names = FALSE))
+    assign("named", split(rep(names(called), lengths(called)), of), envir = side$unseen)
+  }
+  open <- side$unseen$named[[paste0(".", name)]]
+  if (!isTRUE(match(open[1L], side$steps$id) < match(id, side$steps$id))) return(list())
+  up <- .pl_nearest_above(x, id, function(node) isTRUE(.pl_has_values(x, node, name)))
+  up <- Filter(function(to) any(vapply(side$left[[to]], .pl_covers, logical(1L), f = f)),
+               intersect(up, open))
+  stats::setNames(rep(list(name), length(up)), up)
+}
+
+# TRUE when column `col` of a table has values in it, FALSE when it has lists or
+# tables, which the audit does not look into, and NA when there is none.
+.pl_has_values <- function(x, node, col) {
+  k <- match(col, node$col_names)
+  if (is.na(k)) NA else !node$cols[[k]] %in% x$nested
+}
+
+# TRUE when what is in the columns that step `id` of a run has made was in other
+# columns of its table before, or in the lists and tables that were in one.
+.pl_unpacks <- function(x, id) {
+  node <- x$nodes[[id]]
+  identical(node$class, "reshape") ||
+    any(vapply(x$nodes[unlist(node$parents)], function(up) any(x$nested %in% up$cols), logical(1L)))
 }
 
 # The tables that a key of the columns `cols`, all of them there, is declared
@@ -1049,13 +1092,12 @@
 .pl_called_above <- function(x, up, id, col) {
   above <- x$nodes[[up]]
   below <- x$nodes[[id]]
-  called <- .pl_valid_text(above$col_names)
-  same <- below$cols[match(col, .pl_valid_text(below$col_names))]
+  same <- below$cols[match(col, below$col_names)]
   k <- NA_integer_
   if (length(same) && !is.na(same)) {
     k <- match(same, above$cols)
     # Examined at this step, it has another profile than the one above.
-    if (is.na(k)) k <- match(same, x$late[above$cols])
+    if (is.na(k) && length(was <- x$early[[same]])) k <- which(above$cols %in% was)[1L]
   }
   role <- below$roles[match(c(up, unlist(above$parents)), unlist(below$parents))]
   if (is.na(k) && identical(below$class, "join") && identical(role[!is.na(role)][1L], "y")) {
@@ -1064,7 +1106,7 @@
     if (type %in% c("semi", "anti", if (!is.na(key)) c("left", "inner"))) return(NA_character_)
     if (!is.na(key)) col <- below$diag$by_y[[key]]
   }
-  called[if (is.na(k)) match(col, called) else k]
+  above$col_names[if (is.na(k)) match(col, above$col_names) else k]
 }
 
 # What a finding that was raised without having examined all it is about is
@@ -1093,7 +1135,7 @@
   if (is.na(id)) return("no step")
   node <- side$x$nodes[[id]]
   has <- if (identical(.pl_basis(f), "column")) {
-    all(unlist(f$columns) %in% .pl_valid_text(node$col_names))
+    all(unlist(f$columns) %in% node$col_names)
   } else {
     !identical(f$code, "key_invalid") || length(.pl_key_names(node, unlist(f$columns))) > 0L
   }
@@ -1215,7 +1257,7 @@
 # at all. It read no part of a column that was not examined.
 .pl_saw_part <- function(x, id, col, code) {
   node <- x$nodes[[id]]
-  p <- x$columns[[node$cols[[match(unlist(col), .pl_valid_text(node$col_names))]]]]
+  p <- x$columns[[node$cols[[match(unlist(col), node$col_names)]]]]
   !.pl_is_unexamined(p) &&
     (isTRUE(p$approx) ||
        (code == "category_variants" && identical(p$kind, "chr") && is.null(p$n_variant_groups)))
@@ -1226,11 +1268,13 @@
 .pl_called_below <- function(id, x, up, cols) {
   above <- x$nodes[[up]]
   below <- x$nodes[[id]]
-  called <- .pl_valid_text(below$col_names)
-  same <- above$cols[match(cols, .pl_valid_text(above$col_names))]
+  same <- above$cols[match(cols, above$col_names)]
   k <- match(same, below$cols, incomparables = NA)
-  if (anyNA(k)) k <- ifelse(is.na(k), match(x$late[same], below$cols, incomparables = NA), k)
-  out <- called[ifelse(is.na(k), match(cols, called), k)]
+  for (i in which(is.na(k) & !is.na(same))) {
+    late <- x$late[[same[[i]]]]
+    if (!is.null(late)) k[[i]] <- match(late, below$cols)
+  }
+  out <- below$col_names[ifelse(is.na(k), match(cols, below$col_names), k)]
   # One of that name can be another column of the table above.
   for (i in which(is.na(k) & !is.na(out))) {
     if (!identical(.pl_called_above(x, up, id, out[[i]]), cols[[i]])) out[[i]] <- NA
@@ -1261,15 +1305,22 @@
 # vector as one in the tables of the steps `up`.
 .pl_passed_on <- function(x, id, up, cols) {
   node <- x$nodes[[id]]
-  mine <- node$cols[match(unlist(cols), .pl_valid_text(node$col_names))]
-  above <- unlist(lapply(x$nodes[unlist(up)], `[[`, "cols"))
-  !is.na(mine) & mine %in% c(above, x$late[above])
+  tables <- x$nodes[unlist(up)]
+  vapply(node$cols[match(unlist(cols), node$col_names)], function(one) {
+    !is.na(one) && any(vapply(tables, function(t) {
+      one %in% t$cols || any(x$early[[one]] %in% t$cols)
+    }, logical(1L)))
+  }, logical(1L), USE.NAMES = FALSE)
 }
 
 # The call of a step, and NULL when it is not on record in full.
 .pl_call_of <- function(node) {
-  call <- tryCatch(str2lang(.pl_valid_text(node$call %||% "")), error = function(e) NULL)
-  if (is.call(call)) call
+  if (is.null(node$parsed$call)) {
+    call <- tryCatch(str2lang(.pl_valid_text(node$call %||% "")), error = function(e) NULL)
+    if (is.null(node$parsed)) return(if (is.call(call)) call)
+    assign("call", list(if (is.call(call)) call), envir = node$parsed)
+  }
+  node$parsed$call[[1L]]
 }
 
 # TRUE when a step is `d[order(...), ]`, the way R itself has to sort a table.
@@ -1323,11 +1374,58 @@
     isTRUE(length(unlist(node$parents)) == given)
 }
 
+# TRUE when what a finding `code` is about in column `col` of step `id` of a run can have
+# been made by the step. It was not when that has only left out rows, or has taken the
+# column out of others, or has made no difference to the check.
+.pl_may_make <- function(x, id, col, code) {
+  if (.pl_hands_on(x, id, col, code)) return(FALSE)
+  if (!code %in% c(.pl_one_value, "category_variants")) return(TRUE)
+  if (.pl_unpacks(x, id)) return(FALSE)
+  call <- .pl_call_of(x$nodes[[id]])
+  is.null(call) || !(
+    rlang::is_call(call, "[") || (rlang::is_call(call, "subset") && !is.na(.pl_rule(x, id))) ||
+      (code %in% .pl_of_text && .pl_only_tidies(call, unlist(col), .pl_script(x)$given))
+  )
+}
+
+# The findings about a text that are the same whatever its case and the space around it
+# (.pl_normalize()), and the functions that change no more of it than that.
+.pl_of_text <- c("na_words", "empty_strings", "category_variants")
+.pl_tidying <- c("(", "as.character", "tolower", "toupper", "trimws", "str_to_lower",
+                 "str_to_upper", "str_to_title", "str_trim", "str_squish")
+
+# TRUE when that is all that a call of `mutate()` does to column `col`, by its name or by
+# `across()`. `own` are the names that the script gives something to.
+.pl_only_tidies <- function(call, col, own = NULL) {
+  verb <- .audit_call_name(call[[1L]])
+  if (!verb %in% c("mutate", "transmute", "transform") || .pl_has_gaps(call)) return(FALSE)
+  named <- rlang::names2(call)
+  at <- c(which(named == .pl_rule_verbs[[verb]]), which(!nzchar(named))[-1L])[1L]
+  args <- as.list(call)[-c(1L, at)]
+  tidied <- function(e, its) {
+    while (rlang::is_call(e, setdiff(.pl_tidying, own), n = 1L)) e <- e[[2L]]
+    is.name(e) && as.character(e) %in% its
+  }
+  does <- lapply(args[rlang::names2(args) %in% c("", col)], identity)
+  length(does) > 0L && all(vapply(seq_along(does), function(i) {
+    e <- does[[i]]
+    if (nzchar(rlang::names2(does)[[i]])) return(tidied(e, col))
+    if (!rlang::is_call(e, "across", n = 2L)) return(FALSE)
+    f <- e[[3L]]
+    if (rlang::is_call(f, "function")) return(length(f[[2L]]) == 1L && tidied(f[[3L]], names(f[[2L]])))
+    tidied(if (rlang::is_call(f, "~", n = 1L)) f[[2L]] else as.call(list(f, quote(.x))), c(".x", "."))
+  }, logical(1L)))
+}
+
 # TRUE when a finding `code` about column `col` of step `id` of a run came with a
-# table that the step was given. Of a pair of values each can come with another.
+# table that the step was given. Of a pair of values each can come with another, and
+# what is said of a share of them can hold for some of the rows only.
 .pl_hands_on <- function(x, id, col, code) {
-  code %in% c(.pl_one_value, "category_variants") &&
-    .pl_only_given(x, id, col, several = code %in% .pl_one_value)
+  if (code %in% c(.pl_one_value, "category_variants")) {
+    return(.pl_only_given(x, id, col, several = code %in% .pl_one_value))
+  }
+  up <- unlist(x$nodes[[id]]$parents)
+  length(up) == 1L && .pl_keeps(x, id, up, col)
 }
 
 # TRUE when a finding `code` about columns of the table of step `up` would be
@@ -1347,9 +1445,9 @@
       type <- .pl_join_type(node)
       # Of a column that both tables have it is the one of either of them, unless
       # they were joined by it.
-      both <- Reduce(intersect, lapply(x$nodes[given], `[[`, "col_names"))
+      both <- Reduce(`&`, lapply(x$nodes[given], function(t) cols %in% t$col_names))
       by <- node$diag$by_x[node$diag$by_x == node$diag$by_y]
-      type %in% c("full", c("left", "right")[match(up, given)]) && !any(cols %in% setdiff(both, by))
+      type %in% c("full", c("left", "right")[match(up, given)]) && !any(both & !cols %in% by)
     },
     bind = {
       call <- .pl_call_of(node)
@@ -1361,46 +1459,93 @@
       (!length(node$diag$by) || all(cols %in% node$diag$by)),
     # One row for each group, whatever it was given of it.
     summarise = once && !node$op %in% .pl_repeats && .pl_chooses(node, cols),
-    untracked = .pl_only_stacks(tryCatch(
-      str2lang(.pl_valid_text(x$statements[[node$stmt %||% ""]]$code)), error = function(e) NULL
-    )),
+    untracked = .pl_only_stacks(
+      .pl_parsed(x$statements[[node$stmt %||% ""]]$code), .pl_script(x)$given
+    ),
     FALSE
   )
 }
 
-# TRUE when all that a statement does is to put tables one below the other, as in
-# `rbind(a, b)` and `do.call(rbind, lapply(files, read_csv))`, which the audit does
-# not follow.
-.pl_only_stacks <- function(e) {
-  stacks <- c("rbind", "bind_rows", "rbindlist", "vec_rbind")
-  while (rlang::is_call(e, c("<-", "=", "(", "suppressWarnings", "suppressMessages", "try",
-                             "as.data.frame", "as_tibble"))) {
-    e <- e[[length(e)]]
+# TRUE when the table of step `id` of the run `mine` is known to have in its columns `cols`
+# what the one that stands for it (`map`) has in the run `other`: both go back to one file, as
+# it was then and read in the same way, by steps that keep all of these or leave out rows by
+# the same rule.
+.pl_same_data <- function(mine, other, map, id, cols) {
+  repeat {
+    to <- unname(map[id])
+    if (is.na(to)) return(FALSE)
+    a <- mine$x$nodes[[id]]
+    b <- other$x$nodes[[to]]
+    if (a$class == "read") break
+    up <- unlist(a$parents)
+    if (length(up) != 1L || !identical(unlist(b$parents), unname(map[up]))) return(FALSE)
+    above <- vapply(unlist(cols), .pl_called_above, character(1L), x = mine$x, up = up, id = id)
+    kept <- .pl_keeps(mine$x, id, up, cols) && .pl_keeps(other$x, to, map[[up]], cols)
+    if (anyNA(above) || !(kept || isTRUE(.pl_rule(mine$x, id) == .pl_rule(other$x, to)))) {
+      return(FALSE)
+    }
+    id <- up
+    cols <- above
   }
-  if (rlang::is_call(e, c("do.call", "Reduce"), n = 2L)) {
-    if (!any(all.names(e[[2L]]) %in% stacks) && !identical(e[[2L]], "rbind")) return(FALSE)
-    given <- list(e[[3L]])
-  } else if (rlang::is_call(e, stacks)) {
-    given <- as.list(e)[-1L]
-  } else {
-    return(FALSE)
+  file <- function(side, id) side$steps$file[match(id, side$steps$id)]
+  as_it_was <- function(side, node) {
+    f <- side$x$files[[node$file %||% ""]]
+    paste(f$size %||% NA, f$mtime %||% NA, node$nrow, .pl_read_as(side$x, node$id))
   }
-  reads <- function(e) {
-    if (rlang::is_call(e, "function")) e <- e[[3L]]
-    if (is.call(e) && !rlang::is_call(e, c("::", ":::"))) e <- e[[1L]]
-    .pl_reader_named(e)
-  }
-  all(vapply(given, function(e) {
-    if (rlang::is_call(e, "list")) return(!any(vapply(as.list(e)[-1L], is.call, logical(1L))))
-    if (rlang::is_call(e, c("lapply", "map"))) return(length(e) > 2L && reads(e[[3L]]))
-    !is.call(e) || reads(e)
-  }, logical(1L)))
+  b$class == "read" && file(mine, id) == file(other, to) && !startsWith(file(mine, id), "<") &&
+    !grepl("\\bNA\\b", as_it_was(mine, a)) && as_it_was(mine, a) == as_it_was(other, b)
 }
 
-# TRUE when a piece of code names a function that reads a file.
-.pl_reader_named <- function(e) {
-  name <- if (is.name(e)) as.character(e) else if (is.call(e)) as.character(e[[length(e)]])
-  any(vapply(.pl_specs, function(s) s$class == "read" && s$fn %in% name, logical(1L)))
+# TRUE when all that a statement does is to put tables one below the other, as in
+# `rbind(a, b)` and `do.call(rbind, lapply(files, read_csv))`, which the audit does
+# not follow. `own` are the names that the script gives something to.
+.pl_only_stacks <- function(code, own = NULL) {
+  e <- if (length(code) == 1L) code[[1L]]
+  around <- c("(", "suppressWarnings", "suppressMessages", "try", "as.data.frame", "as_tibble")
+  repeat {
+    if (rlang::is_call(e, c("<-", "="), n = 2L) && !is.call(e[[2L]])) {
+      e <- e[[3L]]
+    } else if (rlang::is_call(e, setdiff(around, own)) && length(e) > 1L) {
+      e <- e[[2L]]
+    } else {
+      break
+    }
+  }
+  one_of <- function(f, fns) {
+    (if (is.character(f)) f else .audit_call_name(f)) %in% setdiff(fns, own)
+  }
+  stacks <- c("rbind", "bind_rows", "rbindlist", "vec_rbind")
+  reads <- unique(unlist(lapply(.pl_specs, function(s) if (s$class == "read") s$fn)))
+  # Does a function do no more than hand on what it is given, as in `function(f) read_csv(f)`?
+  only <- function(f, fns) {
+    if (!rlang::is_call(f, "function")) return(one_of(f, fns))
+    does <- f[[3L]]
+    is.call(does) && one_of(does[[1L]], fns) && !any(vapply(as.list(does)[-1L], is.call, NA)) &&
+      all(names(f[[2L]]) %in% all.vars(does))
+  }
+  # A dot is what `%>%` hands on, which can be a part of a table.
+  whole <- function(e) {
+    if (!is.call(e)) return(!identical(e, quote(.)))
+    one_of(e[[1L]], reads) ||
+      (one_of(e[[1L]], "list") && !.pl_has_gaps(e) && all(vapply(as.list(e)[-1L], whole, NA)))
+  }
+  if (!is.call(e) || .pl_has_gaps(e)) return(FALSE)
+  if (one_of(e[[1L]], stacks)) return(all(vapply(as.list(e)[-1L], whole, NA)))
+  if (!one_of(e[[1L]], c("do.call", "Reduce")) || length(e) != 3L || !only(e[[2L]], stacks)) {
+    return(FALSE)
+  }
+  given <- e[[3L]]
+  if (!is.call(given)) return(TRUE)
+  if (.pl_has_gaps(given)) return(FALSE)
+  if (one_of(given[[1L]], "list")) return(whole(given))
+  one_of(given[[1L]], c("lapply", "map")) && length(given) > 2L && only(given[[3L]], reads)
+}
+
+# TRUE when step `id` of a run put whole tables one below the other, and so has all that was
+# in them, whether they are on record or not. A table can be cut in the call itself.
+.pl_stacks_whole <- function(x, id) {
+  node <- x$nodes[[id]]
+  identical(node$class, "bind") && .pl_only_stacks(list(.pl_call_of(node)), .pl_script(x)$given)
 }
 
 # The arguments that say which part of a file to read.
@@ -1666,7 +1811,9 @@
   # that does not have to hold (`strict`), an unexamined table further up is enough.
   above <- function(run, id) {
     side <- if (run == "mine") mine else other
-    once(paste("above", run), id, length(.pl_unseen_above(side, f, id)) > 0L)
+    once(paste("above", run), id, {
+      length(.pl_unseen_above(side, f, id)) > 0L || length(.pl_unseen_by_name(side, f, id)) > 0L
+    })
   }
   can_be <- function(id, run, strict) once(paste("can be", run, strict), id, {
     a <- step(id, if (run == "mine") mine else other)
@@ -1761,7 +1908,7 @@
       (nzchar(a$code) && a$code == b$code && setequal(mine$defines, other$defines) &&
          identical(unname(map[given(mine, id)]), given(other, to)))
     !a$in_turns && !b$in_turns && told && isTRUE(.pl_alike(b, a)) &&
-      (in_full || isTRUE(.pl_rule(mine, id) == .pl_rule(other, to)))
+      (in_full || isTRUE(.pl_rule(mine$x, id) == .pl_rule(other$x, to)))
   }
   # What is said at the steps `ids` of the other run, `same` telling whether each
   # speaks of the same table.
@@ -1803,10 +1950,16 @@
   # What is said about the table of step `id`, and the steps that say it is clear.
   ask_about <- function(id, cols, clear, left) {
     to <- unname(map[id])
-    # Two runs that examined everything would both have it by this name.
+    # Two runs that examined everything would both have it by this name, unless it was
+    # only handed on to this table, and is raised further up.
     title <- mine$steps$title[match(id, mine$steps$id)]
     key <- .pl_flag_keys(list(list(code = f$code, node = id, table = title, columns = cols)), mine)
-    if (.pl_among(key, other$keys)) return(list(said = "there"))
+    if (.pl_among(key, other$keys)) {
+      f$columns <- cols
+      handed_on <- .pl_about_column(f) && .pl_hands_on(mine$x, id, cols, f$code) &&
+        length(.pl_unseen_above(mine, f, id)) > 0L
+      if (!handed_on) return(list(said = "there"))
+    }
     also <- .pl_may_stand_for(mine, other, map, back, id)
     said <- "no step"
     if (!is.na(to) && !to %in% names(also)) {
@@ -1841,39 +1994,60 @@
          by = to[said == "clear"])
   }
 
+  name <- unlist(f$columns)
   first <- NULL
   ways <- character()
   open <- list()
+  # The tables to ask about by the name of the column alone, if no way leads to them.
+  by_name <- list()
+  asked <- character()
   # `key_of` is given for a table that lies between two versions of one with a
   # declared key. There is nothing to ask about it, but it is on the way.
   go_to <- function(id, cols, said, clear, key_of = NULL) {
-    name <- .pl_env_key(said, about(id, cols))
-    if (!is.null(met <- open[[name]])) clear <- intersect(clear, met$clear)
-    open[[name]] <<- list(id = id, cols = cols, said = said, clear = clear, key_of = key_of)
+    key <- .pl_env_key(said, about(id, cols))
+    if (!is.null(met <- open[[key]])) clear <- intersect(clear, met$clear)
+    open[[key]] <<- list(id = id, cols = cols, said = said, clear = clear, key_of = key_of)
   }
   if (length(f$node)) go_to(f$node, f$columns, "clear", character())
-  while (length(open) && length(unique(ways)) < 2L) {
+  while (length(unique(ways)) < 2L) {
+    if (!length(open)) {
+      for (one in by_name[!names(by_name) %in% asked]) go_to(one$id, one$cols, one$said, one$clear)
+      by_name <- list()
+      if (!length(open)) break
+    }
     # The last step first: a table is then asked about once, after every way to it.
     k <- which.max(match(vapply(open, `[[`, "", "id"), names(mine$x$nodes)))
     at <- open[[k]]
     open <- open[-k]
+    asked <- c(asked, about(at$id, at$cols))
     if (is.null(at$key_of)) {
       answer <- ask_about(at$id, at$cols, at$clear, if (is.null(first)) left)
       first <- first %||% answer$said
       if (answer$said == "there") {
+        # With another name it would have been raised once more, and be another finding.
+        if (.pl_about_column(f) && !identical(unlist(at$cols), name)) {
+          ways <- c(ways, "unasked")
+          next
+        }
+        # With the same data the table of this run has it too, and it is not new.
+        if (length(ways) && .pl_same_data(mine, other, map, at$id, at$cols)) return("there")
         ways <- c(ways, "there")
         next
       }
       f$columns <- at$cols
       up <- .pl_unseen_above(mine, f, at$id)
-      if (!length(up) && answer$said == "no step") up <- .pl_unseen_by_name(mine, f, at$id)
+      named <- .pl_unseen_by_name(mine, f, at$id)
+      if (!length(up) && (answer$said == "no step" || .pl_unpacks(mine$x, at$id))) {
+        up <- named
+        named <- list()
+      }
       # It may have come with a table which the step was given and the audit could
       # not tell, unless nothing was found in the other run where that was stacked
-      # with others.
-      untold <- (keyed || .pl_about_column(f)) && .pl_untold_input(mine, at$id) &&
-        .pl_open_somewhere(other, f)
-      if (untold && !(answer$said == "clear" &&
-                        all(vapply(other$x$nodes[answer$by], `[[`, "", "class") == "bind"))) {
+      # with others, nor left open in one that has the name.
+      if ((keyed || .pl_about_column(f)) && .pl_came_untold(mine, other, f, at$id) &&
+            !(answer$said == "clear" &&
+                all(vapply(answer$by, .pl_stacks_whole, logical(1L), x = other$x)) &&
+                !.pl_open_by_name(other, f, mine$steps$title[match(at$id, mine$steps$id)], answer$by))) {
         at$said <- "unasked"
       }
       # What only hands on what it was given is no place for it to have come in. But
@@ -1882,10 +2056,11 @@
             (at$id == f$node || !length(up) || !.pl_hands_on(mine$x, at$id, at$cols, f$code))) {
         at$said <- "unasked"
       }
-      if (!length(up)) {
+      # When the step may have made what was found, this is one of the ways.
+      if (!length(up) || (.pl_about_column(f) && .pl_may_make(mine$x, at$id, at$cols, f$code))) {
         ways <- c(ways, at$said)
-        next
       }
+      if (!length(up) && !length(named)) next
       by <- answer$by
     } else {
       by <- unname(map[at$id])
@@ -1904,6 +2079,11 @@
       }
     } else {
       for (id in names(up)) go_to(id, up[[id]], at$said, at$clear)
+      for (id in names(named)) {
+        key <- about(id, named[[id]])
+        clear <- if (is.null(by_name[[key]])) at$clear else intersect(at$clear, by_name[[key]]$clear)
+        by_name[[key]] <- list(id = id, cols = named[[id]], said = at$said, clear = clear)
+      }
     }
   }
   # Where the ways lead to different answers, as from two tables that were
@@ -1974,22 +2154,51 @@
   stats::setNames(same[may], b$id[may])
 }
 
-# TRUE for a step that was given a table of which it is not on record which one it
-# was, such as one of a list that was written as a call: `bind_rows(list(a, b))`.
-.pl_untold_input <- function(side, id) isTRUE(side$x$nodes[[id]]$inputs_omitted > 0L)
+# TRUE when finding `f` at step `id` of the run `mine` may have come with a table that
+# the step was given and that is not on record, such as one of a list written as a
+# call, `bind_rows(list(a, b))`: the run `other` has one where it was not looked for.
+# It may also be one where the other run found the same: any, when it was not followed
+# at all, and else one that goes by another name in this run, if that did not look at all.
+.pl_came_untold <- function(mine, other, f, id) {
+  node <- mine$x$nodes[[id]]
+  lost <- .pl_all_unsaid(node)
+  if (!lost && !isTRUE(node$inputs_omitted > 0L)) return(FALSE)
+  unseen <- function(side) {
+    left <- unlist(unname(side$left), recursive = FALSE)
+    any(vapply(left, .pl_covers, logical(1L), f = f))
+  }
+  if (unseen(other)) return(TRUE)
+  if (!lost) return(unseen(mine) && .pl_had_it_elsewhere(f, mine, other))
+  any(other$keys$kind == .pl_flag_keys(list(f), mine)$kind) ||
+    any(vapply(other$lost, function(u) identical(u$kind, "table"), logical(1L)))
+}
 
-# TRUE when a run has a table in which finding `f` was not looked for.
-.pl_open_somewhere <- function(side, f) {
-  any(vapply(unlist(unname(side$left), recursive = FALSE), .pl_covers, logical(1L), f = f))
+# TRUE when the run `other` found what `f` is about in a table by a name that the run
+# `mine` does not have, which may be another name of the one that `f` is about.
+.pl_had_it_elsewhere <- function(f, mine, other) {
+  at <- other$keys$node[other$keys$kind == .pl_flag_keys(list(f), mine)$kind]
+  !all(other$steps$title[match(at, other$steps$id)] %in% mine$steps$title)
+}
+
+# TRUE when a run did not look for finding `f` in a table of the name `title`, other than
+# those of the steps `but`: by its name, what was found in that one would be the same.
+.pl_open_by_name <- function(side, f, title, but) {
+  open <- names(side$left)[vapply(side$left, function(records) {
+    any(vapply(records, .pl_covers, logical(1L), f = f))
+  }, logical(1L))]
+  title %in% side$steps$title[side$steps$id %in% setdiff(open, but)]
 }
 
 # TRUE when the table that finding `f` of the run `mine` is about may be one of
-# those that the run `other` did not follow. It is none of them when that run has
-# one by its name.
+# those that the run `other` did not follow, or one that goes by another name there, when
+# it is `mine` that does not know what the table was made of. It is none of them when
+# the other run has one by its name.
 .pl_not_followed <- function(f, mine, other) {
   at <- match(f$node %||% NA_character_, mine$steps$id)
-  other$adrift && !is.na(at) &&
-    !(nzchar(mine$steps$table[[at]]) && mine$steps$title[[at]] %in% other$steps$title)
+  if (is.na(at)) return(FALSE)
+  named <- nzchar(mine$steps$table[[at]]) && mine$steps$title[[at]] %in% other$steps$title
+  lost <- mine$steps$lost[[mine$steps$root[[at]]]]
+  !named && (other$adrift || (lost && .pl_had_it_elsewhere(f, mine, other)))
 }
 
 # TRUE when finding `f` of the run `mine` rests on what its table was made of,

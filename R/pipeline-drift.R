@@ -450,10 +450,11 @@
 
 # TRUE when two calls are the same by their text. NA when that cannot be told,
 # because one of them holds a value that is not shown and they differ in no more
-# than the values, or in a part that was cut off.
-.pl_same_text <- function(a, b) {
+# than the values, or in a part that was cut off. Where a value was not read
+# (`unread`), nor is it known of two that do not differ.
+.pl_same_text <- function(a, b, unread = FALSE) {
   if (is.na(a) || is.na(b)) return(FALSE)
-  if (a == b) return(TRUE)
+  if (a == b) return(!(unread && (.pl_hides(a) || endsWith(a, "\u2026"))) || NA)
   if (!any(.pl_hides(c(a, b)))) return(FALSE)
   if (.pl_shape(a) == .pl_shape(b) || any(endsWith(c(a, b), "\u2026"))) NA else FALSE
 }
@@ -462,8 +463,7 @@
 # be told, because the path of one of them was not read.
 .pl_one_file <- function(a, b) if ("<unread>" %in% c(a, b)) NA else a == b
 
-# TRUE when neither of two runs left anything unexamined. Nothing is open between
-# them then, and what cannot be told to be the same is not.
+# TRUE when neither of two runs left anything unexamined.
 .pl_in_full <- function(a, b) !length(a$unchecked) && !length(b$unchecked)
 
 # What the files of two runs are called when the two are compared: a file that
@@ -658,11 +658,17 @@
   code <- .pl_lazily_or_not(text(function(n) {
     paste(x$statements[[n$stmt %||% ""]]$code, collapse = "\n")
   }))
+  # A call with a value in it that was not read.
+  hides <- vapply(nodes[own], function(n) {
+    isTRUE(n$unread_call) || isTRUE(x$statements[[n$stmt %||% ""]]$unread_call)
+  }, logical(1L))
   list(id = id, op = op, call = call, title = title, named = named, file = file, does = does,
        table = table, reads = reads, up = up, source = source, root = root, stmt = stmt, code = code,
        in_turns = .pl_in_turns(again, stmt, named, table), maybe = character(length(id)),
        moved = character(length(id)), lone = logical(length(id)), unread = logical(length(id)),
-       by = character(length(id)), path = character(length(id)), only = logical(length(id)))
+       by = character(length(id)), path = character(length(id)), only = logical(length(id)),
+       hides = hides, shape = character(length(id)),
+       lost = vapply(nodes[own], .pl_all_unsaid, logical(1L)))
 }
 
 # TRUE for the steps that do the same (`what`) and are not told apart by the
@@ -1410,20 +1416,25 @@
 # Of a table that goes by one name in both runs it is enough that it was read
 # from the same file. One by another name, or without one, can be another table:
 # it has to come from the same place, or to be made of a table by the same call,
-# and it cannot be told when no more than the verb of that is on record.
+# and it cannot be told when no more than the verb of that is on record, or when
+# one of the runs did not follow what the step was given.
 .pl_alike <- function(a, b) {
+  unread <- isTRUE(a$hides) || isTRUE(b$hides)
   one_name <- if (any(nzchar(c(a$table, b$table)))) isTRUE(a$table == b$table) else NA
   if (is.na(a$id) || is.na(b$id)) {
     FALSE
+  } else if (isFALSE(one_name) && (isTRUE(a$lost) || isTRUE(b$lost))) {
+    a$op == b$op && (.pl_same_text(a$call, b$call, unread) || a$does == b$does) && NA
   } else if (is.na(a$up) && isFALSE(one_name)) {
     .pl_same_source(a, b)
   } else if (a$reads) {
     # One part of a file is not the other, nor all of it, where the calls say which.
     .pl_one_file(a$file, b$file) &&
-      (anyNA(c(a$source, b$source)) || .pl_same_text(a$source, b$source))
+      (anyNA(c(a$source, b$source)) || .pl_same_text(a$source, b$source, unread))
   } else {
-    a$op == b$op && ((.pl_same_text(a$call, b$call) && (one_name || .pl_tells(a$call) || NA)) ||
-                       (nzchar(a$does) && .pl_same_text(a$does, b$does)))
+    a$op == b$op &&
+      ((.pl_same_text(a$call, b$call, unread) && (one_name || .pl_tells(a$call) || NA)) ||
+         (nzchar(a$does) && .pl_same_text(a$does, b$does, unread)))
   }
 }
 
@@ -1473,6 +1484,11 @@
     given <- if (!is.na(to)) .pl_inputs(two$x, to)
     id <- c(up, NA_character_)[1L]
     if (.pl_same_name(one, two, map, id, given)) break
+    # The other run did not follow what it was given there.
+    if (!is.na(id) && !map[id] %in% given && isTRUE(two$steps$lost[match(to, two$steps$id)])) {
+      parts[length(parts)] <- parts[length(parts)] || NA
+      break
+    }
   }
   for (i in rev(seq_along(met))) {
     out <- out || parts[[i]]
@@ -1658,7 +1674,9 @@
   # It is not known then whether the file is one that was read (.pl_also_called()).
   if (identical(f$code, "written_twice") && "raw_overwritten" %in% mine$paths) left <- NA_character_
   keyed <- identical(f$code, "key_invalid")
-  in_full <- .pl_in_full(mine$x, other$x)
+  # Nothing is open between two such runs, and what cannot be told to be the same is
+  # not, unless that is for want of a value in a call.
+  in_full <- .pl_in_full(mine$x, other$x) && !any(mine$steps$hides, other$steps$hides)
   step <- function(side, id) lapply(side$steps, `[`, match(id, side$steps$id))
   about <- function(id, cols) .pl_env_key(id, paste(unlist(cols), collapse = "\r"))
   called_above <- function(x, up, id, cols) {
@@ -1878,7 +1896,8 @@
 #   one that makes the table of that name, and stands for one that does not;
 #   any that does the same to the data of a file that may be the same one, the
 #   path of one of the two not having been read (.pl_settle()). This can be the
-#   very one that stands for step `id`.
+#   very one that stands for step `id`;
+#   any that does the same but for a value which one of the runs did not read.
 #
 # Otherwise the file a table comes from says which it is, whatever its name.
 .pl_may_stand_for <- function(mine, other, map, back, id) {
@@ -1903,6 +1922,10 @@
     (b$op == p$op & b$call == p$call) %in% TRUE
   same[open] <- NA
   may <- ifelse(open, one_unread & does_it, may)
+  by_value <- (a$hides | b$hides) & nzchar(a$shape) & b$op == a$op & b$shape == a$shape &
+    (b$file == a$file | a$file == "<unread>" | b$file == "<unread>") & !b$id %in% map[id] & !named
+  same[by_value] <- NA
+  may <- may | by_value
   stats::setNames(same[may], b$id[may])
 }
 
@@ -2075,6 +2098,12 @@
   files <- .pl_called_files(x, baseline)
   sides <- .pl_settle(.pl_side(x, flags[mine], files$now), .pl_side(baseline, old, files$then))
   sides <- .pl_turns(sides$now, sides$then)
+  # What the steps do, but for the values in it when one of the runs did not read them.
+  if (any(sides$now$steps$hides, sides$then$steps$hides)) {
+    text <- .pl_as_shown(sides$now$steps$does, sides$then$steps$does)
+    sides$now$steps$shape <- text$a
+    sides$then$steps$shape <- text$b
+  }
   now <- sides$now
   then <- sides$then
   keys <- .pl_flag_keys(flags[mine], now)

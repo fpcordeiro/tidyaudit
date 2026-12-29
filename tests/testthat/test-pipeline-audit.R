@@ -9843,6 +9843,34 @@ test_that("a step of which the verb alone is on record is known by its statement
           earlier = unsure, files_after = words)
 })
 
+test_that("a step whose call has a value in it that was not read is not known to be the same one", {
+  skip_if_not_installed("readr")
+  # The value was there before the audit began, and nothing else was left unread.
+  run <- function(step, name, lazy, baseline = NULL) {
+    values <- readr::read_csv(I("word,end\nb,.a\n"), col_types = "cc", lazy = lazy)
+    env <- pl_env()
+    env$word <- values$word
+    env$end <- values$end
+    env$x <- data.frame(id = 1:7, g = c("a", "A ", "c", "b", "b", "b", "b"))
+    pl_run(sprintf(step, name), env = env, baseline = baseline)
+  }
+  steps <- list(
+    list("%s <- eval(bquote(subset(x, g != .(word))))", pl_says(not_before = "filter_most")),
+    list("%s <- rlang::inject(dplyr::mutate(x, w = paste(g, !!end)))",
+         pl_says(not_before = "category_variants", open = 1L))
+  )
+  for (step in steps) {
+    for (lazy in list(c(FALSE, TRUE), c(TRUE, FALSE), c(TRUE, TRUE))) {
+      one <- run(step[[1L]], "out", lazy[[1L]])
+      expect_identical(pl_compared(run(step[[1L]], "out", lazy[[2L]], one)), pl_says(), label = step[[1L]])
+      expect_identical(pl_compared(run(step[[1L]], "res", lazy[[2L]], one)), step[[2L]], label = step[[1L]])
+    }
+    # Two runs that read it know.
+    one <- run(step[[1L]], "out", FALSE)
+    expect_identical(pl_compared(run(step[[1L]], "res", FALSE, one)), pl_says(), label = step[[1L]])
+  }
+})
+
 test_that("what a step did is said of a step that does the same kind of thing", {
   skip_if_not_installed("readr")
   skip_if_not_installed("tidyr")

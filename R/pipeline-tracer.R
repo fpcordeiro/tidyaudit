@@ -918,6 +918,8 @@
   node <- s$nodes[[id]]
   if (!is.null(diag)) node$diag <- diag
   if (length(s$away)) node$away <- unique(s$away)
+  # Nothing may have been left out for want of it, but its call is not known in full.
+  if (length(.pl_gone(shown))) node$unread_call <- TRUE
   if (length(rec$warnings)) node$warnings <- unique(rec$warnings)
   if (n_inputs > length(parents)) node$inputs_omitted <- n_inputs - length(parents)
   s$nodes[[id]] <- node
@@ -1617,6 +1619,7 @@
     warnings = character(), n_warnings = 0L, error = NULL,
     assigned = character(), calls = calls
   )
+  if (length(.pl_gone(expr))) s$stmts[[id]]$unread_call <- TRUE
   s$stmt_stack <- c(s$stmt_stack, id)
   s$stmt <- id
   invisible(id)
@@ -1629,6 +1632,7 @@
   if (!is.null(expr) && is.null(stmt$expr)) {
     stmt$expr <- .pl_taken_expr(expr)
     stmt$code <- .pl_deparse(stmt$expr, 2000L)
+    if (length(.pl_gone(stmt$expr))) stmt$unread_call <- TRUE
   }
   stmt$duration <- .pl_now() - stmt$t0
   s$stmts[[id]] <- stmt

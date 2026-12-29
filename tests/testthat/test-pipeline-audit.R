@@ -8814,6 +8814,23 @@ test_that("a name that went on to another file does not say which one it had", {
           year("jan"), lazy = again, later = again)
 })
 
+test_that("a table that is read in the call of another step is the same, lazily or not", {
+  # A column can be called `lazy` as well.
+  strip <- function(text) tidyaudit:::.pl_lazily_or_not(text, nested = TRUE)
+  expect_identical(strip("left_join(u, readr::read_csv(f('a)b'), n_max = 3, lazy = TRUE), by = 'id')"),
+                   "left_join(u, readr::read_csv(f('a)b'), n_max = 3), by = 'id')")
+  expect_identical(strip("bind_rows(vroom(\"a\", altrep = lazily), b, lazy = 1)"), "bind_rows(vroom(\"a\"), b, lazy = 1)")
+  for (same in c("mutate(d, lazy = a)", "f(read_csv(p, lazy = TRUE", "")) expect_identical(strip(same), same)
+  skip_if_not_installed("readr")
+  joined <- function(name) {
+    c("u <- data.frame(id = as.numeric(1:9), w = 1)",
+      sprintf("%s <- dplyr::left_join(u, readr::read_csv('a.csv', col_types = 'ddc', lazy = LAZY), by = 'id')", name))
+  }
+  before <- pl_audit_of(list(a.csv = pl_rows(c("a", "b"))), gsub("LAZY", "TRUE", joined("j")))
+  expect_true("join_unmatched" %in% pl_codes(before))
+  pl_ways("another name", joined("j"), joined("k"), list(a.csv = pl_rows(c("a", "b"))))
+})
+
 test_that("a file whose path was not read is known by the statement, and by what else was read", {
   skip_if_not_installed("readr")
   paths <- c("jan.csv", "feb.csv", "mar.csv", "apr.csv", "may.csv")

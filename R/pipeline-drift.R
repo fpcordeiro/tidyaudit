@@ -520,6 +520,7 @@
   }, character(1L))))
   x$children <- .pl_children(x)
   x$via_file <- .pl_via_file(x)
+  x$lineage <- .pl_lineage()
   at <- vapply(x$unchecked, function(u) u$node %||% "", character(1L))
   side <- list(
     x = x, steps = .pl_steps(x, files),
@@ -535,6 +536,7 @@
     clear = list(below = new.env(hash = TRUE, parent = emptyenv()),
                  above = new.env(hash = TRUE, parent = emptyenv())),
     may_be_of = new.env(hash = TRUE, parent = emptyenv()),
+    rules = new.env(hash = TRUE, parent = emptyenv()),
     kinds = new.env(hash = TRUE, parent = emptyenv())
   )
   stopped <- files[!nzchar(names(files))]
@@ -1359,8 +1361,46 @@
       (!length(node$diag$by) || all(cols %in% node$diag$by)),
     # One row for each group, whatever it was given of it.
     summarise = once && !node$op %in% .pl_repeats && .pl_chooses(node, cols),
+    untracked = .pl_only_stacks(tryCatch(
+      str2lang(.pl_valid_text(x$statements[[node$stmt %||% ""]]$code)), error = function(e) NULL
+    )),
     FALSE
   )
+}
+
+# TRUE when all that a statement does is to put tables one below the other, as in
+# `rbind(a, b)` and `do.call(rbind, lapply(files, read_csv))`, which the audit does
+# not follow.
+.pl_only_stacks <- function(e) {
+  stacks <- c("rbind", "bind_rows", "rbindlist", "vec_rbind")
+  while (rlang::is_call(e, c("<-", "=", "(", "suppressWarnings", "suppressMessages", "try",
+                             "as.data.frame", "as_tibble"))) {
+    e <- e[[length(e)]]
+  }
+  if (rlang::is_call(e, c("do.call", "Reduce"), n = 2L)) {
+    if (!any(all.names(e[[2L]]) %in% stacks) && !identical(e[[2L]], "rbind")) return(FALSE)
+    given <- list(e[[3L]])
+  } else if (rlang::is_call(e, stacks)) {
+    given <- as.list(e)[-1L]
+  } else {
+    return(FALSE)
+  }
+  reads <- function(e) {
+    if (rlang::is_call(e, "function")) e <- e[[3L]]
+    if (is.call(e) && !rlang::is_call(e, c("::", ":::"))) e <- e[[1L]]
+    .pl_reader_named(e)
+  }
+  all(vapply(given, function(e) {
+    if (rlang::is_call(e, "list")) return(!any(vapply(as.list(e)[-1L], is.call, logical(1L))))
+    if (rlang::is_call(e, c("lapply", "map"))) return(length(e) > 2L && reads(e[[3L]]))
+    !is.call(e) || reads(e)
+  }, logical(1L)))
+}
+
+# TRUE when a piece of code names a function that reads a file.
+.pl_reader_named <- function(e) {
+  name <- if (is.name(e)) as.character(e) else if (is.call(e)) as.character(e[[length(e)]])
+  any(vapply(.pl_specs, function(s) s$class == "read" && s$fn %in% name, logical(1L)))
 }
 
 # The arguments that say which part of a file to read.
@@ -1684,7 +1724,7 @@
   }
   # Nothing was found at step `id` of the other run. That goes for a table it has
   # everything of too. And when this run has done the `same` there, it goes for all
-  # the tables it was given: what was lost there was lost in both.
+  # the tables it was given: what got through here would have done so there.
   clear_above <- function(clear, id, cols, same) {
     if (!same && .pl_about_column(f) && .pl_saw_part(other$x, id, cols, f$code)) return(clear)
     open <- list(list(id = id, cols = unlist(cols)))
@@ -1705,7 +1745,9 @@
   # What a step did is on record with its call or, when that is no more than its
   # verb, with the statement: it is the same if the other script has it too, gave
   # it the same tables, as they were then, and defines the same functions. Which
-  # turn of a loop is which is known by their order alone.
+  # turn of a loop is which is known by their order alone. Where one of the runs
+  # left something unexamined, rows that nobody has looked at may have been left
+  # out, and both have to have done that by the same rule.
   given <- function(side, id) {
     at <- match(id, side$steps$id)
     before <- replace(side$steps$title, !side$steps$named, NA)[seq_len(at - 1L)]
@@ -1718,7 +1760,8 @@
     told <- .pl_tells(b$call) ||
       (nzchar(a$code) && a$code == b$code && setequal(mine$defines, other$defines) &&
          identical(unname(map[given(mine, id)]), given(other, to)))
-    !a$in_turns && !b$in_turns && told && isTRUE(.pl_alike(b, a))
+    !a$in_turns && !b$in_turns && told && isTRUE(.pl_alike(b, a)) &&
+      (in_full || isTRUE(.pl_rule(mine, id) == .pl_rule(other, to)))
   }
   # What is said at the steps `ids` of the other run, `same` telling whether each
   # speaks of the same table.
@@ -1825,10 +1868,12 @@
       up <- .pl_unseen_above(mine, f, at$id)
       if (!length(up) && answer$said == "no step") up <- .pl_unseen_by_name(mine, f, at$id)
       # It may have come with a table which the step was given and the audit could
-      # not tell, unless the other run did the same there.
+      # not tell, unless nothing was found in the other run where that was stacked
+      # with others.
       untold <- (keyed || .pl_about_column(f)) && .pl_untold_input(mine, at$id) &&
         .pl_open_somewhere(other, f)
-      if (untold && !(answer$said == "clear" && does_same(at$id, unname(map[at$id])))) {
+      if (untold && !(answer$said == "clear" &&
+                        all(vapply(other$x$nodes[answer$by], `[[`, "", "class") == "bind"))) {
         at$said <- "unasked"
       }
       # What only hands on what it was given is no place for it to have come in. But

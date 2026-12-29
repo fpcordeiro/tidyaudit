@@ -7816,7 +7816,7 @@ test_that("where a table went another way decides what the other run can say of 
     "the same step, of which only the verb is on record" = list(
       c(file("b", TRUE), "try(d <- d[order(d$txt), ], silent = TRUE)"),
       c(file("n/a", TRUE), "try(d <- d[order(d$txt), ], silent = TRUE)"),
-      pl_says(new = "na_words"), pl_says(gone = 1L)
+      pl_says(not_before = "na_words"), pl_says(open = 1L)
     ),
     "another file, in a table by another name" = list(
       c("p <- january", sprintf(read, "a")), c("p <- february", sprintf(read, "b")),
@@ -9438,8 +9438,9 @@ test_that("a problem may have come from any table further up that a step names",
   for (name in names(back)) {
     pl_ways(name, read, c(read, back[[name]]), files, lazy = pl_says(not_before = "na_words"),
             later = pl_says(open = 1L), earlier = pl_says(not_before = "na_words"))
+    unsure <- pl_says(not_before = "na_words")
     pl_ways(paste(name, "(the word is new)"), c(read, back[[name]]), c(read, back[[name]]), clean,
-            pl_says(new = "na_words"), earlier = pl_says(not_before = "na_words"), files_after = files)
+            pl_says(new = "na_words"), lazy = unsure, earlier = unsure, files_after = files)
   }
   # One that names no other table brought the word in itself. A name is that of the
   # last table that was called so, however it was made.
@@ -9450,12 +9451,14 @@ test_that("a problem may have come from any table further up that a step names",
     row <- sprintf("%1$s <- rbind(%1$s, data.frame(id = 9, v = 9, txt = 'n/a'))", name)
     pl_ways(paste("a row in the script:", name), lines, c(lines, row), clean, pl_says(new = "na_words"))
   }
-  # One that chooses rows by another table takes no values from it.
+  # One that chooses rows by another table takes no values from it. Which ones it left
+  # out is not known, and nobody looked at these.
   chosen <- c(pl_reads("a"), pl_reads("d"), "p <- dplyr::arrange(dplyr::filter(a, v > 1), txt)",
               "b <- dplyr::left_join(dplyr::select(p, id), d, by = 'id')",
               "b <- dplyr::arrange(dplyr::filter(b, id %in% a$id), txt)")
   pl_ways("rows chosen by another table", chosen, chosen, c(files, list(d.csv = clean$a.csv)),
-          pl_says(new = "na_words"), later = pl_says(new = "na_words", open = 1L),
+          pl_says(new = "na_words"), lazy = pl_says(not_before = "na_words"),
+          later = pl_says(new = "na_words", open = 1L),
           earlier = pl_says(not_before = c("na_words", "na_words")),
           files_after = c(files, list(d.csv = pl_rows(c("s", "n/a", "q", "r")))))
 })
@@ -9796,9 +9799,8 @@ test_that("a step of which the verb alone is on record is known by its statement
   low <- list(d.csv = pl_rows(c("a", "b", "c", "n/a"), v = 4:1))
   new <- pl_says(new = "na_words")
   unsure <- pl_says(not_before = "na_words")
-  # Clean once the function was done with it: it says so of the table before too.
-  pl_ways("the same", one, one, clean, new, earlier = unsure, files_after = words)
-  # What was left out before may be what is there now.
+  # Clean once the function was done with it, which says nothing of what that left out.
+  pl_ways("the same", one, one, clean, new, lazy = unsure, earlier = unsure, files_after = words)
   others <- list(
     "called in another way" = c(read, keep, "d <- keep(d, 1)", sorted),
     "given another table" = c(read, keep, "d <- dplyr::mutate(d, w = 1)", "d <- keep(d)", sorted)
@@ -9814,7 +9816,8 @@ test_that("a step of which the verb alone is on record is known by its statement
   long <- function(k) {
     c(read, sprintf("d <- d[d$txt %%in%% c(%s) | d$v > %d, ]", toString(sprintf("'none%d'", 1:9)), k), sorted)
   }
-  pl_ways("a call that was cut off", long(1), long(1), clean, new, earlier = unsure, files_after = words)
+  pl_ways("a call that was cut off", long(1), long(1), clean, new, lazy = unsure, earlier = unsure,
+          files_after = words)
   pl_ways("another call from where it was cut off", long(1), long(0), clean, new, lazy = unsure,
           earlier = unsure, files_after = low)
   # What is on record of it still says that a table only got another name.
@@ -9836,11 +9839,152 @@ test_that("a step of which the verb alone is on record is known by its statement
   pl_ways("another table by a name in it, before", c(half, named), fewer, words,
           lazy = pl_says(open = 1L), later = pl_says(open = 1L), earlier = unsure)
   pl_ways("the same tables by the names in it", c(half, named), c(half, named), clean, new,
-          earlier = unsure, files_after = words)
+          lazy = unsure, earlier = unsure, files_after = words)
   # Nor is a step without a name a table it names: it only has the same verb.
   piped <- c(read, keep, "k <- keep(dplyr::arrange(d, v))", "k <- dplyr::arrange(k, txt)")
   pl_ways("another step with a verb in it", piped, append(piped, "dplyr::arrange(d, id)", 2L), clean, new,
-          earlier = unsure, files_after = words)
+          lazy = unsure, earlier = unsure, files_after = words)
+})
+
+test_that("that two calls are the same does not say that they left out the same rows", {
+  skip_if_not_installed("readr")
+  # Two runs that read `d.csv` lazily. `%s` in the lines is what they differ in.
+  said <- function(lines, was, is, before, after) {
+    of <- function(part, files) {
+      lines <- c(pl_reads("d", lazy = "TRUE"), lines, "e <- dplyr::arrange(e, txt)")
+      pl_audit_of(files, gsub("%s", part, lines, fixed = TRUE))
+    }
+    pl_next_to(of(is, after), of(was, before), but = c("k", "ids"))
+  }
+  file <- function(txt, v = c(9, 5, 8, 7, 1), ...) list(d.csv = pl_rows(txt, v = v), ...)
+  there <- c("a", "n/a", "c", "d", "e")
+  # The word was in the file all along, in a row that only the later run kept.
+  by_value <- list(
+    "a value" = c("k <- %s", "e <- dplyr::filter(d, v > k)"),
+    "a value of another one" = c("m <- %s", "k <- m * 1", "e <- d[which(d$v > k), ]"),
+    "a part of a list" = c("m <- list(k = %s)", "e <- subset(d, v > m$k)"),
+    "a value given twice" = c("k <- 1", "k <- %s", "e <- dplyr::filter(d, v > k)"),
+    "a function" = c("keep <- function(v) v > %s", "e <- dplyr::filter(d, keep(v))"),
+    "the argument of a function" = c("keep <- function(d, k) dplyr::filter(d, v > k)", "e <- keep(d, %s)"),
+    "a column that is made" = c("d <- dplyr::mutate(d, w = v - %s)", "e <- dplyr::filter(d, w > 0)"),
+    "a column that is made, and renamed" = c(
+      "d <- dplyr::mutate(d, w = v - %s) |> dplyr::rename(u = w)", "e <- tidyr::drop_na(dplyr::filter(d, u > 0), u)"
+    ),
+    "a column that is made, some rows before" = c(
+      "d <- dplyr::mutate(d, w = v - %s)", "e <- d[d$v > 0, ]", "e <- dplyr::filter(e, w > 0)"
+    ),
+    "a column that is not named" = c("d <- dplyr::mutate(d, w = dplyr::na_if(v, 2 * %s - 7))",
+                                     "e <- tidyr::drop_na(d, -v)"),
+    "a column of the second table" = c(
+      "b <- dplyr::transmute(d, id, v = v - %s)",
+      "e <- dplyr::inner_join(d, b, by = 'id', suffix = c('.a', '')) |> dplyr::filter(v > 0)"
+    ),
+    "a value given by with()" = c("k <- 1", "e <- with(list(k = %s), dplyr::filter(d, v > k))")
+  )
+  unsure <- pl_says(not_before = "na_words")
+  for (name in names(by_value)) {
+    expect_identical(said(by_value[[name]], "6", "4", file(there), file(there)), unsure, label = name)
+  }
+  by_file <- c("k <- read.csv('k.csv')$k", "e <- dplyr::filter(d, v > k)")
+  expect_identical(said(by_file, "", "", file(there, k.csv = c("k", "6")), file(there, k.csv = c("k", "4"))), unsure)
+  by_table <- c("ids <- read.csv('ids.csv')", "e <- dplyr::semi_join(d, ids, by = 'id')")
+  expect_identical(said(by_table, "", "", file(there, ids.csv = c("id", 1, 3)),
+                        file(there, ids.csv = c("id", 1, 2, 3))), unsure)
+  # Nothing but the file has changed, and the row was kept for the other ones that are in it.
+  others <- c("e <- dplyr::filter(d, v > mean(v))", "e <- d[d$v > sum(d$v) / 5, ]",
+              "e <- dplyr::filter(d, v >= dplyr::lag(v, default = 9))")
+  for (line in others) {
+    expect_identical(said(line, "", "", file(there), file(there, v = c(4, 5, 4, 4, 1))), unsure, label = line)
+  }
+  for (line in c("e <- dplyr::slice_head(d, n = 1)", "e <- d[1, ]", "e <- dplyr::filter(d, id == id[1])")) {
+    expect_identical(said(line, "", "", file(there), file(there[c(2, 1, 3:5)])), unsure, label = line)
+  }
+  # It is new in the file, and nothing else has changed.
+  same <- c(by_value[c("a value", "a value of another one", "a part of a list", "a column that is made",
+                       "a column that is made, and renamed")], list(
+    "a function that does no more" = c("keep <- function(d) dplyr::filter(d, .data$v > 6)", "e <- keep(d)"),
+    "several conditions" = "e <- d |> dplyr::filter(!is.na(v), id %in% c(1, 3) | v == 7)",
+    "what a join leaves as it is" = c("ids <- data.frame(id = 1:5, z = 1)",
+                                      "e <- dplyr::left_join(d, ids, by = 'id') |> dplyr::filter(v > 6)"),
+    "all columns" = "e <- dplyr::filter(tidyr::drop_na(d, v), dplyr::if_all(c(id, v), ~ .x > 1))"
+  ))
+  for (name in names(same)) {
+    expect_identical(said(same[[name]], "6", "6", file(letters[1:5]), file(c("a", "b", "n/a", "d", "e"))),
+                     pl_says(new = "na_words"), label = name)
+  }
+})
+
+test_that("what a piece of code makes of a table is known by what is in it", {
+  columns <- c("v", "w", "g")
+  makes <- function(code) {
+    known <- c(k = "one", ks = "several", cfg = "several")
+    vapply(code, function(text) {
+      tidyaudit:::.pl_makes(str2lang(text), columns, list(x = columns, .data = columns), known, "mine")
+    }, character(1L), USE.NAMES = FALSE)
+  }
+  expect_makes <- function(what, ...) {
+    code <- c(...)
+    expect_identical(stats::setNames(makes(code), code), stats::setNames(rep(what, length(code)), code))
+  }
+  expect_makes(
+    "row", "v", "x$v", ".data$v", "v > k", "v > cfg$min", "v > !!k", "is.na(v) | !g %in% ks",
+    "g %in% c('a', 'b')", "dplyr::between(v, 1, k)", "case_when(v > 1 ~ 'a', TRUE ~ g)", "coalesce(v, 0)",
+    "stringr::str_detect(g, '^a')", "across(where(is.character), tolower)", "if_any(everything(), is.na)",
+    "across(c(v, w), ~ .x + 1)", "across(-v, function(z) round(z, 1))"
+  )
+  expect_makes("one", "5", "'a'", "k", "-k * 2", "as.Date('2026-01-01')", "cfg$min", "ks[[2]]")
+  expect_makes("several", "c(1, 2)", "1:3", "ks", "paste0('a', ks)", "list(a = 1)")
+  # It goes by other rows, or takes several values in turns.
+  expect_makes(NA_character_, "v > mean(v)", "v[1]", "v > x$v[1]", "v %in% w", "v > c(1, 2)", "g == ks",
+               "row_number()", "paste(g, collapse = '')", "across(v, ~ .x / max(.x))",
+               "across(v, function(z, m = max(z)) z / m)", "as.Date(g)")
+  # It is not said what it stands for.
+  expect_makes(NA_character_, "z", "x$z", "y$v", "f(v)", "mine(v)", "v > Sys.Date()", "!!v", ".data[[k]]",
+               "{{ v }}", "across(all_of(ks), tolower)", "across(where(is.mine), tolower)", "across(v, mine)",
+               "across(v)", "~ .x", "function(x) x", "get('v')", "x[1, 2]", "if (k > 1) v > 2 else v > 1")
+})
+
+test_that("a name stands for a value of the script when that is given to it once", {
+  values <- function(...) tidyaudit:::.pl_script_values(list(code = c(...)))
+  expect_named(values("k <- 5", "m = k * 2", "6 -> n", "f <- function(x) x + k", "x$a[k] <- 1")$text, c("k", "m", "n"))
+  expect_identical(values("f <- 1", "k <- 5")$at, c(f = 1L, k = 2L))
+  # What it rests on is part of it.
+  m <- function(k) values(paste("k <-", k), "m <- k * 2")$text[["m"]]
+  expect_identical(m(5), m(5))
+  expect_false(m(5) == m(6))
+  for (code in c("k <- 6", "for (k in 1:3) x", "f <- function(k) k", "f <- function() k <<- 1", "names(k) <- 'a'",
+                 "if (x) k <- 1", "with(list(k = 1), x)", "lapply(x, load)", "assign(x, 1)", "if (x) { k \u2026")) {
+    expect_false("k" %in% names(values("k <- 5", code)$text), label = code)
+  }
+  expect_named(values("k <- 5", "f <- function(x) { x \u2026")$text, "k")
+  for (code in c("k <- max(x)", "k <- Sys.Date()", "k <- m", "k <- quote(v > 1)", "if (x) k <- 5", "k <- NULL")) {
+    expect_length(values(code)$text, 0L)
+  }
+  # `c` is the one of R as long as the script has no other.
+  expect_named(values("c <- 1", "k <- c(1, 2)")$text, c("c", "k"))
+  expect_length(values("c <- function(...) 1", "k <- c(1, 2)")$text, 0L)
+})
+
+test_that("a statement that only stacks tables has all that was in them", {
+  stacks <- function(code) tidyaudit:::.pl_only_stacks(str2lang(code))
+  for (code in c("s <- rbind(a, b)", "s <- do.call(rbind, list(a, b))", "s <- do.call('rbind', l)",
+                 "s <- Reduce(rbind, l)", "s <- as.data.frame(do.call(dplyr::bind_rows, l))",
+                 "s <- do.call(rbind, lapply(f, readr::read_csv, lazy = TRUE))",
+                 "s <- do.call(rbind, lapply(f, function(p) read.csv(p)))",
+                 "s <- suppressWarnings(rbind(read.csv('a.csv'), b))")) {
+    expect_true(stacks(code), label = code)
+  }
+  for (code in c("s <- rbind(a[1, ], b)", "s <- do.call(rbind, lapply(l, head, 2))", "s <- do.call(merge, l)",
+                 "s <- do.call(rbind, list(a, b[1, ]))", "s <- rbind(a, f(b))", "s <- cbind(a, b)",
+                 "s <- if (x) rbind(a, b)", "s <- keep(a)", "s",
+                 "s <- do.call(rbind, lapply(f, function(p) head(read.csv(p))))")) {
+    expect_false(stacks(code), label = code)
+  }
+  skip_if_not_installed("readr")
+  lines <- c(pl_reads("a"), pl_reads("b"), "s <- rbind(a, b)")
+  files <- function(txt) list(a.csv = pl_rows(c("x", "y")), b.csv = pl_rows(c("z", txt), id = 3:4))
+  pl_ways("rbind()", lines, lines, files("w"), pl_says(new = "na_words"),
+          files_after = files("n/a"))
 })
 
 test_that("a step whose call has a value in it that was not read is not known to be the same one", {
@@ -10130,8 +10274,8 @@ test_that("in a loop over groups a turn is not known to be that of another run",
   # The parts have names, which say which is which.
   named <- c(read, "for (g in c('x', 'y')) assign(g, dplyr::filter(d, grp == g))",
              "x <- dplyr::arrange(x, txt)")
-  pl_ways("a loop that gives each of them a name", named, named, clean, new, earlier = unsure,
-          files_after = first)
+  pl_ways("a loop that gives each of them a name", named, named, clean, new, lazy = unsure,
+          earlier = unsure, files_after = first)
 })
 
 test_that("the files of a loop are told apart as far as their paths are known", {

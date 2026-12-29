@@ -132,7 +132,12 @@
 #'   the directory the run began in. What one of the runs does not know,
 #'   because it was not in memory (see the details of [audit_pipeline()]), is
 #'   not taken for a difference: a finding that depends on it is marked as not
-#'   checked before, or listed as one that could not be looked for.
+#'   checked before, or listed as one that could not be looked for. The same goes
+#'   for rows that a step left out before the earlier run had looked at them. A
+#'   finding in the other rows is still marked as new if both runs left out rows by
+#'   the same rule. The audit knows that when the step has the same call, with
+#'   nothing in it but columns, values that the script gives once, and common
+#'   functions that take one row at a time, such as `amount > 100` or `!is.na(id)`.
 #' @param messages Logical. If `TRUE`, the audit reports as the code runs:
 #'   after each statement it prints one line for every join and every filter,
 #'   and one for anything else that raised a finding of high or medium

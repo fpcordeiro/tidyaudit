@@ -10867,7 +10867,9 @@ test_that("a table that has another name may be the same one when a path was not
 test_that("missing values that appeared are told of the columns that both runs looked at", {
   skip_if_not_installed("readr")
   # What the second table lacks, or has missing, appears as missing below. The
-  # column `txt` is never read when it was read lazily.
+  # column `txt` is never read when it was read lazily: that some are missing
+  # below is then known, and not whether they were missing before. Where none
+  # are, none have appeared.
   added <- c(v = "id = 4, txt = 'd'", "id,v" = "id = NA_real_, txt = 'd'",
              "txt,v" = "id = 4", "id,txt,v" = "id = NA_real_")
   run <- function(which, lazy, baseline = NULL) {
@@ -10886,11 +10888,13 @@ test_that("missing values that appeared are told of the columns that both runs l
     # The first run read `txt` lazily, or the second, or both did.
     list(c("v", "v"), "v same", "v same", "v same"),
     list(c("v", "id,v"), "id,v new", "id,v new", "id,v new"),
-    list(c("v", "txt,v"), "txt,v not before", "v same", "v same"),
+    list(c("v", "txt,v"), "txt,v new", "v same", "v same"),
     list(c("v", "id,txt,v"), "id,txt,v new", "id,v new", "id,v new"),
-    list(c("txt,v", "v"), "v same", "v same", "v same"),
+    list(c("txt,v", "v"), "v same", "v new", "v same"),
+    list(c("txt,v", "id,txt,v"), "id,txt,v new", "id,v new", "id,v new"),
     list(c("id,v", "v"), "v new", "v new", "v new"),
-    list(c("id,txt,v", "id,v"), "id,v same", "id,v same", "id,v same")
+    list(c("id,txt,v", "id,v"), "id,v same", "id,v new", "id,v same"),
+    list(c("txt,v", "txt,v"), "txt,v not before", "v same", "v same")
   )
   for (case in cases) {
     label <- paste(case[[1L]], collapse = " then ")
@@ -10900,6 +10904,12 @@ test_that("missing values that appeared are told of the columns that both runs l
     expect_identical(said(run(to, TRUE, run(from, FALSE))), case[[3L]], label = label)
     expect_identical(said(run(to, TRUE, run(from, TRUE))), case[[4L]], label = label)
   }
+  # The record of what was not looked at says the same.
+  left <- function(which) {
+    unlist(lapply(run(which, TRUE)$unchecked, function(u) if (identical(u$kind, "changes")) u$columns))
+  }
+  expect_null(left("v"))
+  expect_identical(left("txt,v"), "txt")
 })
 
 test_that("a flag that was not in memory is wanted for what it decides, and for no more", {

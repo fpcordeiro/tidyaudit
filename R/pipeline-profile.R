@@ -490,8 +490,10 @@
         !.pl_same_vector(parent, ia[[k]], node, ib[[k]])) {
       modified <- c(modified, common[[k]])
       # Another vector, and no count on one side: whether the step added
-      # missing values to the column was not looked at.
-      if (!counted) nas_left <- c(nas_left, common[[k]])
+      # missing values to the column was not looked at. Where none are missing
+      # after it, it added none.
+      none <- !.pl_is_unexamined(pb) && identical(pb$n_na, 0L)
+      if (!counted && !none) nas_left <- c(nas_left, common[[k]])
     }
   }
 

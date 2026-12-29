@@ -618,10 +618,23 @@
 
 # A text of code without what says whether a file is read lazily. That is no part of
 # what a step does, and the first thing to be changed when an audit could not examine
-# a table.
-.pl_lazily_or_not <- function(code) {
+# a table. In the call of a step that reads no file itself (`nested`) it is only what a
+# reader is told there: a column can be called `lazy` as well.
+.pl_lazily_or_not <- function(code, nested = FALSE) {
+  if (nested) {
+    of <- grep("\\b(lazy|altrep)\\s*=", code)
+    at <- gregexpr(.pl_read_call, code[of], perl = TRUE)
+    regmatches(code[of], at) <- lapply(regmatches(code[of], at), .pl_lazily_or_not)
+    return(code)
+  }
   gsub(",\\s*(lazy|altrep)\\s*=\\s*[\\w.]+(?=\\s*[,)])", "", code, perl = TRUE)
 }
+
+# The call of a function that can read a file lazily, up to the bracket that closes it.
+.pl_read_call <- paste0(
+  "\\b(?:read_\\w+|vroom)\\s*(\\((?:[^()\"'`]++|\"(?:[^\"\\\\]|\\\\.)*+\"|",
+  "'(?:[^'\\\\]|\\\\.)*+'|`[^`]*+`|(?1))*+\\))"
+)
 
 # Verbs that are one and the same: dplyr's words for two of base R's, and what
 # the audit calls a step of base R that puts a table in the place of another.
@@ -637,7 +650,9 @@
   class <- text(function(n) n$class)
   told <- function(f) {
     said <- text(f)
-    said[class == "read"] <- .pl_lazily_or_not(said[class == "read"])
+    reads <- class == "read"
+    said[reads] <- .pl_lazily_or_not(said[reads])
+    said[!reads] <- .pl_lazily_or_not(said[!reads], nested = TRUE)
     said
   }
   op <- text(function(n) n$op)

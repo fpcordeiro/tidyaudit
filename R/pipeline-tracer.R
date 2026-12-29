@@ -1604,7 +1604,8 @@
   if (identical(.pl$session, s)) tryCatch(.pl_reseat_shims(), error = function(e) NULL)
   # What is kept to go by is not what runs: a statement can hold values that
   # are not in memory (.pl_taken_expr()).
-  expr <- .pl_taken_expr(expr)
+  given <- expr
+  expr <- .pl_taken_expr(given)
   s$stmt_seq <- s$stmt_seq + 1L
   id <- paste0("s", s$stmt_seq)
   s$stmts[[id]] <- list(
@@ -1619,7 +1620,7 @@
     warnings = character(), n_warnings = 0L, error = NULL,
     assigned = character(), calls = calls
   )
-  if (length(.pl_gone(expr))) s$stmts[[id]]$unread_call <- TRUE
+  if (!rlang::is_reference(expr, given)) s$stmts[[id]]$unread_call <- TRUE
   s$stmt_stack <- c(s$stmt_stack, id)
   s$stmt <- id
   invisible(id)
@@ -1632,7 +1633,7 @@
   if (!is.null(expr) && is.null(stmt$expr)) {
     stmt$expr <- .pl_taken_expr(expr)
     stmt$code <- .pl_deparse(stmt$expr, 2000L)
-    if (length(.pl_gone(stmt$expr))) stmt$unread_call <- TRUE
+    if (!rlang::is_reference(stmt$expr, expr)) stmt$unread_call <- TRUE
   }
   stmt$duration <- .pl_now() - stmt$t0
   s$stmts[[id]] <- stmt

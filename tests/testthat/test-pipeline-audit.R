@@ -7055,6 +7055,30 @@ pl_run_on <- function(files, lines, baseline = NULL, ...) {
   pl_in_dir(dir, pl_run(lines, baseline = baseline, ...))
 }
 
+# The audit of a script on such files. A comparison takes several of them, and other
+# ones take the same again.
+pl_audits <- new.env(parent = emptyenv())
+pl_audit_of <- function(files, lines, keys = NULL) {
+  key <- rlang::hash(list(files, lines, keys, tidyaudit:::.pl_default_opts()))
+  if (is.null(pl_audits[[key]])) {
+    audit <- pl_run_on(files, lines, keys = keys)
+    expect_length(audit$notes, 0L)
+    assign(key, audit, envir = pl_audits)
+  }
+  pl_audits[[key]]
+}
+
+# What pl_compared() says of an audit next to an earlier one, compared as they are at
+# the end of a run that is given a baseline (.pl_result()).
+pl_next_to <- function(audit, baseline, but = NULL) {
+  audit$drift <- tidyaudit:::.pl_drift(audit, baseline)
+  audit$flags <- tidyaudit:::.pl_flags(audit)
+  marked <- tidyaudit:::.pl_mark_new(audit, baseline)
+  audit$drift[c("resolved", "unconfirmed")] <- marked[c("resolved", "unconfirmed")]
+  audit$flags <- marked$flags
+  pl_compared(audit, but)
+}
+
 # Expects what is said of the run of the script `after` next to that of `before`,
 # each on files of its own, when what is `LAZY` in them is read lazily in both
 # runs, in the later one, in the earlier one, and in none: that nothing is new,
@@ -7062,18 +7086,21 @@ pl_run_on <- function(files, lines, baseline = NULL, ...) {
 pl_expect_ways <- function(before, after, files, both_lazy = pl_says(), later_lazy = pl_says(),
                            earlier_lazy = pl_says(), both_full = pl_says(), files_after = files,
                            keys = NULL, label = NULL) {
-  run <- function(lines, files, lazy, baseline = NULL) {
-    pl_run_on(files, gsub("LAZY", lazy, lines), baseline, keys = keys)
+  run <- function(lines, files) {
+    lapply(c(lazy = "TRUE", full = "FALSE"), function(lazy) {
+      pl_audit_of(files, gsub("LAZY", lazy, lines), keys)
+    })
   }
-  first <- list(lazy = run(before, files, TRUE), full = run(before, files, FALSE))
-  ways <- list(list("lazy", TRUE, both_lazy), list("full", TRUE, later_lazy),
-               list("lazy", FALSE, earlier_lazy), list("full", FALSE, both_full))
-  for (way in ways) {
-    audit <- run(after, files_after, way[[2L]], first[[way[[1L]]]])
-    expect_length(audit$notes, 0L)
-    expect_identical(pl_compared(audit, but = c("cfg", "path")), way[[3L]],
-                     label = paste0(label, ": ", way[[1L]], ", then ", if (way[[2L]]) "lazy" else "full"))
-  }
+  first <- run(before, files)
+  then <- run(after, files_after)
+  said <- function(one, other) pl_next_to(then[[other]], first[[one]], but = c("cfg", "path"))
+  expect_identical(
+    list("lazy, then lazy" = said("lazy", "lazy"), "full, then lazy" = said("full", "lazy"),
+         "lazy, then full" = said("lazy", "full"), "full, then full" = said("full", "full")),
+    list("lazy, then lazy" = both_lazy, "full, then lazy" = later_lazy,
+         "lazy, then full" = earlier_lazy, "full, then full" = both_full),
+    label = paste("what is said of", label), expected.label = "what is given"
+  )
 }
 
 # pl_expect_ways() for cases in which the comparison of two full runs (`full`) is

@@ -1745,13 +1745,12 @@
     if (n) sprintf("%s %s not examined", .pl_n(n), if (n == 1L) one else many)
   }
   # A column carried along from step to step is one column.
+  unread <- names(x$columns)[vapply(x$columns, .pl_is_unexamined, logical(1L))]
   columns <- function(area) {
-    ids <- unique(unlist(lapply(left, function(u) {
-      if (!identical(u$kind, "columns") || !area %in% u$areas) return(NULL)
-      node <- x$nodes[[u$node]]
-      node$cols[vapply(node$cols, function(id) .pl_is_unexamined(x$columns[[id]]), logical(1L))]
-    })))
-    say(length(ids), "column", "columns")
+    ids <- unlist(lapply(left, function(u) {
+      if (identical(u$kind, "columns") && area %in% u$areas) x$nodes[[u$node]]$cols
+    }))
+    say(length(intersect(ids, unread)), "column", "columns")
   }
   # A step given a value that was not in memory, and a table that was not
   # followed, in every area they belong to.

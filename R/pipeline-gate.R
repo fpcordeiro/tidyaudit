@@ -172,14 +172,21 @@
   expr
 }
 
-# What the values are called that `expr` has a marker for.
+# What the values are called that `expr` has a marker for. It is gone through
+# level by level: a sum of a thousand terms is a thousand calls in each other,
+# which is deeper than a function can follow that calls itself.
 .pl_gone <- function(expr) {
-  if (.pl_is_away(expr)) return(expr$what)
-  if (!is.call(expr)) return(character())
-  unique(unlist(lapply(seq_along(expr)[-1L], function(i) {
-    part <- expr[[i]]
-    if (!missing(part)) .pl_gone(part)
-  })))
+  gone <- character()
+  level <- list(expr)
+  while (length(level)) {
+    kind <- vapply(level, typeof, character(1L))
+    lists <- level[kind == "list"]
+    away <- vapply(lists, .pl_is_away, logical(1L))
+    gone <- c(gone, unlist(lapply(lists[away], function(x) x$what)))
+    level <- unlist(lapply(level[kind == "language"], function(e) as.list(unclass(e))[-1L]),
+                    recursive = FALSE)
+  }
+  unique(gone)
 }
 
 # What a deparsed call shows for a value that is not written out.

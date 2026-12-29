@@ -10313,6 +10313,19 @@ test_that("a step whose call has a value in it that was not read is not known to
   }
 })
 
+test_that("a statement can be nested as deeply as R itself takes it", {
+  # Each term is a call around the one before.
+  terms <- function(term, by, n = 700L) paste(rep(term, n), collapse = by)
+  lines <- c("d <- data.frame(id = 1:3)", paste("n <-", terms("1", " + ")),
+             sprintf("a <- dplyr::filter(d, %s)", terms("id == 2", " | ")),
+             "f <- function(x) {", paste("if (x == 0) 0 else", terms("if (x == 1) 1 else", " "), "2"), "}",
+             "b <- dplyr::mutate(d, v = f(5))")
+  env <- pl_env()
+  audit <- pl_in_dir(pl_dir(), pl_run(lines, env = env))
+  expect_identical(list(env$n, nrow(env$a), env$b$v), list(700, 1L, c(2, 2, 2)))
+  expect_length(audit$notes, 0L)
+})
+
 test_that("what a step did is said of a step that does the same kind of thing", {
   skip_if_not_installed("readr")
   skip_if_not_installed("tidyr")

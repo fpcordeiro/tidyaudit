@@ -529,8 +529,9 @@
 # A run as it is asked about findings: its steps, the checks that were not made
 # at each of them (`left`) or at none in particular (`lost`), the files that it
 # began to read and has no table of (`cut_off`), and where it had a problem
-# (`found`). `files` says what its files are called.
-.pl_side <- function(x, flags, files) {
+# (`found`). `files` says what its files are called, and `told_by` what tells the turns of its
+# loops apart (.pl_told_by()).
+.pl_side <- function(x, flags, files, told_by) {
   # An audit saved before there were such records examined everything.
   x$unchecked <- x$unchecked %||% list()
   code <- .pl_lazily_or_not(.pl_valid_text(vapply(unname(x$statements), function(st) {
@@ -559,7 +560,7 @@
   assign("code", code, envir = x$rules)
   at <- vapply(x$unchecked, function(u) u$node %||% "", character(1L))
   side <- list(
-    x = x, steps = .pl_steps(x, files),
+    x = x, steps = .pl_steps(x, files, told_by),
     left = split(x$unchecked[nzchar(at)], at[nzchar(at)]),
     lost = x$unchecked[!nzchar(at)],
     # The findings about the files of the run that were not looked for in all of
@@ -665,7 +666,7 @@
 .pl_one_verb <- c(transform = "mutate", subset = "filter", modify = "untracked")
 
 # What the steps of a run are known by in another (.pl_line_up()).
-.pl_steps <- function(x, files) {
+.pl_steps <- function(x, files, told_by) {
   nodes <- unname(x$nodes)
   own <- vapply(nodes, function(n) is.null(n$nested_in), logical(1L))
   text <- function(f) {
@@ -680,7 +681,8 @@
     said
   }
   op <- text(function(n) n$op)
-  file <- .pl_origins(nodes, files)[own]
+  from <- lapply(.pl_origins(nodes, files, told_by), `[`, own)
+  file <- from$file
   title <- .pl_unversioned(text(function(n) .pl_node_title(x, n$id)))
   named <- vapply(nodes[own], function(n) !is.null(n$name), logical(1L))
   # What the verb of a step is told to do, whatever the table it is given is
@@ -701,8 +703,8 @@
   op[!is.na(one)] <- .pl_one_verb[one[!is.na(one)]]
   call <- told(function(n) n$call)
   reads <- nzchar(file) & class == "read"
-  # The step that made the table it is given.
-  up <- match(text(function(n) if (length(n$parents)) n$parents[[1L]]), id)
+  # The step that made the table it is done to.
+  up <- match(from$up, id)
   known <- !startsWith(file, "<") | file == "<unread>"
   # What is read in a loop is there many times over.
   what <- paste(call, reads, known, sep = "\r")
@@ -739,16 +741,58 @@
   !is.na(what) & what %in% what[same(table) | (!named & same(stmt))]
 }
 
-# The file the data of each step comes from, by its first line of descent, and
-# "" for a step that goes back to none. A step comes after the ones it was made
-# from, so one pass is enough.
-.pl_origins <- function(nodes, files) {
+# The table that each step is done to (`up`), and the file that the data of the step comes
+# from (`file`, "" for none). The table is the first one it was given, unless another one
+# tells the turns of a loop apart (`told_by`). A step comes after the ones it was made from,
+# so one pass is enough.
+.pl_origins <- function(nodes, files, told_by) {
   text <- function(f) vapply(nodes, function(n) f(n) %||% NA_character_, character(1L))
-  out <- unname(files[match(text(function(n) n$file), names(files))])
-  up <- match(text(function(n) if (length(n$parents)) n$parents[[1L]]), text(function(n) n$id))
-  for (i in which(is.na(out) & !is.na(up))) out[[i]] <- out[[up[[i]]]]
-  out[is.na(out)] <- ""
-  out
+  id <- text(function(n) n$id)
+  file <- unname(files[match(text(function(n) n$file), names(files))])
+  place <- told_by[id]
+  place[is.na(place)] <- 1L
+  up <- match(mapply(function(n, k) {
+    if (length(n$parents)) n$parents[[min(k, length(n$parents))]] else NA_character_
+  }, nodes, place), id)
+  for (i in which(is.na(file) & !is.na(up))) file[[i]] <- file[[up[[i]]]]
+  list(up = id[up], file = replace(file, is.na(file), ""))
+}
+
+# Which of the tables that it is given tells the turns of a step apart that two runs do many
+# times over: the place, for each step that is given several, of the one that goes back to the
+# most different files, and of the first of those. In `left_join(lookup, d)` that is `d`,
+# whether `lookup` was made once or is read again in every turn. Both runs go by the same place,
+# so that a loop with a single turn in one of them has it from the other.
+.pl_told_by <- function(now, then) {
+  sides <- lapply(list(now = now, then = then), function(x) {
+    nodes <- unname(x$nodes)
+    given <- lapply(nodes, function(n) unlist(n$parents))
+    several <- lengths(given) > 1L
+    text <- function(f, of) vapply(nodes[of], function(n) f(n) %||% "", character(1L))
+    what <- .pl_lazily_or_not(.pl_valid_text(text(function(n) n$call, several)), nested = TRUE)
+    what <- paste(text(function(n) n$op, several), what, sep = "\r")
+    id <- text(function(n) n$id, TRUE)
+    side <- list(id = id[several], what = what)
+    if (!anyDuplicated(what)) return(side)
+    # The files that each table goes back to.
+    at <- match(unlist(given), id)
+    at <- split(at, factor(rep(seq_along(given), lengths(given)), seq_along(given)))
+    from <- vector("list", length(nodes))
+    for (i in seq_along(nodes)) from[i] <- list(unique(c(nodes[[i]]$file, unlist(from[at[[i]]]))))
+    from <- vapply(from, function(files) paste(sort(files), collapse = "\r"), character(1L))
+    n <- lengths(given[several])
+    turns <- unique(data.frame(what = rep(what, n), place = sequence(n),
+                               files = from[unlist(at[several])]))
+    key <- paste(turns$place, turns$what)
+    side$n <- cbind(turns[!duplicated(key), ], n = tabulate(match(key, unique(key))))
+    side
+  })
+  most <- rbind(sides$now$n, sides$then$n)
+  if (is.null(most)) return(list(now = integer(), then = integer()))
+  most <- most[order(-most$n, most$place), ]
+  lapply(sides, function(side) {
+    stats::setNames(most$place[match(side$what, most$what)], side$id)
+  })
 }
 
 .pl_flag_cols <- function(f) paste(sort(unlist(f$columns)), collapse = ",")
@@ -1538,7 +1582,14 @@
 # table: a step was added that makes another of it, which stands for none. One that
 # stands for none is set against the table the other run has in that place. It may
 # be a second read of the same file.
+#
+# Of several tables that a step was given, the way goes by the one that has the column,
+# and by the one that the step is done to (.pl_origins()) when it is about none.
 .pl_went_apart <- function(one, two, map, id, col) {
+  given_to <- function(side, id) {
+    done_to <- side$steps$id[side$steps$up[match(id, side$steps$id)]]
+    c(done_to[!is.na(done_to)], .pl_inputs(side$x, id))
+  }
   met <- character()
   parts <- logical()
   out <- FALSE
@@ -1553,13 +1604,13 @@
     }
     met <- c(met, key)
     parts <- c(parts, .pl_parts(one, two, id, to, col))
-    up <- .pl_inputs(one$x, id)
+    up <- given_to(one, id)
     if (!is.null(col)) {
       called <- vapply(up, .pl_called_above, character(1L), x = one$x, id = id, col = col)
       up <- up[!is.na(called)]
       col <- called[!is.na(called)][1L]
     }
-    given <- if (!is.na(to)) .pl_inputs(two$x, to)
+    given <- if (!is.na(to)) given_to(two, to)
     id <- c(up, NA_character_)[1L]
     if (.pl_same_name(one, two, map, id, given)) break
     # The other run did not follow what it was given there.
@@ -2313,7 +2364,9 @@
   mine <- vapply(flags, function(f) !identical(f$area, "drift"), logical(1L))
   old <- .pl_old_flags(baseline)
   files <- .pl_called_files(x, baseline)
-  sides <- .pl_open_files(.pl_side(x, flags[mine], files$now), .pl_side(baseline, old, files$then))
+  told_by <- .pl_told_by(x, baseline)
+  sides <- .pl_open_files(.pl_side(x, flags[mine], files$now, told_by$now),
+                          .pl_side(baseline, old, files$then, told_by$then))
   sides <- .pl_turns(sides$now, sides$then)
   # What the steps do, but for the values in it when one of the runs did not read them.
   if (any(sides$now$steps$hides, sides$then$steps$hides)) {

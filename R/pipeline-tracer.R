@@ -178,6 +178,9 @@
       key = key, frame = frame, call = call, caller = caller,
       seq0 = s$node_seq, t0 = .pl_now(), child = 0
     )
+    # The readers of readr hand their path on to vroom::vroom(): see .pl_reader_colon().
+    spec <- .pl_specs[[key]]
+    if (spec$class == "read" && spec$pkg == "readr") assign("::", .pl_reader_colon, envir = frame)
   })
   invisible(NULL)
 }
@@ -202,6 +205,18 @@
   rec <- s$stack[[i]]
   # Anything above the matched record exited without its hook; drop it.
   s$stack <- s$stack[seq_len(i - 1L)]
+  # A reader or writer that another one calls from its own body is an implementation
+  # detail, but such a reader knows the path. One that runs while another is open only
+  # because R evaluates arguments late is not: in `readRDS(f) |> filter(...) |>
+  # saveRDS(f)` the file is read after saveRDS() has been entered.
+  if (.pl_is_io(key)) {
+    for (k in seq_along(s$stack)) {
+      if (identical(rec$caller, s$stack[[k]]$frame) && .pl_is_io(s$stack[[k]]$key)) {
+        s$stack[[k]]$listed <- .pl_listed_path(.pl_frame_get(frame, .pl_specs[[key]]$path))
+        return(invisible(NULL))
+      }
+    }
+  }
   # What a call returned is asked for its class only if the class is in
   # memory, here and below (.pl_is_df()).
   if (.pl_is_missing(value)) {
@@ -606,7 +621,8 @@
     if (given("text")) return(.pl_not_file("inline"))
     if (given("cmd")) return(.pl_not_file("command"))
   }
-  path <- .pl_bare_path(.pl_frame_get(frame, spec$path))
+  path <- .pl_frame_get(frame, spec$path)
+  path <- .pl_bare_path(rec$listed %||% .pl_listed_path(path) %||% path)
   if (is.character(path) && length(path) == 1L) return(path)
   expr <- .pl_arg_expr(rec, orig, spec$path)
   if (is.null(expr) || !is.environment(rec$caller)) return(path)
@@ -633,6 +649,20 @@
 # call.
 .pl_bare_path <- function(path) {
   if (is.character(path) && is.object(path) && !inherits(path, "AsIs")) unclass(path) else path
+}
+
+# The path in the list that vroom keeps in the place of what it was given: text of its
+# own, and so in memory when that was not. NULL when there is none or more than one, or
+# when the file can be one that vroom has made, of data handed over in the call or of
+# text in another encoding.
+.pl_listed_path <- function(path) {
+  if (typeof(path) != "list" || is.object(path) || length(path) != 1L) return(NULL)
+  its <- path[[1L]]
+  if (!is.character(its) || is.object(its) || length(its) != 1L || is.na(its)) return(NULL)
+  folder <- function(at) normalizePath(at[nzchar(at)], winslash = "/", mustWork = FALSE)
+  in_full <- grepl("^(/|~|\\\\|[A-Za-z]:)", its, useBytes = TRUE)
+  made <- in_full && folder(dirname(its)) %in% folder(c(tempdir(), Sys.getenv("VROOM_TEMP_PATH")))
+  if (!made) its
 }
 
 # Stands for an input that is not a file: "inline" or "command".
@@ -809,16 +839,6 @@
     on.exit(.pl$literals <- NULL, add = TRUE)
   }
   stmt <- s$stmts[[s$stmt]]
-
-  # A reader or writer that another one calls from its own body is an
-  # implementation detail. One that runs while another is open only because R
-  # evaluates arguments late is not: in `readRDS(f) |> filter(...) |>
-  # saveRDS(f)` the file is read after saveRDS() has been entered.
-  if (.pl_is_io(rec$key)) {
-    for (open in s$stack) {
-      if (identical(rec$caller, open$frame) && .pl_is_io(open$key)) return(invisible(NULL))
-    }
-  }
 
   if (isTRUE(stmt$overflow)) {
     .pl_count_op(s, spec$fn)
@@ -1854,8 +1874,9 @@
   }
   # readr and its relatives read `I()`, raw bytes and any text holding a line
   # break as the data itself; no file is named by text with a line break in it.
+  # The bytes are compared, for a path need not be valid text.
   if (is.raw(path) || inherits(path, "AsIs") ||
-      (is.character(path) && any(grepl("[\r\n]", path)))) {
+      (is.character(path) && any(grepl("[\r\n]", path, useBytes = TRUE)))) {
     return(other("<inline data>", "inline"))
   }
   if (!is.character(path) || length(path) != 1L || is.na(path)) {
@@ -1863,7 +1884,7 @@
   }
   # An empty name is how base writers are told to print.
   if (!nzchar(path)) return(other("<console>"))
-  if (grepl("^(https?|ftp|s3|gs)://", path)) {
+  if (grepl("^(https?|ftp|s3|gs)://", path, useBytes = TRUE)) {
     return(list(key = path, display = path, kind = "url"))
   }
   norm <- tryCatch(normalizePath(path, winslash = "/", mustWork = FALSE),

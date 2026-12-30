@@ -8946,13 +8946,14 @@ test_that("a name does not say which file it is when the file of paths has chang
           lazy = pl_says(open = 1L), later = pl_says(open = 1L), earlier = pl_says(),
           files_after = do.call(on, c(list(c("feb", "jan")), year)))
   # Stacked with another table the problem is found once more, and that takes no other's name.
+  # Whether `three` has a new one rests on `one`, at which the earlier run did not look.
   names <- c("one", "two", "three")
   lines <- c(top, by_index(names), "all <- dplyr::bind_rows(one, two)", "all <- dplyr::arrange(all, txt)",
              sorted(c("two", "three")))
   year <- list(a.csv = clean, b.csv = late, c.csv = early, d.csv = pl_rows(c("c", "d")))
   again <- pl_says(not_before = word)
   pl_ways("in a stack", lines, lines, do.call(on, c(list(c("b", "c", "d")), year)), lazy = again,
-          files_after = do.call(on, c(list(c("a", "b", "c")), year)))
+          earlier = again, files_after = do.call(on, c(list(c("a", "b", "c")), year)))
   # The one that has the name now can be of a file whose problem nobody has seen before.
   some <- function(name) sprintf("s_%1$s <- dplyr::arrange(dplyr::filter(%1$s, v > 1), txt)", name)
   lines <- c(top, by_index(names), some("one"), sorted("two"), some("three"))
@@ -9025,6 +9026,59 @@ test_that("a problem goes by the table that a run which looks at every table wou
           later = pl_says(not_before = code, open = 1L),
           earlier = pl_says(new = code, not_before = code, open = 1L),
           files_after = share(2:3, c(FALSE, TRUE, TRUE)))
+})
+
+test_that("files that change places take their problems along, stacked with others or not", {
+  skip_if_not_installed("readr")
+  names <- sprintf("m%d", 1:3)
+  top <- c("cfg <- readr::read_csv('cfg.csv', col_types = 'c', lazy = LAZY)",
+           "u <- data.frame(id = as.numeric(1:60), w = 'k')", pl_reads(names, sprintf("cfg$path[%d]", 1:3)))
+  stack <- function(of) sprintf("all <- dplyr::bind_rows(%s) |> dplyr::arrange(txt)", of)
+  sorted <- sprintf("s_%1$s <- dplyr::arrange(%1$s, txt)", names)
+  joined <- c(top, stack("m1, m2"),
+              sprintf("%1$s <- dplyr::left_join(%1$s, u, by = 'id') |> dplyr::arrange(txt)", names))
+  # Four files, those that are `bad` with the problem, and a list of three of them.
+  files <- function(paths, bad) {
+    rows <- lapply(1:4, function(k) pl_rows(c("a", if (k %in% bad) "n/a" else "c"), id = 10 * k + 0:1))
+    c(list(cfg.csv = c("path", sprintf("f%d.csv", paths))), stats::setNames(rows, sprintf("f%d.csv", 1:4)))
+  }
+  word <- "na_words"
+  new <- pl_says(new = word)
+  gone <- pl_says(gone = 1L)
+  # The list has the files of `then` first and those of `now` after that, and the other way round.
+  both <- function(label, lines, bad, now, says = pl_says(), back = pl_says(), then = 1:3) {
+    pl_ways(label, lines, lines, files(then, bad), says, files_after = files(now, bad))
+    pl_ways(paste(label, "(the other way round)"), lines, lines, files(now, bad), back,
+            files_after = files(then, bad))
+  }
+  # The one that is `m2` now was `m3`, and there is an `m3` with a problem as well.
+  both("in another order", joined, c(1, 3), c(2, 3, 1))
+  both("in another order, sorted", c(top, stack("m1, m2"), sorted), c(1, 3), c(2, 3, 1))
+  both("one file further, and one more has it", joined, 2:4, 2:4, new, gone)
+  both("one file further, and one less has it", c(top, stack("m1, m2"), sorted), 1:2, 2:4, gone, new)
+  both("one file back, and one more has it", c(top, sorted, stack("m1, m2, m3")), c(1, 4), c(4, 1, 2),
+       new, gone)
+  # Nobody has looked at `m1` and `m2` themselves.
+  pl_ways("only stacked", c(top, stack("m1, m2"), sorted[[3L]]), c(top, stack("m1, m2"), sorted[[3L]]),
+          files(1:3, 1:2), lazy = pl_says(not_before = word), later = pl_says(open = 1L),
+          earlier = pl_says(not_before = c(word, word)), files_after = files(c(2, 3, 1), 1:2))
+  # It is the problem of the file that nobody had read before which is new.
+  for (lazily in list(c("TRUE", "TRUE"), c("FALSE", "TRUE"), c("TRUE", "FALSE"), c("FALSE", "FALSE"))) {
+    base <- pl_audit_of(files(1:3, c(2, 4)), gsub("LAZY", lazily[[1L]], joined))
+    audit <- pl_audit_of(files(c(4, 1, 2), c(2, 4)), gsub("LAZY", lazily[[2L]], joined))
+    flags <- Filter(function(f) isTRUE(f$new), tidyaudit:::.pl_mark_new(audit, base)$flags)
+    expect_match(vapply(flags, function(f) f$table, character(1L)), "m1$")
+  }
+  # A step without a name goes by the table that it leads to, also when the problem was first looked
+  # for further down. So `a` still has it, made in another way.
+  made <- function(call) c(pl_reads(c("x", "z")), paste("a <-", call), "a <- dplyr::arrange(a, txt)")
+  code <- "text_number"
+  pl_ways("a step without a name",
+          made("dplyr::mutate(x, k = 1:14) |> dplyr::filter(k < 13) |> dplyr::select(-k)"),
+          made("rbind(as.data.frame(x), z)"),
+          list(x.csv = pl_rows(c(1:11, "x", 12, "y"), id = 1:14), z.csv = pl_rows(20:32, id = 21:33)),
+          pl_says(new = code), lazy = pl_says(not_before = code, open = 1L),
+          earlier = pl_says(not_before = code))
 })
 
 test_that("a table that is read in the call of another step is the same, lazily or not", {

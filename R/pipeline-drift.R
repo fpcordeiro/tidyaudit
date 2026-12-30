@@ -1707,30 +1707,49 @@
   }, logical(1L))
 }
 
-# TRUE when what the other run found in the table of its step `id` is what a finding
-# of this run has to be known by, the one that has the name. It does not have to be
-# when that is the one found at step `by`, or the same problem, or when the other run
-# had the problem of that one too, under another name, and this can be spared in turn:
-# the names of some tables may all move on by one file from run to run, as those of the
-# last three months do. `known` are the findings of one kind (.pl_of_a_kind()).
+# TRUE when what the other run found in the table of its step `id` is what another
+# finding of this run is known by, the one that has the name, and cannot stand for the
+# one found at step `by` as well. It can when that one has the name too, or is the same
+# problem, or when the one that has the name can do with something else that the other
+# run found, and the one that has the name of that with a third: the names of some tables
+# may all move on by one file from run to run, as those of the last three months do.
+# `known` are the findings of one kind (.pl_of_a_kind()).
 #
-# Further up there can be a table that was not examined, by which one problem came to
-# two tables, and the one that has the name can be about a table that the other run did
-# not look at. When it takes one of these, the answer is NA.
+# With tables further up that were not examined it is not always certain which findings
+# are one problem, whether one goes by the name of its table, and what it can do with.
+# The answer is NA when it is only not certain that this one is spoken for.
 .pl_spoken_for <- function(id, by, known) {
-  first <- known$found_at[[id]]
-  if (!all(lengths(lapply(first, known$named)))) return(FALSE)
   taken <- function(strict) {
+    # The findings that are known by finding `of` of the other run, without `one` and without
+    # those that are the same problem as `by`, which need none of their own.
+    others <- function(of, one = character()) {
+      Filter(function(id) {
+        !known$one_problem(id, by, "mine", strict) && (strict || known$has_name(id, "mine"))
+      }, setdiff(known$named(of), one))
+    }
     met <- character()
-    open <- unlist(lapply(first, known$can_be, "other", strict))
-    while (length(open <- setdiff(open, met))) {
+    open <- known$found_at[[id]]
+    while (length(open)) {
       met <- c(met, open)
-      here <- lapply(open, known$named)
-      if (!all(lengths(here)) || by %in% unlist(here)) return(FALSE)
-      if (!strict && any(vapply(unlist(here), known$unseen, logical(1L)))) return(FALSE)
-      after <- unlist(lapply(unique(unlist(here)), known$can_be, "mine", strict))
-      if (any(open %in% after) && known$one_problem(by, unique(unlist(here)))) return(FALSE)
-      open <- after
+      if (by %in% unlist(lapply(open, known$named))) return(FALSE)
+      here <- lapply(open, others)
+      if (!all(lengths(here))) return(FALSE)
+      here <- unique(unlist(here))
+      if (!strict && (!known$has_name(open, "other") || any(vapply(here, known$unseen, NA)))) {
+        return(FALSE)
+      }
+      open <- character()
+      for (one in here) {
+        can <- setdiff(known$can_be(one, strict), met)
+        # What is the same problem as one of those is not something else.
+        if (strict) {
+          same <- function(id) any(vapply(met, known$one_problem, NA, id, "other", TRUE))
+          can <- Filter(Negate(same), can)
+        }
+        # It is spared when there is one that no other finding is known by.
+        if (!all(lengths(lapply(can, others, one)))) return(FALSE)
+        open <- union(open, can)
+      }
     }
     length(met) > 0L
   }
@@ -1776,15 +1795,17 @@
   # the table where it was found, or of one where that run met with it again and which
   # this run's is asked about. In a loop the name says nothing, and nor does one that
   # may have gone on to another file (.pl_one_file()). Where a table was made of several, the
-  # problem can have come with another one, for which this run has a finding by its name.
+  # problem can have come with one of these, and this run has a finding about that.
   named <- function(id) once("named", id, {
     at <- lapply(met, `[`, met$of == id & !nzchar(met$turn))
     of <- theirs$raised == id & !nzchar(theirs$turn)
     is <- (ours$about %in% theirs$about[of & theirs$its_name] & ours$its_name) |
       paste(ours$about, map[ours$node]) %in% paste(theirs$about, theirs$node)[of]
     of_another <- function(k) {
+      others <- ours$raised != ours$raised[[k]]
+      if (any(ours$node[others] %in% names(tables(ours$raised[[k]])))) return(TRUE)
       by_name <- ours$title %in% setdiff(met$title[met$of != id], at$title)
-      also <- unique(ours$node[by_name & ours$raised != ours$raised[[k]]])
+      also <- unique(ours$node[by_name & others])
       length(also) > 0L && any(came_by(ours$node[[k]]) %in% unlist(lapply(also, came_by)))
     }
     for (k in which(!is & !nzchar(ours$turn) & ours$title %in% at$title)) {
@@ -1804,53 +1825,72 @@
     first <- by[!vapply(by, function(id) any(.pl_inputs(side$x, id) %in% by), logical(1L))]
     unique(step(first, side)$file)
   })
-  # The findings of the other run that finding `id` of one of the two can be. They are
-  # not known to be in the data of two files, and the step that raised it is not known
-  # to do something else than every step where the other run met with the problem. When
-  # that does not have to hold (`strict`), an unexamined table further up is enough.
+  # The findings of the other run that finding `id` of this one can be. They are not known
+  # to be in the data of two files, and the step that raised it is not known to do something
+  # else than every step where the other run met with the problem. When that does not have to
+  # hold (`strict`), an unexamined table further up is enough.
   above <- function(run, id) {
     side <- if (run == "mine") mine else other
     once(paste("above", run), id, {
       length(.pl_unseen_above(side, f, id)) > 0L || length(.pl_unseen_by_name(side, f, id)) > 0L
     })
   }
-  can_be <- function(id, run, strict) once(paste("can be", run, strict), id, {
-    a <- step(id, if (run == "mine") mine else other)
+  can_be <- function(id, strict) once(paste("can be", strict), id, {
+    a <- step(id, mine)
     one <- vapply(unique(met$of), function(of) {
-      any(!outer(files_of(id, run), files_of(of, "other"), .pl_one_file) %in% FALSE)
+      any(!outer(files_of(id, "mine"), files_of(of, "other"), .pl_one_file) %in% FALSE)
     }, logical(1L))
     is <- met$of %in% names(which(one))
     for (k in which(is)) {
-      is[[k]] <- (!strict && (above(run, id) || above("other", met$of[[k]]))) ||
+      is[[k]] <- (!strict && (above("mine", id) || above("other", met$of[[k]]))) ||
         !isFALSE(.pl_alike(a, lapply(met, `[`, k)))
     }
     unique(met$of[is])
   })
-  # Two findings of this run can be one problem when there is a table both come from, or
-  # a file.
-  from <- function(id) once("from", id, {
-    files <- files_of(id, "mine")
-    c(id, .pl_upstream(mine$x, id), files[nzchar(files) & !startsWith(files, "<")])
-  })
-  one_problem <- function(id, ids) any(from(id) %in% unlist(lapply(ids, from)))
-  # TRUE when a finding of this run may be about a table the other run did not look at.
-  unseen <- function(id) once("unseen", id, {
-    out <- FALSE
-    met <- character()
+  # The tables that finding `id` of a run can be about, the one where it was raised and those
+  # further up that were not examined, each with what the columns are called there.
+  tables <- function(id, run = "mine") once(paste("tables", run), id, {
+    side <- if (run == "mine") mine else other
+    out <- list()
     open <- stats::setNames(list(f$columns), id)
-    while (!out && length(open)) {
-      id <- names(open)[[1L]]
+    while (length(open)) {
+      out <- c(out, open[1L])
       f$columns <- open[[1L]]
-      to <- stands_for(id)
-      out <- "unasked" %in% .pl_ask_each(other, f, to[!is.na(to)], NULL, NULL)
-      up <- .pl_unseen_above(mine, f, id)
-      met <- c(met, id)
-      open <- c(open[-1L], up[!names(up) %in% c(met, names(open))])
+      up <- .pl_unseen_above(side, f, names(open)[[1L]])
+      open <- c(open[-1L], up[!names(up) %in% c(names(out), names(open))])
     }
     out
   })
+  # Two findings of a run can be one problem when there is such a table that both can be about,
+  # and they are (`strict`) when one of them is known to be about it. In this run that goes for
+  # the file which such a table was read from too.
+  one_problem <- function(id, to, run, strict) {
+    keys <- if (run == "mine") ours else theirs
+    from <- function(id, known) {
+      at <- if (known) keys$node[keys$raised == id] else names(tables(id, run))
+      if (run == "other") return(at)
+      read <- !vapply(mine$x$nodes[at], function(n) is.null(n$file), logical(1L))
+      files <- step(at[read], mine)$file
+      c(at, files[nzchar(files) & !startsWith(files, "<")])
+    }
+    any(from(id, strict) %in% from(to, FALSE)) ||
+      (strict && any(from(to, TRUE) %in% from(id, FALSE)))
+  }
+  # TRUE when a finding of this run may be about a table the other run did not look at.
+  unseen <- function(id) once("unseen", id, {
+    any(vapply(names(tables(id)), function(at) {
+      f$columns <- tables(id)[[at]]
+      to <- stands_for(at)
+      "unasked" %in% .pl_ask_each(other, f, to[!is.na(to)], NULL, NULL)
+    }, logical(1L)))
+  })
+  # TRUE when findings of a run are known to go by the names of their tables.
+  has_name <- function(ids, run) {
+    keys <- if (run == "mine") ours else theirs
+    all(keys$its_name[keys$raised %in% ids])
+  }
   known <- list(found_at = lapply(split(met$of, met$id), unique), named = named, can_be = can_be,
-                one_problem = one_problem, unseen = unseen)
+                one_problem = one_problem, unseen = unseen, has_name = has_name)
   assign(key, known, envir = mine$kinds)
   known
 }
@@ -1878,7 +1918,9 @@
 # With each table goes what is known on the way to it, or on every way where
 # there are several: the tables of the other run that are clear of the problem
 # although that run did not look for it there (`clear`).
-.pl_answer <- function(f, mine, other, map, back) {
+#
+# `top` is the finding by the table that it goes by (.pl_as_in_full()).
+.pl_answer <- function(f, mine, other, map, back, top = f) {
   keep_all <- if (length(f$node)) mine$x$nodes[[f$node]]$diag$keep_all
   f$class <- if (length(f$node)) mine$x$nodes[[f$node]]$class
   left <- .pl_left_out(mine, f, f$node)
@@ -2025,6 +2067,7 @@
 
   name <- unlist(f$columns)
   first <- NULL
+  at_top <- ""
   ways <- character()
   open <- list()
   # The tables to ask about by the name of the column alone, if no way leads to them.
@@ -2052,6 +2095,7 @@
     if (is.null(at$key_of)) {
       answer <- ask_about(at$id, at$cols, at$clear, if (is.null(first)) left)
       first <- first %||% answer$said
+      if (at$id == top$node) at_top <- answer$said
       # What is known to have come with a table further up goes by the name of that one.
       f$columns <- at$cols
       if (answer$said == "there" && !length(.pl_came_with(mine, f, at$id))) {
@@ -2062,8 +2106,8 @@
         }
         # With the same data as in the very table that has it there, the table of this run has
         # it too, and it is not new.
-        its <- .pl_ask_each(other, f, unname(map[at$id]), NULL, keep_all)
-        if (length(ways) && identical(unname(its), "there") &&
+        to <- unname(map[at$id])
+        if (length(ways) && "there" %in% .pl_ask_each(other, f, to, NULL, keep_all) &&
               .pl_same_data(mine, other, map, at$id, at$cols)) return("there")
         another <- vapply(answer$at, .pl_may_be_of_another_file, logical(1L),
                           f = replace(f, "node", at$id), mine = mine, other = other)
@@ -2128,12 +2172,12 @@
     if (said != "clear") return(said)
   }
   no_step <- !length(f$node) || first == "no step"
-  # A step without a name is a part of the making of the table it leads to. When the
-  # other run has no such step, but made this table from the same file, what it says
-  # of the table goes for the step, if the problem is still there at the end.
-  if (no_step && length(f$node) && isFALSE(step(mine, f$node)$named)) {
-    a <- step(mine, f$node)
-    to <- unname(map[unlist(f$also_at)])
+  # A step without a name is a part of the making of the table it leads to. When the finding
+  # goes by such a step, and the other run has none but made this table from the same file, what
+  # it says of the table goes for the step, if the problem is still there at the end.
+  if (at_top == "no step" && isFALSE(step(mine, top$node)$named)) {
+    a <- step(mine, top$node)
+    to <- unname(map[unlist(top$also_at)])
     b <- step(other, to[!is.na(to)])
     same <- b$title == a$table & .pl_one_file(a$file, b$file)
     said <- intersect(c("there", "unasked"), ask(b$id, f$columns, character(), same))
@@ -2532,7 +2576,9 @@
   sure[named & !sure] <- vapply(mine$known[which(named & !sure)], .pl_known_by_name, logical(1L),
                                 mine, other)
   open <- !(named & sure)
-  said[open] <- vapply(fs[open], .pl_answer, character(1L), mine, other, map, back)
+  said[open] <- vapply(which(open), function(i) {
+    .pl_answer(fs[[i]], mine, other, map, back, mine$known[[i]])
+  }, character(1L))
   # The other run had it in a table of that name, and this run has one more by it, which it
   # did not look at. The audit does not know this table to be made of that one, but it may be.
   for (i in which(named & said == "clear")) {

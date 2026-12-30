@@ -11158,6 +11158,42 @@ test_that("two runs have read one file whatever the script takes its path from",
   pl_by_path("in a loop, none has it", loads(), loads(), files("b.csv"), gone, gone, files_after = files())
 })
 
+test_that("a file is what it was when it was read, whatever is put in its place later on", {
+  skip_if_not_installed("readr")
+  # Windows does not let go of a file that is read lazily.
+  skip_on_os("windows")
+  put <- function(file) sprintf("file.copy(%s, 'now.csv', overwrite = TRUE, copy.date = TRUE)", file)
+  bad <- function(from) pl_rows(c("a", "n/a"), id = from + 0:1)
+  # A list of files for each month.
+  lists <- function(jan) {
+    list(jan.csv = c("path", jan), feb.csv = c("path", "c.csv"),
+         a.csv = bad(1), b.csv = bad(3), c.csv = pl_rows(c("a", "c"), id = 5:6))
+  }
+  lines <- c(
+    "for (m in c('jan', 'feb')) {", put("paste0(m, '.csv')"),
+    "cfg <- readr::read_csv('now.csv', col_types = 'c', lazy = LAZY)", "p <- cfg$path[1]",
+    "d <- readr::read_csv(p, col_types = 'ddc', lazy = LAZY) |> dplyr::arrange(txt)", "}"
+  )
+  pl_ways("a list of files", lines, lines, lists("a.csv"), pl_says(new = "na_words", gone = 1L),
+          files_after = lists("b.csv"))
+  pl_ways("the same list of files", lines, lines, lists("a.csv"))
+  # Nearly all values are numbers: in the whole table, and in the other January in the rows alone
+  # that a step lets through.
+  table <- function(words, n = 20L) {
+    pl_rows(c(rep("x", words), seq(words + 1L, n) + 0.5), id = seq_len(n))
+  }
+  files <- function(words) list(jan.csv = table(words), feb.csv = table(0L))
+  lines <- c(put("'jan.csv'"), pl_reads("a", "'now.csv'"), "z <- dplyr::arrange(a, txt)",
+             "b <- dplyr::filter(a, id > 5)", put("'feb.csv'"), pl_reads("e", "'now.csv'"))
+  first <- pl_audit_of(files(1L), gsub("LAZY", "TRUE", lines))
+  then <- pl_audit_of(files(6L), gsub("LAZY", "TRUE", lines))
+  expect_identical(pl_next_to(then, first), pl_says(not_before = "text_number", gone = 1L))
+  # Earlier versions have the size and the time of a file on record as they were in the end.
+  for (audit in list(first, then)) expect_length(unique(lapply(audit$nodes, `[[`, "file_state")), 3L)
+  first$nodes <- lapply(first$nodes, function(n) n[names(n) != "file_state"])
+  expect_identical(pl_next_to(then, first), pl_says(not_before = "text_number", gone = 1L))
+})
+
 test_that("tables of one name are told apart by two files that are known, and by no less", {
   skip_if_not_installed("readr")
   skip_if_not_installed("vroom")

@@ -8952,13 +8952,79 @@ test_that("a name does not say which file it is when the file of paths has chang
   year <- list(a.csv = clean, b.csv = late, c.csv = early, d.csv = pl_rows(c("c", "d")))
   again <- pl_says(not_before = word)
   pl_ways("in a stack", lines, lines, do.call(on, c(list(c("b", "c", "d")), year)), lazy = again,
-          later = pl_says(), files_after = do.call(on, c(list(c("a", "b", "c")), year)))
+          files_after = do.call(on, c(list(c("a", "b", "c")), year)))
   # The one that has the name now can be of a file whose problem nobody has seen before.
   some <- function(name) sprintf("s_%1$s <- dplyr::arrange(dplyr::filter(%1$s, v > 1), txt)", name)
   lines <- c(top, by_index(names), some("one"), sorted("two"), some("three"))
   pl_ways("not seen before", lines, lines, do.call(on, c(list(c("a", "b", "c")), year)),
           lazy = again, later = again, earlier = again,
           files_after = do.call(on, c(list(c("b", "c", "d")), year)))
+})
+
+test_that("a problem goes by the table that a run which looks at every table would find it in", {
+  skip_if_not_installed("readr")
+  top <- c("cfg <- readr::read_csv('cfg.csv', col_types = 'c', lazy = LAZY)",
+           "u <- data.frame(id = as.numeric(1:60), w = 'k')", "v <- data.frame(id = 0, txt = 'a')")
+  read <- function(k) sprintf("readr::read_csv(cfg$path[%d], col_types = 'ddc', lazy = LAZY)", k)
+  two <- function(how) c(top, sprintf(how, "prev", read(1)), sprintf(how, "cur", read(2)))
+  # Three files with values of their own, the first `n` of them clean and the others `bad`.
+  files <- function(paths, is_bad, bad = c("a", "n/a"), good = c("a", "b")) {
+    names <- sprintf("f%d.csv", 1:3)
+    rows <- Map(function(k, is) pl_rows(if (is) bad else good, id = 20 * (k - 1) + seq_along(good)),
+                1:3, is_bad)
+    c(list(cfg.csv = c("path", names[paths])), stats::setNames(rows, names))
+  }
+  word <- "na_words"
+  # The tables that the paths lead to are joined onto a table of the script, or stacked with it, and
+  # the list goes on by one file.
+  joined <- two("%s <- dplyr::left_join(u, %s, by = 'id') |> dplyr::arrange(txt)")
+  scripts <- list(
+    "joined" = joined,
+    "joined, and looked at later" = c(two("%s <- dplyr::left_join(u, %s, by = 'id')"),
+                                      "s <- dplyr::arrange(prev, txt)", "t <- dplyr::arrange(cur, txt)"),
+    "stacked" = two("%s <- dplyr::bind_rows(v, %s) |> dplyr::arrange(txt)")
+  )
+  for (way in names(scripts)) {
+    lines <- scripts[[way]]
+    ways <- function(label, before, after, ...) {
+      pl_ways(paste0(way, ", ", label), lines, lines, before, ..., files_after = after)
+    }
+    first <- files(1:2, c(FALSE, TRUE, TRUE))
+    then <- files(2:3, c(FALSE, TRUE, TRUE))
+    ways("a new file has it too", first, then, pl_says(new = word))
+    ways("a file that has it is gone", then, first, pl_says(gone = 1L))
+    ways("one had it, and another one has", files(1:2, c(TRUE, FALSE, FALSE)),
+         files(2:3, c(FALSE, TRUE, FALSE)), pl_says(new = word, gone = 1L))
+    ways("nothing has changed", then, then)
+  }
+  # So does a table that a function looks at and gives back, which has the name it gets there.
+  back <- c(top, "one <- function(p) {", pl_reads("  d", "p"), "  s <- dplyr::arrange(d, txt)", "  d", "}",
+            "prev <- one(cfg$path[1])", "cur <- one(cfg$path[2])")
+  pl_ways("given back", back, back, first, pl_says(new = word), files_after = then)
+  pl_ways("given back (the other way round)", back, back, then, pl_says(gone = 1L), files_after = first)
+  # It is the new file that is said to be new, and not the one that was there before.
+  new_at <- function(before, after, files, files_after) {
+    ways <- list(c("TRUE", "TRUE"), c("FALSE", "TRUE"), c("TRUE", "FALSE"), c("FALSE", "FALSE"))
+    unique(vapply(ways, function(way) {
+      audit <- pl_audit_of(files_after, gsub("LAZY", way[[2L]], after))
+      marked <- tidyaudit:::.pl_mark_new(audit, pl_audit_of(files, gsub("LAZY", way[[1L]], before)))
+      new <- Filter(function(f) isTRUE(f$new) && f$code == word, marked$flags)
+      paste(vapply(new, function(f) audit$nodes[[f$node]]$stmt, character(1L)), collapse = ", ")
+    }, character(1L)))
+  }
+  expect_length(new_at(joined, joined, first, then), 1L)
+  load <- c("load <- function(p) {", pl_reads("  d", "p"), "  dplyr::arrange(d, txt)", "}")
+  once <- c(load, "cur <- load('f2.csv')")
+  twice <- c(load, "prev <- load('f2.csv')", "cur <- load('f3.csv')")
+  expect_length(new_at(once, twice, first, first), 1L)
+  # One that is about most of the values can have come about in the join.
+  share <- function(paths, is_bad) files(paths, is_bad, c(1:19, "x"), rep(c("p", "q"), 10))
+  code <- "text_number"
+  pl_ways("in most of the values", joined, joined, share(1:2, c(FALSE, TRUE, TRUE)),
+          pl_says(new = code), lazy = pl_says(not_before = c(code, code), open = 1L),
+          later = pl_says(not_before = code, open = 1L),
+          earlier = pl_says(new = code, not_before = code, open = 1L),
+          files_after = share(2:3, c(FALSE, TRUE, TRUE)))
 })
 
 test_that("a table that is read in the call of another step is the same, lazily or not", {
@@ -9582,8 +9648,10 @@ test_that("a column of one table is not that of another by the same name", {
   }
   twice <- c("na_words", "na_words")
   for (join in c("right_join", "full_join")) {
-    made_by(sprintf("dplyr::%s(a, b, by = c(cust = 'id'))", join), lazy = pl_says(gone = 1L),
-            later = pl_says(gone = 1L, open = 1L), earlier = pl_says(not_before = twice, gone = 1L))
+    made_by(sprintf("dplyr::%s(a, b, by = c(cust = 'id'))", join),
+            lazy = pl_says(not_before = "na_words", gone = 1L),
+            later = pl_says(not_before = "na_words", gone = 1L, open = 1L),
+            earlier = pl_says(not_before = twice, gone = 1L))
   }
   # merge() reads no key that vroom can tell apart by itself.
   made_by("merge(a, b, by.x = 'cust', by.y = 'id', all = TRUE)", lazy = pl_says(open = 1L),
@@ -9778,6 +9846,11 @@ test_that("with no step to ask, the name says in which tables a problem may be n
   pipe <- c(read, "x <- x |> dplyr::mutate(txt = trimws(txt)) |> dplyr::filter(v > 0)")
   pl_ways("had it before", pipe, c(pipe, word), bad, lazy = unsure, earlier = unsure, files_after = clean)
   pl_ways("had it before (back)", c(pipe, word), pipe, clean, lazy = lost, later = lost, files_after = bad)
+  # What such a step made of a file that is the same is not what another step makes of it.
+  made <- sub("trimws(txt)", "replace(txt, 2, 'n/a')", pipe, fixed = TRUE)
+  both <- pl_says(not_before = "na_words", open = 1L)
+  pl_ways("made it before", made, c(pipe, word), clean, pl_says(new = "na_words", gone = 1L), lazy = both,
+          earlier = both)
   # The same file has what it had, and a run that looked at it then knows.
   pl_ways("the same file", c(read, word, use), c(read, use), clean, gone, lazy = lost)
   pl_ways("the same file (back)", c(read, use), c(read, word, use), clean, new, lazy = unsure)
@@ -10006,11 +10079,11 @@ test_that("a table that was not looked at is clean when all that it was made fro
   # The table of that name is made of another one, which has the word in both runs.
   other <- c(read, "s <- dplyr::arrange(b, v)")
   pl_ways("made of another table", sorted, other, then, pl_says(gone = 1L), lazy = pl_says(gone = 1L, open = 1L),
-          later = pl_says(gone = 1L, open = 1L), earlier = pl_says(not_before = "na_words", gone = 1L),
+          later = pl_says(gone = 1L, open = 1L), earlier = pl_says(not_before = "na_words", gone = 2L),
           files_after = now)
   pl_ways("made of another table (the other way round)", other, sorted, now, pl_says(new = "na_words"),
           lazy = pl_says(new = "na_words", not_before = "na_words"),
-          later = pl_says(new = "na_words", open = 1L),
+          later = pl_says(new = c("na_words", "na_words"), open = 1L),
           earlier = pl_says(new = "na_words", not_before = "na_words"), files_after = then)
   # So it is with a column that is a copy of another one.
   noted <- c("id,v,txt,note", "1,1,n/a,x", "2,2,p,n/a")
@@ -10675,8 +10748,8 @@ test_that("a problem that shows in part of the rows is asked about in the rows t
   others <- list(b.csv = pl_rows(c(letters[1:9], "xyz")))
   pl_ways("in a loop", loop("  p <- dplyr::arrange(p, txt)"),
           loop("  p <- dplyr::filter(p, nchar(txt) < 3) |> dplyr::arrange(txt)"), c(text(), others),
-          pl_says(new = code, gone = 1L), lazy = pl_says(), later = pl_says(open = 1L),
-          earlier = new, files_after = c(mixed, others))
+          pl_says(new = code, gone = 1L), lazy = pl_says(not_before = code, open = 1L),
+          later = pl_says(not_before = code, open = 1L), files_after = c(mixed, others))
   short <- "p <- dplyr::filter(p, nchar(txt) < 3) |> dplyr::arrange(txt)"
   all <- sub("'b'", "'b', 'c'", loop(paste(" ", short)))
   one <- sub("  p <- dplyr", "  if (g == 'a') p <- dplyr", all)

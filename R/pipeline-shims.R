@@ -20,7 +20,9 @@
 #
 # Nothing in another package's namespace is modified. Package-internal calls
 # resolve through their own imports and never reach the shims, so only calls
-# written in the user's code are recorded.
+# written in the user's code are recorded. One is looked at: the call of vroom
+# that a reader of readr makes, for the path that vroom then has in memory (see
+# .pl_reader_colon()).
 
 # Package-level state for the pipeline tracer. `session` is the active
 # recording (or NULL); `shim_env` the attached environment (or NULL).
@@ -258,6 +260,16 @@
   name <- as.character(substitute(name))
   val <- getExportedValue(pkg, name)
   if (is.function(val)) .pl_stand_in(name, val) else val
+}
+
+# `::` as the readers of readr find it, in their own frame while they run: all that they do is
+# to call vroom::vroom(), which makes text in memory of the path that it is given. So the audit
+# does not have to read a path of the script's to know which file it was (.pl_listed_path()).
+.pl_reader_colon <- function(pkg, name) {
+  pkg <- as.character(substitute(pkg))
+  name <- as.character(substitute(name))
+  val <- getExportedValue(pkg, name)
+  if (pkg == "vroom" && name == "vroom") .pl_stand_in(name, val) else val
 }
 
 # The instrumented stand-in for `val` if it is a function we follow.

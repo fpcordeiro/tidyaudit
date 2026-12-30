@@ -175,14 +175,16 @@ the steps that follow, and the earlier ones are left as they were. The
 same goes for anything else a step is given: the keys of a join or an
 option handed over as a vector that is not in memory, or a variable a
 condition names, are not read, and what the step did is reported as not
-checked as far as it depends on them. A table whose names or other
-attributes are not in memory is not followed at all. The
-audit's \code{coverage} lists what was not examined, and \code{unchecked} holds one
-record for each check that was not made. To have everything examined, read
-into memory: \code{lazy = FALSE} (readr's default), \code{altrep = FALSE} (vroom),
-\code{options(arrow.use_altrep = FALSE)} (arrow). The column of file names that
-readr and vroom add for \code{id} is not in memory even then, in the table they
-return; it is in most tables made from that one.
+checked as far as it depends on them. The path of a file is known all the
+same if its reader makes text of it that is in memory, as those of readr
+and vroom do. A table whose names or other attributes are not in memory is
+not followed at all. The audit's \code{coverage} lists what was not examined,
+and \code{unchecked} holds one record for each check that was not made. To have
+everything examined, read into memory: \code{lazy = FALSE} (readr's default),
+\code{altrep = FALSE} (vroom), \code{options(arrow.use_altrep = FALSE)} (arrow). The
+column of file names that readr and vroom add for \code{id} is not in memory
+even then, in the table they return; it is in most tables made from that
+one.
 
 Data frames are followed by object identity, so pipes, nested calls, helper
 functions and loops are all traced. Changes made outside the tracked

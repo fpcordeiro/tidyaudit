@@ -374,14 +374,15 @@ pl_says_above <- function(read, lines, files, worse, keys = NULL) {
 }
 
 # The codes of the findings that the rules named here raise, each with the area
-# of the report it belongs to, read off the rules themselves.
+# of the report it belongs to, read off the rules themselves. While covr measures
+# coverage, its counters are in the rules too, and what they hold is no code.
 pl_rule_areas <- function(...) {
   found <- character()
   text <- function(e) if (is.character(e)) e else if (is.call(e)) unlist(lapply(as.list(e)[-1L], text))
   walk <- function(e) {
     if (!is.call(e)) return(invisible(NULL))
     if (identical(e[[1L]], quote(add)) && length(e) > 4L) {
-      codes <- text(e[[4L]])
+      codes <- grep("^[a-z_]+$", text(e[[4L]]), value = TRUE)
       found[codes] <<- e[[5L]]
     }
     for (i in seq_along(e)) if (!rlang::is_missing(e[[i]])) walk(e[[i]])

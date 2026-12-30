@@ -9077,8 +9077,7 @@ test_that("files that change places take their problems along, stacked with othe
           made("dplyr::mutate(x, k = 1:14) |> dplyr::filter(k < 13) |> dplyr::select(-k)"),
           made("rbind(as.data.frame(x), z)"),
           list(x.csv = pl_rows(c(1:11, "x", 12, "y"), id = 1:14), z.csv = pl_rows(20:32, id = 21:33)),
-          pl_says(new = code), lazy = pl_says(not_before = code, open = 1L),
-          earlier = pl_says(not_before = code))
+          pl_says(), lazy = pl_says(open = 1L))
 })
 
 test_that("a table that is read in the call of another step is the same, lazily or not", {
@@ -12386,6 +12385,14 @@ test_that("the steps of two runs are paired by what they make and do, then by fi
   made <- c("d", "tibble", "tibble(v)", "")
   expect_identical(pairs(steps(made, c("k", "anti_join", "anti_join(d, a)", "")),
                          steps(made, c("k", "semi_join", "semi_join(d, b)", ""))), c("n1", "n2"))
+  # A table stands for itself when it took another number of steps to make it.
+  for (file in c("p.csv", "")) {
+    of <- list(replace(read, 4L, file), c("(k)", "mutate", "mutate(d, y = 2)", file),
+               c("(k)", "distinct", "distinct()", file), c("k", "arrange", "arrange(, g)", file),
+               c("(k)", "slice", "slice(d, 1)", file), c("k", "bind_rows", "bind_rows(, d)", file))
+    expect_identical(pairs(do.call(steps, of[c(1L, 5:6)]), do.call(steps, of[1:4])), c("n1", "n2", "n4"))
+    expect_identical(pairs(do.call(steps, of[1:4]), do.call(steps, of[c(1L, 5:6)])), c("n1", "n2", NA, "n3"))
+  }
   # A value that is not shown is any value, and first of all the one that is
   # not shown in the other run either.
   joined <- function(table, by) c("()", "left_join", sprintf("left_join(%s, k, by = %s)", table, by), "p.csv")

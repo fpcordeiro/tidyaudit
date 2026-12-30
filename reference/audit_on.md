@@ -86,7 +86,32 @@ audit_off()
   returned then, or the path of one saved with
   [`saveRDS()`](https://rdrr.io/r/base/readRDS.html). Tables are
   compared by name with that run, and changes in columns, types, row
-  counts, categories and missing values are flagged.
+  counts, categories and missing values are flagged. Findings are
+  compared step by step: one is marked as new if the earlier run made
+  the same check at the same step and found nothing, or had no such
+  step, and as not checked before if the earlier run could not make the
+  check. A finding of the earlier run that this one lacks is listed in
+  the same way: as one that no longer appears, or as one that could not
+  be looked for. A step is known by the table it makes and by its call,
+  and in a loop over files by the file. If the script was edited in
+  between, it is known by what is still the same of these: a file read
+  with another function is the same step, and a table that was only
+  given another name is the same table, if the audit knows the file it
+  was read from or the call that made it. Two files are the same if they
+  are in the same place, or in the same place as seen from the directory
+  the run began in. What one of the runs does not know, because it was
+  not in memory (see the details of
+  [`audit_pipeline()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_pipeline.md)),
+  is not taken for a difference: a finding that depends on it is marked
+  as not checked before, or listed as one that could not be looked for.
+  The same goes for a problem that was found only further up, if a step
+  in between may have made it anew, and for rows that a step left out
+  before the earlier run had looked at them. A finding in the other rows
+  is still marked as new if both runs left out rows by the same rule.
+  The audit knows that when the step has the same call, with nothing in
+  it but columns that were read and made in the same way, values that
+  the script gives once, and common functions that take one row at a
+  time, such as `amount > 100` or `!is.na(id)`.
 
 - messages:
 
@@ -118,9 +143,10 @@ file ends or when the `Rscript` session exits. At the console, call
 audit as well, marked as failed. So does one that ends the session
 itself, with [`quit()`](https://rdrr.io/r/base/quit.html) or through its
 own `options(error = )`: that audit is marked as failed when an error
-went unhandled or the exit status is not 0. The same holds when the
-script calls `audit_off()` on its way out, from its error option or from
-`.Last()`.
+went unhandled or the exit status is not 0. (A status that a reader had
+deferred is not read to find out: `coverage` then says that the outcome
+is not known.) The same holds when the script calls `audit_off()` on its
+way out, from its error option or from `.Last()`.
 
 To see errors that nothing handles, `audit_on()` written as a statement
 of its own in a script run with `Rscript` registers a handler for the

@@ -128,7 +128,31 @@ audit_pipeline(
   returned then, or the path of one saved with
   [`saveRDS()`](https://rdrr.io/r/base/readRDS.html). Tables are
   compared by name with that run, and changes in columns, types, row
-  counts, categories and missing values are flagged.
+  counts, categories and missing values are flagged. Findings are
+  compared step by step: one is marked as new if the earlier run made
+  the same check at the same step and found nothing, or had no such
+  step, and as not checked before if the earlier run could not make the
+  check. A finding of the earlier run that this one lacks is listed in
+  the same way: as one that no longer appears, or as one that could not
+  be looked for. A step is known by the table it makes and by its call,
+  and in a loop over files by the file. If the script was edited in
+  between, it is known by what is still the same of these: a file read
+  with another function is the same step, and a table that was only
+  given another name is the same table, if the audit knows the file it
+  was read from or the call that made it. Two files are the same if they
+  are in the same place, or in the same place as seen from the directory
+  the run began in. What one of the runs does not know, because it was
+  not in memory (see the details of `audit_pipeline()`), is not taken
+  for a difference: a finding that depends on it is marked as not
+  checked before, or listed as one that could not be looked for. The
+  same goes for a problem that was found only further up, if a step in
+  between may have made it anew, and for rows that a step left out
+  before the earlier run had looked at them. A finding in the other rows
+  is still marked as new if both runs left out rows by the same rule.
+  The audit knows that when the step has the same call, with nothing in
+  it but columns that were read and made in the same way, values that
+  the script gives once, and common functions that take one row at a
+  time, such as `amount > 100` or `!is.na(id)`.
 
 - messages:
 
@@ -148,9 +172,11 @@ to
 [`audit_export()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_export.md)
 to write the HTML report again. Its `flags` say what deserves a look;
 its `coverage` says what could not be checked, so an audit without flags
-is not proof that nothing is wrong. When the run stops with an error,
-the error surfaces as usual and the audit of everything up to that point
-is kept:
+is not proof that nothing is wrong. A value that was not taken because
+the data was not in memory is held as a marker of class `pl_unexamined`
+that says why, and that is an error to reckon with: it is never `0`,
+`NA` or `NULL`. When the run stops with an error, the error surfaces as
+usual and the audit of everything up to that point is kept:
 [`audit_last()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_last.md)
 returns it, with `failed` set to `TRUE` and `error` saying where it
 stopped.
@@ -177,6 +203,35 @@ injects anything but a variable that already holds a value (`!!f()`), is
 left alone, and the audit's `coverage` lists it as not checked. The
 tables your code produces are inspected much as printing them would
 inspect them.
+
+One kind of data is not inspected: values that are not in memory.
+`readr::read_csv(lazy = TRUE)` and
+[`vroom::vroom()`](https://vroom.tidyverse.org/reference/vroom.html)
+return columns that are parsed when your code first reads them, and warn
+then, once, about values that do not parse. arrow converts its columns
+in the same way. The audit reads a column only once it is in memory, so
+that it neither does work your script may never do nor raises a reader's
+warning in the script's place. Of a column that is not in memory it
+records the type and nothing else. Whatever needs such a column (the
+missing cells and the repeated rows of its table, a declared key, a
+join's match rates, the cells a step changed, the comparison with an
+earlier run) is reported as not examined, never as a number, as none or
+as fine. A step is recorded as it was when it ran: a column that comes
+into memory later is examined in the steps that follow, and the earlier
+ones are left as they were. The same goes for anything else a step is
+given: the keys of a join or an option handed over as a vector that is
+not in memory, or a variable a condition names, are not read, and what
+the step did is reported as not checked as far as it depends on them.
+The path of a file is known all the same if its reader makes text of it
+that is in memory, as those of readr and vroom do. A table whose names
+or other attributes are not in memory is not followed at all. The
+audit's `coverage` lists what was not examined, and `unchecked` holds
+one record for each check that was not made. To have everything
+examined, read into memory: `lazy = FALSE` (readr's default),
+`altrep = FALSE` (vroom), `options(arrow.use_altrep = FALSE)` (arrow).
+The column of file names that readr and vroom add for `id` is not in
+memory even then, in the table they return; it is in most tables made
+from that one.
 
 Data frames are followed by object identity, so pipes, nested calls,
 helper functions and loops are all traced. Changes made outside the
@@ -206,40 +261,40 @@ writeLines(c(
 ), script)
 audit <- audit_pipeline(script, open = FALSE)
 #> 
-#> ── Pipeline audit: "file186a2300339b.R" ────────────────────────────────────────
+#> ── Pipeline audit: "file1949738b56f9.R" ────────────────────────────────────────
 #> 4 statements · 4 tables · 4 steps
-#> Ran in 51 ms (audit overhead 43 ms)
+#> Ran in 68 ms (audit overhead 57 ms)
 #> 
 #> Flags: 2 high · 4 medium · 1 info
-#> ✖ file186a2300339b.R:5 left_join: 1 unmatched key (1 row) would match after
+#> ✖ file1949738b56f9.R:5 left_join: 1 unmatched key (1 row) would match after
 #> trimming spaces and ignoring case
-#> ✖ file186a2300339b.R:5 left_join added 1 row through repeated matches on `cust`
+#> ✖ file1949738b56f9.R:5 left_join added 1 row through repeated matches on `cust`
 #> (4 in, 5 out)
-#> ! file186a2300339b.R:1 `cust` has 1 value written more than one way
-#> ! file186a2300339b.R:3 `custs` has 1 row that repeats another row exactly
+#> ! file1949738b56f9.R:1 `cust` has 1 value written more than one way
+#> ! file1949738b56f9.R:3 `custs` has 1 row that repeats another row exactly
 #> (33.3%)
-#> ! file186a2300339b.R:4 filter dropped 1 row because the condition was NA
+#> ! file1949738b56f9.R:4 filter dropped 1 row because the condition was NA
 #> (amount > 15)
-#> ! file186a2300339b.R:5 left_join: 3 of 4 rows (75.0%) found no match
-#> ℹ file186a2300339b.R:4 `cust` has 1 value with leading or trailing spaces
+#> ! file1949738b56f9.R:5 left_join: 3 of 4 rows (75.0%) found no match
+#> ℹ file1949738b56f9.R:4 `cust` has 1 value with leading or trailing spaces
 audit
 #> 
-#> ── Pipeline audit: "file186a2300339b.R" ────────────────────────────────────────
+#> ── Pipeline audit: "file1949738b56f9.R" ────────────────────────────────────────
 #> 4 statements · 4 tables · 4 steps
-#> Ran in 51 ms (audit overhead 43 ms)
+#> Ran in 68 ms (audit overhead 57 ms)
 #> 
 #> Flags: 2 high · 4 medium · 1 info
-#> ✖ file186a2300339b.R:5 left_join: 1 unmatched key (1 row) would match after
+#> ✖ file1949738b56f9.R:5 left_join: 1 unmatched key (1 row) would match after
 #> trimming spaces and ignoring case
-#> ✖ file186a2300339b.R:5 left_join added 1 row through repeated matches on `cust`
+#> ✖ file1949738b56f9.R:5 left_join added 1 row through repeated matches on `cust`
 #> (4 in, 5 out)
-#> ! file186a2300339b.R:1 `cust` has 1 value written more than one way
-#> ! file186a2300339b.R:3 `custs` has 1 row that repeats another row exactly
+#> ! file1949738b56f9.R:1 `cust` has 1 value written more than one way
+#> ! file1949738b56f9.R:3 `custs` has 1 row that repeats another row exactly
 #> (33.3%)
-#> ! file186a2300339b.R:4 filter dropped 1 row because the condition was NA
+#> ! file1949738b56f9.R:4 filter dropped 1 row because the condition was NA
 #> (amount > 15)
-#> ! file186a2300339b.R:5 left_join: 3 of 4 rows (75.0%) found no match
-#> ℹ file186a2300339b.R:4 `cust` has 1 value with leading or trailing spaces
+#> ! file1949738b56f9.R:5 left_join: 3 of 4 rows (75.0%) found no match
+#> ℹ file1949738b56f9.R:4 `cust` has 1 value with leading or trailing spaces
 
 # The same for a block of code, with a declared key:
 audit_pipeline({
@@ -249,7 +304,7 @@ audit_pipeline({
 #> 
 #> ── Pipeline audit: "code block" ────────────────────────────────────────────────
 #> 2 statements · 2 tables · 2 steps
-#> Ran in 11 ms (audit overhead 7 ms)
+#> Ran in 14 ms (audit overhead 8 ms)
 #> 
 #> Flags: 1 high · 0 medium · 0 info
 #> ✖ `sku` does not identify the rows of `items`

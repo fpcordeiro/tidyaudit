@@ -26,8 +26,8 @@ trail <- audit_record({
 
 trail
 #> 
-#> ── Audit Trail: "trail_20261220_025142" ────────────────────────────────────────
-#> Created: 2026-12-20 02:51:42
+#> ── Audit Trail: "trail_20261230_233204" ────────────────────────────────────────
+#> Created: 2026-12-30 23:32:04
 #> Snapshots: 4
 #> 
 #>   #  Label   Rows  Cols  NAs  Type
@@ -87,8 +87,8 @@ writeLines(c(
 strail <- audit_source(script)
 strail
 #> 
-#> ── Audit Trail: "file1b1fe47fb33.R" ────────────────────────────────────────────
-#> Created: 2026-12-20 02:51:42
+#> ── Audit Trail: "file1bfc53547ee7.R" ───────────────────────────────────────────
+#> Created: 2026-12-30 23:32:04
 #> Snapshots: 3
 #> 
 #>   #  Label  Rows  Cols  NAs  Type
@@ -209,7 +209,7 @@ str(s$evidence)
 #>  $ level      : chr "column_hash"
 #>  $ sample     : chr "all rows and columns"
 #>  $ salt_policy: chr "per-run (clock + PID); not privacy-preserving"
-#>  $ hash       : chr "59e76bf6139ba183ed50b67b0b765a82"
+#>  $ hash       : chr "a993ec8c482003cc0c4eea1b9dfff180"
 ```
 
 Hashes use a per-run salt and are **not** a privacy guarantee — unsalted

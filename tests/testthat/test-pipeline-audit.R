@@ -9626,6 +9626,78 @@ test_that("a part of a table that is cut in a call has not all that is in the ta
           later = new, earlier = pl_says(new = "na_words", not_before = "na_words"), files_after = file("n/a", "b"))
 })
 
+test_that("a function of the script that reads a file may give no more than a part of it", {
+  skip_if_not_installed("readr")
+  read <- "readr::read_csv(f, col_types = 'ddc', lazy = LAZY)"
+  top <- "files <- c('jan.csv', 'feb.csv')"
+  two <- function(...) list(jan.csv = pl_rows(c(...)), feb.csv = pl_rows(c("d", "e"), id = 8:9))
+  one <- function(...) paste("one <- function(f)", sprintf(..., read))
+  new <- pl_says(new = "na_words")
+  gone <- pl_says(gone = 1L)
+  unsure <- pl_says(not_before = "na_words")
+  lost <- pl_says(open = 1L)
+  stacks <- c(
+    "s <- dplyr::bind_rows(lapply(files, one))", "s <- dplyr::bind_rows(lapply(files, function(f) one(f)))",
+    "s <- dplyr::bind_rows(one('jan.csv'), one('feb.csv'))", "s <- do.call(rbind, lapply(files, one))",
+    "all <- function(p) {\n  l <- lapply(p, one)\n  dplyr::bind_rows(l)\n}\ns <- all(files)"
+  )
+  # The word is in the first row of the file, and then in the second. What the function
+  # gives has it only then, so a run that looked at no more does not know about the file.
+  cuts <- c("rows by their place" = one("{\n  d <- %s\n  d[-1, ]\n}"), "the last rows" = one("utils::tail(%s, 2)"),
+            "a value" = one("{\n  d <- %s\n  d$txt[1] <- 'ok'\n  d\n}"))
+  for (name in names(cuts)) for (stack in stacks) {
+    # A table of its own that is cut, and has the word now, is known by itself.
+    if (startsWith(stack, "all") && name != "a value") next
+    lines <- c(top, cuts[[name]], stack)
+    pl_ways(paste(name, "|", stack), lines, lines, two("n/a", "b", "c"), lazy = unsure,
+            later = pl_says(not_before = "na_words", open = 1L), earlier = unsure, files_after = two("a", "n/a", "c"))
+    pl_ways(paste(name, "|", stack, "(back)"), lines, lines, two("a", "n/a", "c"), lazy = lost, later = lost,
+            earlier = pl_says(not_before = "na_words", open = 1L), files_after = two("n/a", "b", "c"))
+  }
+  # One that does no more than read gives all of it, and so does what a verb gives.
+  hands_on <- c("no more" = one("%s"), "in braces" = one("{\n  suppressWarnings(%s)\n}"),
+                "by another one" = paste0(sub("^one", "get", one("%s")), "\none <- function(p) get(p)"))
+  for (name in names(hands_on)) for (stack in stacks) {
+    lines <- c(top, hands_on[[name]], stack)
+    pl_ways(paste(name, "|", stack), lines, lines, two("a", "b", "c"), new, files_after = two("a", "n/a", "c"))
+    pl_ways(paste(name, "|", stack, "(back)"), lines, lines, two("a", "n/a", "c"), gone, files_after = two("a", "b", "c"))
+  }
+  lines <- c(top, one("dplyr::mutate(%s, file = f)"), stacks[[1L]])
+  pl_ways("and a verb", lines, lines, two("a", "b", "c"), new, files_after = two("a", "n/a", "c"))
+  # The one that was called is the one the script had made by then.
+  late <- c(top, "one <- NULL", "source('one.R')", stacks[[1L]], one("%s"))
+  cut <- gsub("LAZY", "lazy", cuts[["the last rows"]], fixed = TRUE)
+  files <- function(...) c(two(...), list(one.R = cut))
+  late <- c("lazy <- LAZY", late)
+  pl_ways("made again later", late, late, files("n/a", "b", "c"), lazy = unsure,
+          later = pl_says(not_before = "na_words", open = 1L), earlier = unsure, files_after = files("a", "n/a", "c"))
+})
+
+test_that("a stack says which of its tables it was given for certain", {
+  skip_if_not_installed("readr")
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  for (f in c("a.csv", "b.csv")) writeLines(pl_rows(c("x", "y")), file.path(dir, f))
+  given <- function(stack) {
+    audit <- pl_in_dir(dir, pl_run(c(
+      "one <- function(f) readr::read_csv(f, col_types = 'ddc')", "part <- function(f) one(f)[1, ]",
+      "z <- one('b.csv')", "l <- list(z, one('a.csv'))", paste("s <-", stack)
+    )))
+    node <- pl_named(audit, "s")
+    x <- c(audit, list(rules = new.env(parent = emptyenv())))
+    assign("code", lapply(audit$statements, function(st) st$code), envir = x$rules)
+    vapply(node$parents, function(up) tidyaudit:::.pl_was_given(x, node, up), logical(1L), USE.NAMES = FALSE)
+  }
+  expect_identical(given("dplyr::bind_rows(z, one('a.csv'))"), c(TRUE, TRUE))
+  expect_identical(given("dplyr::bind_rows(z, part('a.csv'))"), c(TRUE, FALSE))
+  expect_identical(given("dplyr::bind_rows(l)"), c(TRUE, TRUE))
+  expect_identical(given("dplyr::bind_rows(z, dplyr::filter(z, v > 1))"), c(TRUE, TRUE))
+  expect_identical(given("dplyr::bind_rows(z, dplyr::filter(z, v > 1)[1, ])"), c(TRUE, FALSE))
+  expect_identical(given("dplyr::bind_rows(lapply(c('a.csv', 'b.csv'), one))"), c(TRUE, TRUE))
+  expect_identical(given("dplyr::bind_rows(lapply(c('a.csv', 'b.csv'), function(f) one(f)))"), c(TRUE, TRUE))
+  expect_identical(given("dplyr::bind_rows(lapply(c('a.csv', 'b.csv'), function(f) part(f)))"), c(FALSE, FALSE))
+})
+
 test_that("with no step to ask, the name says in which tables a problem may be now", {
   skip_if_not_installed("readr")
   read <- pl_reads("x")
@@ -10397,14 +10469,19 @@ test_that("a name stands for a value of the script when that is given to it once
 })
 
 test_that("a statement that only stacks tables has all that was in them", {
-  stacks <- function(code, own = NULL) tidyaudit:::.pl_only_stacks(tidyaudit:::.pl_parsed(code), own)
+  stacks <- function(code, own = NULL, ...) {
+    tidyaudit:::.pl_only_stacks(tidyaudit:::.pl_parsed(code), list(given = own, gives = character()), ...)
+  }
   for (code in c("s <- rbind(a, b)", "s <- do.call(rbind, list(a, b))", "s <- do.call('rbind', l)",
                  "s <- Reduce(rbind, l)", "s <- as.data.frame(do.call(dplyr::bind_rows, l))",
                  "s <- Reduce(function(x, y) rbind(x, y), l)", "s <- try(rbind(a, b), silent = TRUE)",
                  "bind_rows(list(a, b), .id = 'from')", "dplyr::bind_rows(l)",
                  "s <- do.call(rbind, lapply(f, readr::read_csv, lazy = TRUE))",
                  "s <- do.call(rbind, lapply(f, function(p) read.csv(p)))",
-                 "s <- suppressWarnings(rbind(read.csv('a.csv'), b))")) {
+                 "s <- suppressWarnings(rbind(read.csv('a.csv'), b))",
+                 "map(f, read_csv) |> list_rbind()", "purrr::map_dfr(f, ~ read_csv(.x, na = 'x'))",
+                 "f %>% map(read_csv) %>% bind_rows()", "f %>% lapply(read.csv, header = TRUE) %>% do.call(rbind, .)",
+                 "bind_rows(lapply(f, function(p) { suppressWarnings(read_csv(p)) }), .id = 'from')")) {
     expect_true(stacks(code), label = code)
   }
   for (code in c("s <- rbind(a[1, ], b)", "s <- do.call(rbind, lapply(l, head, 2))", "s <- do.call(merge, l)",
@@ -10413,12 +10490,34 @@ test_that("a statement that only stacks tables has all that was in them", {
                  "s <- do.call(rbind, lapply(f, function(p) head(read.csv(p))))", "s <- rbind(a, b)[1:2, ]",
                  "s <- do.call(function(...) head(rbind(...), 2), l)", "s <- rbind(a, b \u2026",
                  "s <- Reduce(function(x, y) rbind(x, y[1, ]), l)", "s <- Reduce(function(x, y) rbind(x, x), l)",
-                 "bind_rows(., b)", "bind_rows(list(a, b[1, ]))", "bind_rows(lapply(l, head, 1))")) {
+                 "bind_rows(., b)", "bind_rows(list(a, b[1, ]))", "bind_rows(lapply(l, head, 1))",
+                 "map(f, ~ read_csv(.x)[1, ]) |> list_rbind()", "f %>% map(one) %>% bind_rows()",
+                 "map_dfr(f, function(p) { d <- read_csv(p); d[1, ] })", "rbind(read_csv(f) %>% (function(d) d[1, ]), b)",
+                 "rbind(read_csv(f) %>% { .[1, ] }, b)", "bind_rows(lapply(f, function(p) filter(read_csv(p), v > 1)))",
+                 "bind_rows(a, b, .id = id)", "map_dfr(f)", "Reduce(rbind)")) {
     expect_false(stacks(code), label = code)
+  }
+  # What a verb made is a table too, when it is asked about those.
+  filtered <- "bind_rows(lapply(f, function(p) filter(read_csv(p), v > 1)))"
+  expect_true(stacks(filtered, verbs = c("filter", "read_csv")))
+  # The column that says which table a row is from is none of theirs.
+  for (code in c("bind_rows(a, b, .id = 'k')", "map_dfr(f, read_csv, .id = 'k')", "list_rbind(l, names_to = 'k')")) {
+    expect_identical(c(stacks(code, cols = "v"), stacks(code, cols = c("v", "k"))), c(TRUE, FALSE), label = code)
   }
   # The script can have functions of these names itself.
   expect_false(stacks("s <- rbind(a, b)", own = "rbind"))
   expect_false(stacks("s <- do.call(rbind, lapply(f, read.csv))", own = "read.csv"))
+  # What one of its own gives is known when it is made once and only hands on a table.
+  gives <- function(...) tidyaudit:::.pl_script_values(c(...))$gives
+  expect_identical(gives("one <- function(f) read_csv(f)", "two = function(p) { suppressWarnings(one(p)) }",
+                         "three <- function(d, k) d |> filter(v > k)", "four <- function(d) d %>% filter(v > 1)"),
+                   c(one = "read_csv", two = "read_csv", three = "filter", four = "filter"))
+  for (body in c("read_csv(f)[1, ]", "{ d <- read_csv(f); d }", "head(read_csv(f))", "f", "function(x) read_csv(x)")) {
+    expect_identical(unname(gives(paste("one <- function(f)", body))), NA_character_, label = body)
+  }
+  expect_length(gives("one <- function(f) read_csv(f)", "one <- function(f) head(f)"), 0L)
+  expect_length(gives("one <- function(f) read_csv(f)", "assign(n, head)"), 0L)
+  expect_identical(unname(gives("read_csv <- function(f) 1", "one <- function(f) read_csv(f)")), rep(NA_character_, 2L))
   skip_if_not_installed("readr")
   lines <- c(pl_reads("a"), pl_reads("b"), "s <- rbind(a, b)")
   files <- function(txt) list(a.csv = pl_rows(c("x", "y")), b.csv = pl_rows(c("z", txt), id = 3:4))

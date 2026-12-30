@@ -1314,9 +1314,11 @@
     return(TRUE)
   }
   # Such a step can have been given a table that the audit does not know of.
-  given <- if (identical(node$class, "bind")) node$diag$n_inputs else 2L
+  bound <- identical(node$class, "bind")
+  given <- if (bound) node$diag$n_inputs else 2L
   several && node$class %in% c("join", "bind", "setop") &&
-    isTRUE(length(unlist(node$parents)) == given)
+    isTRUE(length(unlist(node$parents)) == given) &&
+    (!bound || all(vapply(unlist(node$parents), .pl_was_given, logical(1L), x = x, node = node)))
 }
 
 # TRUE when what a finding `code` is about in column `col` of step `id` of a run can have
@@ -1386,18 +1388,21 @@
     node$class,
     join = .pl_joins_all(x, node, up, cols),
     bind = {
-      call <- .pl_call_of(node)
-      id <- call[[".id"]] %||% ""
-      !is.null(call) && is.character(id) && !id %in% cols
+      call <- .pl_call_in_full(x, node)
+      !is.null(call) && !.pl_id_column(call) %in% c(cols, NA) && .pl_was_given(x, node, up)
     },
     setop = node$op == "union_all" || (once && node$op == "union"),
     distinct = once && .pl_chooses(node, cols) &&
       (!length(node$diag$by) || all(cols %in% node$diag$by)),
     # One row for each group, whatever it was given of it.
     summarise = once && !node$op %in% .pl_repeats && .pl_chooses(node, cols),
-    untracked = .pl_only_stacks(
-      .pl_parsed(x$statements[[node$stmt %||% ""]]$code), .pl_script(x)$given
-    ),
+    untracked = {
+      code <- .pl_parsed(x$statements[[node$stmt %||% ""]]$code)
+      # One of a list, as in `bind_rows(l)`, was made in another statement than this one.
+      made_here <- length(code) == 1L && rlang::is_call(code[[1L]], c("<-", "="), n = 2L) &&
+        identical(as.character(code[[1L]][[2L]]), node$name)
+      made_here && .pl_only_stacks(code, .pl_script_at(x, id), cols = cols)
+    },
     FALSE
   )
 }
@@ -1432,56 +1437,49 @@
     !anyNA(as_it_was(mine, a)) && identical(as_it_was(mine, a), as_it_was(other, b))
 }
 
-# TRUE when all that a statement does is to put tables one below the other, as in
-# `rbind(a, b)` and `do.call(rbind, lapply(files, read_csv))`, which the audit does
-# not follow. `own` are the names that the script gives something to.
-.pl_only_stacks <- function(code, own = NULL) {
-  e <- if (length(code) == 1L) code[[1L]]
-  around <- c("(", "suppressWarnings", "suppressMessages", "try", "as.data.frame", "as_tibble")
-  repeat {
-    if (rlang::is_call(e, c("<-", "="), n = 2L) && !is.call(e[[2L]])) {
-      e <- e[[3L]]
-    } else if (rlang::is_call(e, setdiff(around, own)) && length(e) > 1L) {
-      e <- e[[2L]]
-    } else {
-      break
-    }
-  }
-  one_of <- function(f, fns) {
-    (if (is.character(f)) f else .audit_call_name(f)) %in% setdiff(fns, own)
-  }
-  stacks <- c("rbind", "bind_rows", "rbindlist", "vec_rbind")
-  reads <- unique(unlist(lapply(.pl_specs, function(s) if (s$class == "read") s$fn)))
-  # Does a function do no more than hand on what it is given, as in `function(f) read_csv(f)`?
-  only <- function(f, fns) {
-    if (!rlang::is_call(f, "function")) return(one_of(f, fns))
-    does <- f[[3L]]
-    is.call(does) && one_of(does[[1L]], fns) && !any(vapply(as.list(does)[-1L], is.call, NA)) &&
-      all(names(f[[2L]]) %in% all.vars(does))
-  }
-  # A dot is what `%>%` hands on, which can be a part of a table.
-  whole <- function(e) {
-    if (!is.call(e)) return(!identical(e, quote(.)))
-    one_of(e[[1L]], reads) ||
-      (one_of(e[[1L]], "list") && !.pl_has_gaps(e) && all(vapply(as.list(e)[-1L], whole, NA)))
-  }
-  if (!is.call(e) || .pl_has_gaps(e)) return(FALSE)
-  if (one_of(e[[1L]], stacks)) return(all(vapply(as.list(e)[-1L], whole, NA)))
-  if (!one_of(e[[1L]], c("do.call", "Reduce")) || length(e) != 3L || !only(e[[2L]], stacks)) {
-    return(FALSE)
-  }
-  given <- e[[3L]]
-  if (!is.call(given)) return(TRUE)
-  if (.pl_has_gaps(given)) return(FALSE)
-  if (one_of(given[[1L]], "list")) return(whole(given))
-  one_of(given[[1L]], c("lapply", "map")) && length(given) > 2L && only(given[[3L]], reads)
-}
-
 # TRUE when step `id` of a run put whole tables one below the other, and so has all that was
 # in them, whether they are on record or not. A table can be cut in the call itself.
 .pl_stacks_whole <- function(x, id) {
   node <- x$nodes[[id]]
-  identical(node$class, "bind") && .pl_only_stacks(list(.pl_call_of(node)), .pl_script(x)$given)
+  identical(node$class, "bind") &&
+    .pl_only_stacks(list(.pl_call_in_full(x, node)), .pl_script_at(x, id), .pl_followed)
+}
+
+# TRUE when what a step that puts tables together was given is the very table of step `up`, and
+# not a part of it or what a function of the script made of it, as `bind_rows(one("a.csv"), b)`.
+# The audit looked at a table that has a name, or is in a list that has one. What a call among
+# the arguments gave it could not look at. It took what that left (`waited`), which is what was
+# given when the call is that of a reader or a verb, and there is no more of it than that made.
+.pl_was_given <- function(x, node, up) {
+  waited <- node$waited
+  # An older audit does not say which ones those are.
+  if (is.null(waited)) {
+    waited <- Filter(function(id) {
+      is.null(x$nodes[[id]]$name) && identical(x$nodes[[id]]$stmt, node$stmt)
+    }, unlist(node$parents))
+  }
+  if (!up %in% waited) return(TRUE)
+  args <- as.list(.pl_unpiped(.pl_call_in_full(x, node)))[-1L]
+  if (any(vapply(args, rlang::is_missing, logical(1L)))) return(FALSE)
+  calls <- unname(args[vapply(args, is.call, logical(1L))])
+  made <- unlist(lapply(calls, .pl_tables_made, script = .pl_script_at(x, node$id)))
+  op <- x$nodes[[up]]$op
+  left <- sum(vapply(x$nodes[waited], function(n) identical(n$op, op), logical(1L)))
+  !anyNA(made) && op %in% made &&
+    (any(names(made)[made == op] == "each") || left <= sum(made == op))
+}
+
+# The call of a step, from the statement when the record does not have it, as it cannot show one
+# with a function written in it. There it is the only call of that verb, for the only such step.
+.pl_call_in_full <- function(x, node) {
+  call <- .pl_call_of(node)
+  if (!is.null(call) || !identical(node$call, "<call>")) return(call)
+  same <- vapply(x$nodes, function(n) {
+    identical(n$stmt, node$stmt) && identical(n$op, node$op)
+  }, logical(1L))
+  code <- as.list(.pl_parsed(x$statements[[node$stmt %||% ""]]$code))
+  found <- .pl_calls_of(as.expression(lapply(code, .pl_unpiped)), node$op)
+  if (sum(same) == 1L && length(found) == 1L && "function" %in% all.names(found[[1L]])) found[[1L]]
 }
 
 # The arguments that say which part of a file to read.

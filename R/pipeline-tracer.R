@@ -942,6 +942,8 @@
   if (length(.pl_gone(shown))) node$unread_call <- TRUE
   if (length(rec$warnings)) node$warnings <- unique(rec$warnings)
   if (n_inputs > length(parents)) node$inputs_omitted <- n_inputs - length(parents)
+  # That these are what it was given is known by their order alone.
+  if (isTRUE(spec$dots)) node$waited <- bound$waited
   s$nodes[[id]] <- node
   invisible(NULL)
 }
@@ -959,8 +961,8 @@
 # given a table that is not followed.
 #
 # Returns the parents the graph draws (at most `max_parents`), their roles,
-# how many inputs there were, and what is known of every one of them: rows and
-# column names, or NULL.
+# which of them were waiting, how many inputs there were, and what is known of
+# every one of them: rows and column names, or NULL.
 .pl_dots_parents <- function(s, rec) {
   slots <- .pl_dots_slots(s, rec)
   n <- length(slots)
@@ -1007,6 +1009,7 @@
   roles <- roles[keep]
   for (id in parents) assign(id, TRUE, envir = s$consumed)
   list(parents = parents, roles = roles, n = n, known = known,
+       waited = intersect(parents, waiting),
        unread = sum(lost) + if (paired) 0L else sum(unread))
 }
 

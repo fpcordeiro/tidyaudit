@@ -166,6 +166,8 @@
 # The names that the statements of a run give something to (`given`), and those that stand for a
 # value of the script: they are given one once, at top level, by code that says what it is. Of
 # these, what they stand for (`text`), what that is (`makes`) and which statement says so (`at`).
+# Of the functions among them, the verb whose table they give (`gives`, see .pl_verb_of()), and
+# the statement that makes them.
 .pl_script_values <- function(code) {
   parsed <- lapply(code, .pl_parsed)
   cut <- code[vapply(parsed, is.null, logical(1L))]
@@ -177,7 +179,8 @@
     .pl_words_of(cut, "[\\w.]+(?=\\s*(<<?-|=(?!=)))"),
     .pl_words_of(.pl_words_of(cut, "\\bfunction\\s*\\([^)]*"))
   )
-  out <- list(given = given, text = character(), makes = character(), at = integer())
+  out <- list(given = given, text = character(), makes = character(), at = integer(),
+              gives = character(), gives_at = integer())
   # These can give something to any name, or say where that can be done.
   any_name <- c("load", "assign", "with", "list2env", "eval", "evalq", "eval.parent",
                 "delayedAssign", "makeActiveBinding", "sys.source", "env_poke", "environment",
@@ -193,6 +196,10 @@
     if (!rlang::is_call(e, c("<-", "="), n = 2L) || is.call(e[[2L]])) next
     name <- as.character(e[[2L]])
     if (!name %in% once) next
+    if (rlang::is_call(e[[3L]], "function")) {
+      out$gives[[name]] <- .pl_verb_of(.pl_unpiped(e[[3L]][[3L]]), out)
+      out$gives_at[[name]] <- i
+    }
     makes <- .pl_makes(e[[3L]], known = out$makes, masked = setdiff(given, names(out$at)))
     if (is.na(makes)) next
     out$text[[name]] <- .pl_one_text(deparse(e[[3L]]), .pl_texts_in(e[[3L]], out$text))
@@ -214,10 +221,12 @@
 }
 .pl_script_at <- function(x, id) {
   script <- .pl_script(x)
-  by_then <- script$at < match(x$nodes[[id]]$stmt %||% "", names(x$statements))
+  now <- match(x$nodes[[id]]$stmt %||% "", names(x$statements))
+  by_then <- script$at < now
   known <- script$makes[which(by_then)]
   list(known = known, text = script$text[which(by_then)], given = script$given,
-       masked = setdiff(script$given, names(known)))
+       masked = setdiff(script$given, names(known)),
+       gives = script$gives[which(script$gives_at < now)])
 }
 
 # The rule by which step `id` of a run left out rows or made columns, as a text.
@@ -371,4 +380,109 @@
   out <- out %||% NA_character_
   for (key in way) assign(key, out, envir = x$rules)
   out
+}
+
+# Functions that hand on the table they are given, and those that call another one for each of
+# several files or tables. The last ones put together what that gave.
+.pl_around <- c(
+  "(", "{", "suppressWarnings", "suppressMessages", "try", "as.data.frame", "as_tibble"
+)
+.pl_for_each <- c("lapply", "map")
+.pl_for_each_and_bind <- c("map_dfr", "map_df")
+
+# Code with `x %>% f(y)` in it written as `f(x, y)`.
+.pl_unpiped <- function(e) {
+  if (!is.call(e)) return(e)
+  for (i in seq_along(e)) if (is.call(e[[i]])) e[[i]] <- .pl_unpiped(e[[i]])
+  if (!rlang::is_call(e, "%>%", n = 2L)) return(e)
+  f <- e[[3L]]
+  if (!is.call(f) || nzchar(.audit_call_name(f)) || rlang::is_call(f, "(")) {
+    return(as.call(list(f, e[[2L]])))
+  }
+  if (.pl_has_gaps(f) || rlang::is_call(f, "{")) return(e)
+  at <- vapply(as.list(f), identical, logical(1L), quote(.))
+  if (!any(at)) return(as.call(append(as.list(f), list(e[[2L]]), 1L)))
+  f[at] <- list(e[[2L]])
+  f
+}
+
+# The verb, one of `verbs`, whose table a piece of code gives as the verb made it, and NA when it
+# gives anything else or that is not known: `read_csv(f)`, `suppressWarnings(read_csv(f))`, and
+# `one(f)` where the script has `one <- function(f) read_csv(f)`.
+.pl_verb_of <- function(e, script, verbs = .pl_followed) {
+  while (is.call(e)) {
+    fn <- .audit_call_name(e[[1L]])
+    if (fn %in% script$given) fn <- script$gives[fn]
+    if (!fn %in% .pl_around) return(if (fn %in% verbs) unname(fn) else NA_character_)
+    e <- if (length(e) == 2L || (length(e) > 2L && fn != "{")) e[[2L]]
+  }
+  NA_character_
+}
+
+# The same for a function that is called for each of several files or tables.
+.pl_verb_of_each <- function(f, script, verbs = .pl_followed) {
+  if (rlang::is_call(f, "function")) return(.pl_verb_of(f[[3L]], script, verbs))
+  if (rlang::is_call(f, "~", n = 1L)) return(.pl_verb_of(f[[2L]], script, verbs))
+  .pl_verb_of(as.call(list(f)), script, verbs)
+}
+
+# The verbs whose tables a piece of code gives, each as the verb made it, and NA for one that may
+# be no more than a part of such a table. One that is called for `each` of several files or tables
+# has that for a name. A name in the code gives none, as its table was made before. What a dot
+# stands for, which `%>%` hands on, is not known.
+.pl_tables_made <- function(e, script, verbs = .pl_followed) {
+  if (!is.call(e)) return(if (identical(e, quote(.))) NA_character_)
+  if (.pl_has_gaps(e)) return(NA_character_)
+  fn <- setdiff(.audit_call_name(e[[1L]]), script$given)
+  if (identical(fn, "list")) {
+    made <- lapply(unname(as.list(e))[-1L], .pl_tables_made, script = script, verbs = verbs)
+    return(unlist(made))
+  }
+  if (length(e) > 2L && any(fn %in% .pl_for_each)) {
+    return(c(each = .pl_verb_of_each(e[[3L]], script, verbs)))
+  }
+  .pl_verb_of(e, script, verbs)
+}
+
+# TRUE when all that a piece of code does is to put tables one below the other, as in
+# `rbind(a, b)` and `do.call(rbind, lapply(files, read_csv))`: names, and what `verbs` gave.
+# `script` has the names that the script gives something to (.pl_script_at()). The columns
+# `cols` are to be the ones of the tables.
+.pl_only_stacks <- function(code, script = NULL, verbs = .pl_readers, cols = character()) {
+  e <- .pl_unpiped(if (length(code) == 1L) code[[1L]])
+  own <- script$given
+  while (is.call(e) && length(e) > 1L) {
+    given <- rlang::is_call(e, c("<-", "="), n = 2L) && !is.call(e[[2L]])
+    if (!given && !rlang::is_call(e, setdiff(.pl_around, c("{", own)))) break
+    e <- e[[if (given) 3L else 2L]]
+  }
+  if (!is.call(e) || .pl_has_gaps(e)) return(FALSE)
+  one_of <- function(f, fns) {
+    (if (is.character(f)) f else .audit_call_name(f)) %in% setdiff(fns, own)
+  }
+  whole <- function(e) !anyNA(.pl_tables_made(e, script, verbs))
+  stacks <- c("rbind", "bind_rows", "rbindlist", "vec_rbind", "list_rbind")
+  if (.pl_id_column(e) %in% c(cols, NA)) return(FALSE)
+  if (one_of(e[[1L]], stacks)) return(all(vapply(as.list(e)[-1L], whole, logical(1L))))
+  if (length(e) < 3L) return(FALSE)
+  if (one_of(e[[1L]], .pl_for_each_and_bind)) {
+    return(!is.na(.pl_verb_of_each(e[[3L]], script, verbs)))
+  }
+  # Of two tables that a function is given, does it do no more than stack both?
+  both <- function(f) {
+    if (!rlang::is_call(f, "function")) return(one_of(f, stacks))
+    does <- f[[3L]]
+    is.call(does) && one_of(does[[1L]], stacks) &&
+      !any(vapply(as.list(does)[-1L], is.call, logical(1L))) &&
+      all(names(f[[2L]]) %in% all.vars(does))
+  }
+  one_of(e[[1L]], c("do.call", "Reduce")) && length(e) == 3L && both(e[[2L]]) && whole(e[[3L]])
+}
+
+# The column in which a call that stacks tables says which of them a row is from, and NA when
+# the call does not have its name.
+.pl_id_column <- function(call) {
+  called <- unlist(lapply(c(".id", "names_to", "idcol"), function(arg) call[[arg]]))
+  if (is.null(called)) return("")
+  if (is.character(called) && length(called) == 1L) called else NA_character_
 }

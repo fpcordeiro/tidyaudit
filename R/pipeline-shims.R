@@ -150,6 +150,10 @@
   specs
 })
 
+# The readers, and all of these that give a table.
+.pl_readers <- unique(unlist(lapply(.pl_specs, function(s) if (s$class == "read") s$fn)))
+.pl_followed <- unique(unlist(lapply(.pl_specs, function(s) if (s$class != "write") s$fn)))
+
 # Tracked keys by bare function name, for resolving an unqualified call.
 .pl_by_name <- local({
   keys <- names(.pl_specs)

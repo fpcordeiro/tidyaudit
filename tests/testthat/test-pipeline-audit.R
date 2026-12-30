@@ -8113,12 +8113,33 @@ test_that("a file written twice, or over its own source, is no change when a pat
     expect_length(now$drift$resolved, 0L)
     expect_length(now$drift$unconfirmed, 1L)
   }
-  # Of a file that is written twice over its own source only the second is known then.
-  both <- c("p <- readr::read_csv('cfg.csv', col_types = 'c', lazy = LAZY)$path",
-            "d <- utils::read.csv(p)", rep("readr::write_csv(d, 'in.csv')", 2L))
-  pl_ways("both", both, both, list(cfg.csv = c("path", "in.csv"), in.csv = c("id", "1", "2")),
-          later = pl_says(not_before = "written_twice", open = 2L),
-          earlier = pl_says(not_before = rep("raw_overwritten", 2L), open = 1L))
+  # Of a file that is written twice over its own source it is known that it was
+  # written twice, and that is not another finding.
+  over <- function(files, read = "utils::read.csv(p)") {
+    c("p <- readr::read_csv('cfg.csv', col_types = 'c', lazy = LAZY)$path", paste("d <-", read),
+      sprintf("readr::write_csv(d, '%s.csv')", files))
+  }
+  files <- list(cfg.csv = c("path", "in.csv"), in.csv = c("id", "1", "2"))
+  raw <- "raw_overwritten"
+  twice <- "written_twice"
+  own <- c("in", "in")
+  pl_ways("over it twice", over(own), over(own), files, later = pl_says(open = 2L),
+          earlier = pl_says(not_before = c(raw, raw)))
+  pl_ways("over it once, then twice", over("in"), over(own), files,
+          lazy = pl_says(not_before = twice), later = pl_says(open = 1L),
+          earlier = pl_says(not_before = c(raw, raw)))
+  # Another file that is written twice is not the one that was written over.
+  new <- pl_says(new = twice)
+  pl_ways("another file twice now", over("in"), over(c("out", "out")), files,
+          pl_says(new = twice, gone = 1L), lazy = new, later = pl_says(new = twice, open = 1L),
+          earlier = new)
+  pl_ways("another file twice before", over(c("out", "out")), over("in"), files,
+          pl_says(new = raw, gone = 1L), lazy = pl_says(gone = 1L), later = pl_says(gone = 1L),
+          earlier = pl_says(not_before = raw, gone = 1L))
+  # A reader that keeps its path says that this file was one which was read.
+  by_readr <- over("in", "readr::read_csv(p, col_types = 'd', lazy = FALSE)")
+  pl_ways("by a reader that keeps its path", by_readr, by_readr, files)
+  expect_true(raw %in% pl_codes(pl_audit_of(files, gsub("LAZY", "TRUE", by_readr))))
 })
 
 test_that("a file named by a call is not known when the call names a value that is not in memory", {

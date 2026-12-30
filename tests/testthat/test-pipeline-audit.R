@@ -10771,6 +10771,66 @@ test_that("the files of a loop are told apart as far as their paths are known", 
           good$before, moved, files_after = good$turned)
 })
 
+test_that("the turns of a loop are told apart by the table that is not the same in each of them", {
+  skip_if_not_installed("readr")
+  bad <- function(from) pl_rows(c("a", "n/a"), id = from + 0:1)
+  clean <- function(from) pl_rows(c("a", "c"), id = from + 0:1)
+  with <- function(paths, ...) {
+    c(list(cfg.csv = c("path", paste0(paths, ".csv")), l.csv = c("id", 1:9)), list(...))
+  }
+  top <- c("l <- readr::read_csv('l.csv', col_types = 'd', lazy = LAZY)",
+           "u <- data.frame(id = as.numeric(1:9))",
+           "cfg <- readr::read_csv('cfg.csv', col_types = 'c', lazy = LAZY)")
+  loop <- function(over, path, step) {
+    c(top, paste0("for (", over, ") {"), pl_reads("  d", path), paste("  x <-", step), "}")
+  }
+  # The word was in the first file, which is gone, and is in the one that is the first now. What
+  # was said of the join of that file is gone with it, and what is said of the last one's is new.
+  moved <- pl_says(new = c("join_unmatched", "na_words"), gone = 2L)
+  first <- with(c("a", "b"), a.csv = bad(1), b.csv = clean(3), c.csv = clean(5))
+  then <- with(c("b", "c"), a.csv = bad(1), b.csv = bad(3), c.csv = clean(5))
+  # Every file is put next to one table, which is given first and made here or read from a file.
+  steps <- c("dplyr::left_join(u, d, by = 'id') |> dplyr::arrange(txt)",
+             "dplyr::left_join(l, d, by = 'id') |> dplyr::arrange(txt)",
+             "dplyr::bind_rows(u, d) |> dplyr::arrange(txt)")
+  for (step in steps) {
+    lines <- loop("p in cfg$path", "p", step)
+    says <- if (grepl("bind", step)) pl_says(new = c("bind_partial", "na_words"), gone = 1L) else moved
+    pl_ways(step, lines, lines, first, says, files_after = then)
+  }
+  called <- c(top, "xs <- lapply(cfg$path, function(p) {",
+              "  dplyr::left_join(u, readr::read_csv(p, col_types = 'ddc', lazy = LAZY), by = 'id') |>",
+              "    dplyr::arrange(txt)", "})")
+  pl_ways("read in the call", called, called, first, moved, files_after = then)
+  # That table can be made, or read, anew in every turn.
+  for (other in c("  l <- data.frame(id = as.numeric(1:9))", paste0("  ", top[[1L]]))) {
+    turn <- function(to) {
+      c(other, pl_reads("  d", "p"), paste0("  ", to, "dplyr::left_join(l, d, by = 'id') |> dplyr::arrange(txt)"), "}")
+    }
+    lines <- c(top, "for (p in cfg$path) {", turn("x <- "))
+    pl_ways(paste("in a loop", other), lines, lines, first, moved, files_after = then)
+    lines <- c(top, "one <- function(p) {", turn(""), "xs <- lapply(cfg$path, one)")
+    pl_ways(paste("in a function", other), lines, lines, first, moved, files_after = then)
+  }
+  # A list of one file has got another one, in front of it.
+  pl_ways("one more in front", called, called, with("a", a.csv = bad(1), b.csv = bad(3)),
+          pl_says(new = c("join_unmatched", "na_words")),
+          files_after = with(c("b", "a"), a.csv = bad(1), b.csv = bad(3)))
+  # Of files that are not known it is left open.
+  lines <- loop("i in seq_len(nrow(cfg))", "cfg$path[i]", steps[[1L]])
+  unsure <- pl_says(not_before = c("join_unmatched", "join_unmatched", "na_words"), open = 3L)
+  pl_by_path("by the number of the turn", lines, lines, first, moved, unsure, files_after = then)
+  # What a function does on the side has no name to go by.
+  file <- function(...) pl_rows(c("a", "c", "d"), id = c(...))
+  side <- c(top, "one <- function(p) {", pl_reads("  d", "p"),
+            "  s <- dplyr::distinct(d, id, .keep_all = TRUE)", "  d", "}",
+            "x1 <- one(cfg$path[1])", "x2 <- one(cfg$path[2])")
+  either <- pl_says(not_before = "distinct_arbitrary", open = 1L)
+  pl_by_path("a step without a name", side, side,
+             with(c("a", "b"), a.csv = file(1, 1, 2), b.csv = file(3:5), c.csv = file(6:8)),
+             pl_says(new = "distinct_arbitrary", gone = 1L), either,
+             files_after = with(c("b", "c"), a.csv = file(1, 1, 2), b.csv = file(3, 3, 4), c.csv = file(6:8)))
+})
 
 # The files of the tables that a script reads next to a list of files `cfg`: what each of them is
 # called, or "?" where the path was not read.
@@ -12043,7 +12103,7 @@ test_that("the steps of two runs are paired by what they make and do, then by fi
 test_that("a step is known by what it does, whatever its verb and its tables are called", {
   known_by <- function(..., table = "d") {
     made <- sprintf("%s <- data.frame(id = 1:4, v = c(2, 1, 4, 3))", table)
-    steps <- tidyaudit:::.pl_steps(pl_run(c(made, ...)), character())
+    steps <- tidyaudit:::.pl_steps(pl_run(c(made, ...)), character(), integer())
     lapply(steps[c("op", "does")], `[`, -1L)
   }
   expect_identical(known_by("e <- transform(d, w = v + 1)"), known_by("x <- dplyr::mutate(d, w = v + 1)"))

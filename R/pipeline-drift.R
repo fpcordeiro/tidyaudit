@@ -2068,13 +2068,16 @@
          by = to[said == "clear"], at = to[said == "there"])
   }
 
-  name <- unlist(f$columns)
+  its <- f$columns
+  name <- unlist(its)
   first <- NULL
   at_top <- ""
   ways <- character()
   open <- list()
   # The tables to ask about by the name of the column alone, if no way leads to them.
   by_name <- list()
+  # Those further up that no step of the other run stands for.
+  alone <- list()
   asked <- character()
   # `key_of` is given for a table that lies between two versions of one with a
   # declared key. There is nothing to ask about it, but it is on the way.
@@ -2099,6 +2102,7 @@
       answer <- ask_about(at$id, at$cols, at$clear, if (is.null(first)) left)
       first <- first %||% answer$said
       if (at$id == top$node) at_top <- answer$said
+      if (answer$said == "no step" && at$id != f$node) alone <- c(alone, list(at))
       # What is known to have come with a table further up goes by the name of that one.
       f$columns <- at$cols
       if (answer$said == "there" && !length(.pl_came_with(mine, f, at$id))) {
@@ -2168,6 +2172,7 @@
       }
     }
   }
+  f$columns <- its
   # Where the ways lead to different answers, as from two tables that were
   # stacked, it is not known which one the problem came by.
   if (length(ways)) {
@@ -2190,7 +2195,8 @@
   # one that stands for the table as it was before this step, and what became of that. It
   # is open for one that was not looked at, unless this run looked and has the same data,
   # and for one that has the problem from a table which may have had this name.
-  open_by_name <- function(id) {
+  open_by_name <- function(id, cols, clear) {
+    f$columns <- cols
     a <- step(mine, id)
     called <- function(side) {
       one <- .pl_one_turn(a, side$steps)
@@ -2202,21 +2208,25 @@
     one <- one[seq_along(one) >= c(from[!is.na(from)], 1L)[[1L]]]
     if (!length(one)) return(FALSE)
     of <- names(one)
-    said <- ask(of, f$columns, character(), one)
+    said <- ask(of, cols, clear, one)
     for (to in of[said == "there"]) {
       f$node <- other$found[[.pl_env_key(to, f$code, .pl_flag_cols(f))]] %||% to
       if (!.pl_has_its_name(f, other)) return(TRUE)
     }
     any(vapply(unname(back[of[said == "unasked"]]), function(id) {
       is.na(id) || .pl_ask(mine, f, id, keep_all = keep_all) != "clear" ||
-        !.pl_same_data(mine, other, map, id, f$columns)
+        !.pl_same_data(mine, other, map, id, cols)
     }, logical(1L)))
+  }
+  if (any(vapply(alone, function(at) open_by_name(at$id, at$cols, at$clear), logical(1L)))) {
+    return("unasked")
   }
   # A finding about the run as a whole, or about a table it did not follow, or
   # one in the data of a file whose read stopped there.
   file <- if (length(f$node)) mine$steps$file[match(f$node, mine$steps$id)]
   if ((no_step && (length(.pl_left_out(other, f)) > 0L || .pl_not_followed(f, mine, other) ||
-                     .pl_cut_off(other, file) || (length(f$node) && open_by_name(f$node)))) ||
+                     .pl_cut_off(other, file) ||
+                     (length(f$node) && open_by_name(f$node, f$columns, character())))) ||
         .pl_of_unfollowed(f, mine, other, map, back)) return("unasked")
   if (no_step) "no step" else "clear"
 }

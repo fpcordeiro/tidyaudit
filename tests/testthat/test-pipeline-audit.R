@@ -9080,6 +9080,35 @@ test_that("files that change places take their problems along, stacked with othe
           pl_says(), lazy = pl_says(open = 1L))
 })
 
+test_that("a read without a name is asked about by its verb when it has another file now", {
+  skip_if_not_installed("readr")
+  word <- "na_words"
+  made <- function(name, then = "s") {
+    c("p <- readr::read_lines('cfg.txt', lazy = LAZY)", "u <- data.frame(id = as.numeric(1:4), w = 'k')",
+      sprintf("%s <- dplyr::left_join(u, %s, by = 'id')", name, sub("^ <- ", "", pl_reads("", "p[1]"))),
+      sprintf("%s <- dplyr::mutate(%s, txt = toupper(txt))", then, name))
+  }
+  files <- list(f1.csv = pl_rows(c("a", "n/a", "b")), f2.csv = pl_rows(c("a", "n/a", "b", "c")),
+                f3.csv = pl_rows(c("a", "n/a", "b", "d")), f4.csv = pl_rows(c("a", "b", "c", "n/a")))
+  now <- function(file) c(files, cfg.txt = file)
+  # The table that was made of it has another name. The join hands on the unread text when the rows
+  # of `u` have their matches in order, and has looked at it when one is missing.
+  pl_ways("a table that has another name", made("a"), made("b"), now("f1.csv"),
+          pl_says(gone = 1L), lazy = pl_says(gone = 1L, open = 1L), later = pl_says(gone = 1L, open = 1L),
+          earlier = pl_says(gone = 1L), files_after = now("f2.csv"))
+  # Nobody has looked at the text before it was changed, so it may have been in the file.
+  pl_ways("a changed table that has another name", made("a", "a"), made("b", "b"), now("f2.csv"),
+          pl_says(), lazy = pl_says(not_before = word, open = 1L), later = pl_says(open = 1L),
+          earlier = pl_says(not_before = word), files_after = now("f3.csv"))
+  # The table is still there, and was clean, but some of the rows of the file never got there.
+  stack <- c(made("a")[[1L]], "v0 <- data.frame(id = 0, txt = 'a')",
+             sprintf("a <- dplyr::bind_rows(v0, dplyr::slice_head(%s, n = 3))",
+                     sub("^ <- ", "", pl_reads("", "p[1]"))))
+  pl_ways("a stack of some of its rows", stack, stack, now("f4.csv"), pl_says(),
+          lazy = pl_says(not_before = word), earlier = pl_says(not_before = word),
+          files_after = now("f3.csv"))
+})
+
 test_that("a table that is read in the call of another step is the same, lazily or not", {
   # A column can be called `lazy` as well.
   strip <- function(text) tidyaudit:::.pl_lazily_or_not(text, nested = TRUE)

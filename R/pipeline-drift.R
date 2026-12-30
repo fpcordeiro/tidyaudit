@@ -1778,6 +1778,17 @@
     moved_on <- ours$open & vapply(ours$file, function(f) anyNA(.pl_one_file(f, at$file)), NA)
     unique(ours$raised[is & !nzchar(ours$turn) & !moved_on])
   })
+  # The steps by which what finding `id` of a run is about came to its table, and the files that
+  # it can be from. A table that was stacked or joined can have it from several.
+  came_by <- function(id, run = "mine") once(paste("by", run), id, {
+    .pl_came_by((if (run == "mine") mine else other)$x, id, if (.pl_about_column(f)) f$columns)
+  })
+  files_of <- function(id, run) once(paste("files", run), id, {
+    side <- if (run == "mine") mine else other
+    by <- came_by(id, run)
+    first <- by[!vapply(by, function(id) any(.pl_inputs(side$x, id) %in% by), logical(1L))]
+    unique(step(first, side)$file)
+  })
   # The findings of the other run that finding `id` of one of the two can be. They are
   # not known to be in the data of two files, and the step that raised it is not known
   # to do something else than every step where the other run met with the problem. When
@@ -1790,7 +1801,10 @@
   }
   can_be <- function(id, run, strict) once(paste("can be", run, strict), id, {
     a <- step(id, if (run == "mine") mine else other)
-    is <- !.pl_one_file(a$file, met$file) %in% FALSE
+    one <- vapply(unique(met$of), function(of) {
+      any(!outer(files_of(id, run), files_of(of, "other"), .pl_one_file) %in% FALSE)
+    }, logical(1L))
+    is <- met$of %in% names(which(one))
     for (k in which(is)) {
       is[[k]] <- (!strict && (above(run, id) || above("other", met$of[[k]]))) ||
         !isFALSE(.pl_alike(a, lapply(met, `[`, k)))
@@ -1800,13 +1814,10 @@
   # Two findings of this run can be one problem when there is a table both come from, or
   # a file.
   from <- function(id) once("from", id, {
-    file <- step(id, mine)$file
-    c(id, .pl_upstream(mine$x, id), if (!startsWith(file, "<") && nzchar(file)) file)
+    files <- files_of(id, "mine")
+    c(id, .pl_upstream(mine$x, id), files[nzchar(files) & !startsWith(files, "<")])
   })
   one_problem <- function(id, ids) any(from(id) %in% unlist(lapply(ids, from)))
-  came_by <- function(id) once("by", id, {
-    .pl_came_by(mine$x, id, if (.pl_about_column(f)) f$columns)
-  })
   # TRUE when a finding of this run may be about a table the other run did not look at.
   unseen <- function(id) once("unseen", id, {
     out <- FALSE

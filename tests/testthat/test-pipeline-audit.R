@@ -8727,6 +8727,40 @@ test_that("names that move on by one file do not hide a problem", {
   }
 })
 
+test_that("a problem in a table that was stacked can be from any of its files", {
+  skip_if_not_installed("readr")
+  # The files, of which the one named has a missing value spelled out.
+  files <- function(bad) {
+    all <- list(a.csv = pl_rows(c("a", "b")), b.csv = pl_rows(c("a", "c")), c.csv = pl_rows(c("b", "c")))
+    replace(all, bad, list(pl_rows(c("a", "n/a"))))
+  }
+  # What is read into two tables, which are stacked, or joined, and used by themselves as well.
+  lines <- function(prev, cur, all) {
+    c(pl_reads("prev", sprintf("'%s.csv'", prev)), pl_reads("cur", sprintf("'%s.csv'", cur)), all,
+      "prev <- dplyr::arrange(prev, txt)", "cur <- dplyr::arrange(cur, txt)")
+  }
+  both <- list(
+    stacked = "all <- dplyr::bind_rows(prev, cur) |> dplyr::arrange(txt)",
+    joined = "all <- dplyr::full_join(prev, cur, by = c('id', 'txt')) |> dplyr::arrange(txt)"
+  )
+  for (how in names(both)) {
+    first <- lines("a", "b", both[[how]])
+    then <- lines("b", "a", both[[how]])
+    for (bad in c("a.csv", "b.csv")) {
+      pl_ways(paste(how, "the other way round,", bad), first, then, files(bad))
+    }
+    # When the bad one goes, or comes, that is said of the stack and of the table by itself in a
+    # run that has looked at both.
+    without <- lines("b", "c", both[[how]])
+    twice <- pl_says(gone = 2L)
+    pl_ways(paste(how, "without it"), first, without, files("a.csv"), pl_says(gone = 1L), twice, earlier = twice)
+    twice <- pl_says(new = c("na_words", "na_words"))
+    pl_ways(paste(how, "with it"), without, first, files("a.csv"), pl_says(new = "na_words"), twice, later = twice)
+  }
+  # The bad one has another place, and a good one its place.
+  pl_ways("moved on", lines("a", "b", both$stacked), lines("b", "c", both$stacked), files("b.csv"))
+})
+
 test_that("a name that went on to another file does not say which one it had", {
   skip_if_not_installed("readr")
   months <- c("jan", "feb", "mar")
@@ -8917,9 +8951,8 @@ test_that("a name does not say which file it is when the file of paths has chang
              sorted(c("two", "three")))
   year <- list(a.csv = clean, b.csv = late, c.csv = early, d.csv = pl_rows(c("c", "d")))
   again <- pl_says(not_before = word)
-  pl_ways("in a stack", lines, lines, do.call(on, c(list(c("b", "c", "d")), year)),
-          lazy = again, later = pl_says(), earlier = again,
-          files_after = do.call(on, c(list(c("a", "b", "c")), year)))
+  pl_ways("in a stack", lines, lines, do.call(on, c(list(c("b", "c", "d")), year)), lazy = again,
+          later = pl_says(), files_after = do.call(on, c(list(c("a", "b", "c")), year)))
   # The one that has the name now can be of a file whose problem nobody has seen before.
   some <- function(name) sprintf("s_%1$s <- dplyr::arrange(dplyr::filter(%1$s, v > 1), txt)", name)
   lines <- c(top, by_index(names), some("one"), sorted("two"), some("three"))

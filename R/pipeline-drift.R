@@ -406,7 +406,10 @@
   then_on(c("does", "file"), needs = "does")
   then_on(c("title", "op"))
   then_on(c("op", "file"), needs = "file")
+  # The table itself comes before the steps of its making.
+  then_on(c("title", "file"), needs = "file")
   then_on(c("table", "file"), needs = "file")
+  then_on("title")
   then_on("table", needs = "table")
   stats::setNames(b$id[to], a$id)
 }

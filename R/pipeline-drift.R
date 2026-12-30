@@ -565,6 +565,12 @@
     # The findings about the files of the run that were not looked for in all of
     # them, a path of one of them not having been read.
     paths = unlist(lapply(x$unchecked, `[[`, "paths")),
+    # What the files are called, by the names that the script and the findings give them, the
+    # ones that were written, and those that had been read before that.
+    files = stats::setNames(files[names(x$files)],
+                            vapply(x$files, function(f) f$display %||% "", character(1L))),
+    written = files[unlist(lapply(x$io, function(io) if (io$type == "write") io$file))],
+    overwritten = files[unlist(lapply(x$io, function(io) if (isTRUE(io$overwrote_input)) io$file))],
     adrift = .pl_adrift(x), apart = new.env(hash = TRUE, parent = emptyenv()),
     # The statements that say what the functions of the scripts do.
     code = code, defines = grep("\\bfunction\\b|\\\\\\(", code, value = TRUE, perl = TRUE),
@@ -1009,13 +1015,11 @@
 # What a finding that was raised without having examined all it is about is
 # called at step `node` of a run that did: whether `.keep_all` was set, and
 # whether the rows that were dropped differ from the ones that were kept, decide
-# between two of them, a column that changed its type may have lost values, and a
-# file that was written twice may be one that was read. Of rows that were sorted
-# first neither is asked, and they are not two names of one finding when
-# `.keep_all` is known to have been set in one of the runs only.
+# between two of them, and a column that changed its type may have lost values. Of
+# rows that were sorted first neither is asked, and they are not two names of one
+# finding when `.keep_all` is known to have been set in one of the runs only.
 .pl_also_called <- function(f, keep_all, node) {
   if (identical(f$code, "type_changed")) return(c("coercion_na", "factor_codes"))
-  if (identical(f$code, "written_twice")) return("raw_overwritten")
   if (isTRUE(node$diag$sorted) || isTRUE(keep_all != node$diag$keep_all)) return(NULL)
   switch(f$code, distinct = "distinct_arbitrary", distinct_arbitrary = "distinct")
 }
@@ -1763,6 +1767,17 @@
   known
 }
 
+# What the other run says of a file that was written twice, when it is not known of it whether
+# it was read before: it is then the same finding that a file which was read was written over.
+# Which file it is stands in the title. Nothing when that run has to be asked at its steps.
+.pl_of_a_source <- function(f, mine, other) {
+  if (!identical(f$code, "written_twice") || !"raw_overwritten" %in% mine$paths) return(NULL)
+  its <- unique(mine$files[names(mine$files) == sub("^[^`]*`(.*)`.*$", "\\1", f$title)])
+  if (length(its) != 1L || startsWith(its, "<")) return(NULL)
+  if (its %in% other$overwritten) return("there")
+  if (sum(other$written == its) == 1L && "raw_overwritten" %in% other$paths) "unasked"
+}
+
 # What the run `other` says of `f`, a finding of the run `mine`: `there`,
 # `clear` or `unasked`, or `no step`, which is `clear` for want of a step that
 # could say anything else.
@@ -1779,8 +1794,7 @@
   keep_all <- if (length(f$node)) mine$x$nodes[[f$node]]$diag$keep_all
   f$class <- if (length(f$node)) mine$x$nodes[[f$node]]$class
   left <- .pl_left_out(mine, f, f$node)
-  # It is not known then whether the file is one that was read (.pl_also_called()).
-  if (identical(f$code, "written_twice") && "raw_overwritten" %in% mine$paths) left <- NA_character_
+  if (length(said <- .pl_of_a_source(f, mine, other))) return(said)
   keyed <- identical(f$code, "key_invalid")
   # Nothing is open between two such runs, and what cannot be told to be the same is
   # not, unless that is for want of a value in a call.

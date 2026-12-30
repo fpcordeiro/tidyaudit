@@ -8081,6 +8081,29 @@ test_that("an audit saved before there were records of what was not examined can
   }
 })
 
+test_that("a file is the same one next to an older audit when the project was in a temporary folder", {
+  files <- list(jan.csv = pl_rows(c("a", "n/a")), feb.csv = pl_rows(c("n/a", "b"), id = 3:4))
+  read <- "files <- c('jan.csv', 'feb.csv')"
+  for (lines in list(c(read, "l <- lapply(files, utils::read.csv, na.strings = '')", "s <- dplyr::bind_rows(l)"),
+                     c(read, "s <- dplyr::bind_rows(lapply(files, utils::read.csv, na.strings = ''))"))) {
+    # Each run is in a folder of its own.
+    earlier <- pl_run_on(files, lines)
+    expect_true("na_words" %in% pl_codes(earlier))
+    expect_identical(pl_compared(pl_run_on(files, lines, pl_older(earlier))), pl_says(), label = lines[[2L]])
+    expect_identical(pl_compared(pl_run_on(files, lines, earlier)), pl_says(), label = lines[[2L]])
+  }
+  # A path in full is still known by what comes after that folder.
+  called <- function(display, dir = NULL) {
+    at <- "/tmp/RtmpAbC123/proj/a.csv"
+    run <- list(files = list(f1 = list(key = at, display = display, kind = "file")), dir = dir, unchecked = list())
+    other <- list(files = list(), dir = "/home/proj", unchecked = list())
+    unname(tidyaudit:::.pl_called_files(run, other)$now)
+  }
+  expect_identical(called("a.csv"), "a.csv")
+  expect_identical(called("/tmp/RtmpAbC123/proj/a.csv"), "proj/a.csv")
+  expect_identical(called("a.csv", dir = "/tmp/RtmpAbC123/proj"), "a.csv")
+})
+
 test_that("a file written twice, or over its own source, is no change when a path was not read", {
   skip_if_not_installed("readr")
   dir <- pl_dir()

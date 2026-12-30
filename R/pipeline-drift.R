@@ -483,6 +483,8 @@
     called <- replace(text("display"), text("kind") == "unread", "<unread>")
     session <- "^.*/Rtmp[[:alnum:]]{6}/"
     temp <- grep(session, at)
+    # An older audit does not say where the run began, but a relative path is one from there.
+    if (!length(x$dir)) temp <- temp[grepl("^(/|~|[A-Za-z]:)", called[temp])]
     called[temp] <- gsub("[0-9a-f]{9,}", "*", sub(session, "", at[temp]))
     made_up <- temp[grepl("[*][^/]*$", called[temp])]
     called[made_up] <- paste0("<", called[made_up], ">")

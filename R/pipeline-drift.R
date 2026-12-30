@@ -513,6 +513,18 @@
   same
 }
 
+# The size and the time of the file that step `id` of a run has read, as they were then. A file can
+# be replaced while a script runs, and a run that has them on record for the file alone, as earlier
+# versions did, knows them of the last time only. NA when they are not known.
+.pl_file_state <- function(x, id) {
+  node <- x$nodes[[id]]
+  file <- x$files[[node$file %||% ""]]
+  if (is.null(file) || anyNA(c(file$size, file$mtime))) return(NA_character_)
+  if (!is.null(node$file_state)) return(node$file_state)
+  if (length(c(file$read_by, file$written_by)) > 1L) return(NA_character_)
+  paste(file$size, file$mtime)
+}
+
 # The two sides, with `open` TRUE for the steps that go back to a file of which it is not known
 # whether the other run has read it, or not as often as this one.
 .pl_open_files <- function(now, then) {
@@ -1432,8 +1444,7 @@
   }
   file <- function(side, id) side$steps$file[match(id, side$steps$id)]
   as_it_was <- function(side, node) {
-    f <- side$x$files[[node$file %||% ""]]
-    c(f$size %||% NA, f$mtime %||% NA, node$nrow, .pl_read_as(side$x, node$id))
+    c(.pl_file_state(side$x, node$id), node$nrow, .pl_read_as(side$x, node$id))
   }
   b$class == "read" && file(mine, id) == file(other, to) && !startsWith(file(mine, id), "<") &&
     !anyNA(as_it_was(mine, a)) && identical(as_it_was(mine, a), as_it_was(other, b))

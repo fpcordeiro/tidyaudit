@@ -918,6 +918,8 @@
     s$files[[f$key]] <- f
     node <- s$nodes[[id]]
     node$file <- f$id
+    # Another can be put in its place later on.
+    if (!anyNA(c(f$size, f$mtime))) node$file_state <- paste(f$size, f$mtime)
     s$nodes[[id]] <- node
     # Read from a file the audit cannot name: it may be one that is written
     # over later, or be given by a path that only exists here.

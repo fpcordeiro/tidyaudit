@@ -316,7 +316,8 @@ print.pipeline_audit <- function(x, n = 12L, ...) {
     # Where each script is on this machine stays out of the report.
     scripts = lapply(unname(x$scripts), function(sc) sc[setdiff(names(sc), "full")]),
     statements = unname(x$statements),
-    nodes = unname(x$nodes),
+    # How the file was that was read is for comparing runs, not for the page.
+    nodes = lapply(unname(x$nodes), function(n) n[setdiff(names(n), "file_state")]),
     columns = x$columns,
     files = unname(x$files),
     io = x$io,

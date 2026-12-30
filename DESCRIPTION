@@ -39,6 +39,8 @@ Suggests:
     vroom
 VignetteBuilder: knitr
 Config/testthat/edition: 3
+Config/testthat/parallel: true
+Config/testthat/start-first: pipeline-audit, pipeline-compare-clean, pipeline-compare-files, pipeline-compare, pipeline-*
 Encoding: UTF-8
 Language: en-US
 Roxygen: list(markdown = TRUE)

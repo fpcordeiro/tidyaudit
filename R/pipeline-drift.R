@@ -599,7 +599,7 @@
   stopped <- files[!nzchar(names(files))]
   side$cut_off <- stopped[startsWith(stopped, "<") | !stopped %in% side$steps$file]
   side$found <- .pl_found(flags)
-  side$above <- .pl_found_above(side, flags)
+  side$known <- .pl_as_in_full(side, flags)
   side
 }
 
@@ -825,25 +825,40 @@
   list2env(as.list(found[!duplicated(names(found))]), hash = TRUE, parent = emptyenv())
 }
 
-# The findings once more for each table further up that was not examined and that
-# the problem is known to have come with, as it would have been raised there. The
-# run had the problem there too (`side$found`).
-.pl_found_above <- function(side, flags) {
-  above <- list()
-  for (f in flags) {
+# The table further up that was not examined and that the problem `f` is about is known
+# to have come to step `id` with, with what the columns are called there.
+.pl_came_with <- function(side, f, id) {
+  up <- .pl_unseen_above(side, f, id)
+  if (length(up) && (.pl_keeps(side$x, id, names(up)[[1L]], f$columns) ||
+                       (length(up) == 1L && .pl_hands_on(side$x, id, f$columns, f$code)))) up[1L]
+}
+
+# The findings `flags` as a run that looks at every table would have raised them: each at
+# the first table that the problem is known to have come with and that has the column by
+# the same name. After them those that it would have raised further up, by another name of
+# the column. The run had the problem in all of these tables (`side$found`). `raised` is
+# the step that did raise it.
+.pl_as_in_full <- function(side, flags) {
+  also <- vector("list", length(flags))
+  met <- new.env(hash = TRUE, parent = emptyenv())
+  for (i in seq_along(flags)) {
+    f <- flags[[i]]
     f$raised <- f$node
-    while (length(up <- .pl_unseen_above(side, f, f$node))) {
-      from <- names(up)[[1L]]
-      if (!.pl_keeps(side$x, f$node, from, f$columns) &&
-            !(length(up) == 1L && .pl_hands_on(side$x, f$node, f$columns, f$code))) break
-      f$node <- from
+    by_name <- list(f)
+    while (length(up <- .pl_came_with(side, f, f$node))) {
+      renamed <- !identical(unlist(up[[1L]]), unlist(f$columns))
+      f$also_at <- c(f$node, f$also_at)
+      f$node <- names(up)
       f$columns <- up[[1L]]
-      f$table <- side$steps$title[match(from, side$steps$id)]
-      above[[length(above) + 1L]] <- f
+      f$table <- side$steps$title[match(f$node, side$steps$id)]
+      assign(.pl_env_key(f$node, f$code, .pl_flag_cols(f)), f$node, envir = met)
+      by_name[[length(by_name) + renamed]] <- f
     }
+    flags[[i]] <- by_name[[1L]]
+    also[[i]] <- by_name[-1L]
   }
-  for (f in above) assign(.pl_env_key(f$node, f$code, .pl_flag_cols(f)), f$node, envir = side$found)
-  above
+  list2env(as.list(met, all.names = TRUE), envir = side$found)
+  c(flags, unlist(also, recursive = FALSE))
 }
 
 # The steps by which what is in column `col` of the table of step `id` came there, with
@@ -1959,7 +1974,8 @@
       of
     }
   }
-  # What is said about the table of step `id`, and the steps that say it is clear.
+  # What is said about the table of step `id`, and the steps that say it is clear, or
+  # that the problem was there.
   ask_about <- function(id, cols, clear, left) {
     to <- unname(map[id])
     # Two runs that examined everything would both have it by this name, unless it was
@@ -1988,7 +2004,7 @@
       one <- to[said == "clear"]
       to <- names(also)
       said <- ask(to, cols, clear, also, left)
-      if ("there" %in% said) return(list(said = "there"))
+      if ("there" %in% said) return(list(said = "there", at = to[said == "there"]))
       # As in .pl_same_table(), that nothing was found in a table which was made in
       # another way says nothing. Of one that may be the table or not (NA) that is
       # not known.
@@ -2004,7 +2020,7 @@
       said <- ask(to, cols, clear, of, left)
     }
     list(said = intersect(c("there", "unasked", "clear", "no step"), said)[[1L]],
-         by = to[said == "clear"])
+         by = to[said == "clear"], at = to[said == "there"])
   }
 
   name <- unlist(f$columns)
@@ -2022,7 +2038,7 @@
     open[[key]] <<- list(id = id, cols = cols, said = said, clear = clear, key_of = key_of)
   }
   if (length(f$node)) go_to(f$node, f$columns, "clear", character())
-  while (length(unique(ways)) < 2L) {
+  repeat {
     if (!length(open)) {
       for (one in by_name[!names(by_name) %in% asked]) go_to(one$id, one$cols, one$said, one$clear)
       by_name <- list()
@@ -2036,18 +2052,24 @@
     if (is.null(at$key_of)) {
       answer <- ask_about(at$id, at$cols, at$clear, if (is.null(first)) left)
       first <- first %||% answer$said
-      if (answer$said == "there") {
+      # What is known to have come with a table further up goes by the name of that one.
+      f$columns <- at$cols
+      if (answer$said == "there" && !length(.pl_came_with(mine, f, at$id))) {
         # With another name it would have been raised once more, and be another finding.
         if (.pl_about_column(f) && !identical(unlist(at$cols), name)) {
           ways <- c(ways, "unasked")
           next
         }
-        # With the same data the table of this run has it too, and it is not new.
-        if (length(ways) && .pl_same_data(mine, other, map, at$id, at$cols)) return("there")
-        ways <- c(ways, "there")
+        # With the same data as in the very table that has it there, the table of this run has
+        # it too, and it is not new.
+        its <- .pl_ask_each(other, f, unname(map[at$id]), NULL, keep_all)
+        if (length(ways) && identical(unname(its), "there") &&
+              .pl_same_data(mine, other, map, at$id, at$cols)) return("there")
+        another <- vapply(answer$at, .pl_may_be_of_another_file, logical(1L),
+                          f = replace(f, "node", at$id), mine = mine, other = other)
+        ways <- c(ways, if (length(another) && all(another)) "unasked" else "there")
         next
       }
-      f$columns <- at$cols
       up <- .pl_unseen_above(mine, f, at$id)
       named <- .pl_unseen_by_name(mine, f, at$id)
       if (!length(up) && (answer$said == "no step" || .pl_unpacks(mine$x, at$id))) {
@@ -2328,8 +2350,8 @@
 # What the findings `fs` of a run (`side`) are known by: the code, the name of the
 # table and the columns, and the turn and the file of the step. With them, what they
 # are apart from the table, the step, the one that raised them, which is further down
-# for a table that a problem is known to have come with (.pl_found_above()), and all
-# the steps where the run met with it.
+# when the problem is known to have come with this table (.pl_as_in_full()), and all the
+# steps where the run met with it.
 .pl_flag_keys <- function(fs, side) {
   text <- function(f) vapply(fs, function(x) f(x) %||% "", character(1L))
   step <- match(text(function(f) f$node), side$steps$id)
@@ -2398,16 +2420,12 @@
   }
   now <- sides$now
   then <- sides$then
-  keys <- .pl_flag_keys(flags[mine], now)
-  old_keys <- .pl_flag_keys(old, then)
-  now$known <- c(flags[mine], now$above)
-  then$known <- c(old, then$above)
   now$keys <- .pl_flag_keys(now$known, now)
   then$keys <- .pl_flag_keys(then$known, then)
   there <- .pl_line_up(now, then)
   here <- stats::setNames(names(there), there)[!is.na(there)]
 
-  said <- .pl_answers(flags[mine], keys, old_keys, now, then, there, here)
+  said <- .pl_answers(flags[mine], now, then, there, here)
   for (i in seq_along(flags)) flags[[i]]$new <- FALSE
   for (i in seq_along(said)) {
     at <- which(mine)[[i]]
@@ -2415,7 +2433,7 @@
     flags[[at]]$new <- said[[i]] == "clear"
   }
 
-  said <- .pl_answers(old, old_keys, keys, then, now, here, there)
+  said <- .pl_answers(old, then, now, here, there)
   told <- vapply(old, function(g) !identical(g$severity, "info"), logical(1L))
   brief <- function(fs) lapply(fs, function(f) f[c("severity", "title", "where", "table")])
   list(flags = flags, resolved = brief(old[told & said == "clear"]),
@@ -2450,32 +2468,57 @@
   at <- match(f$node %||% NA_character_, steps$id)
   if (is.na(at) || !length(side$left)) return(TRUE)
   name <- function(at) {
-    by_file <- nzchar(steps$file[at]) & !startsWith(steps$file[at], "<")
+    by_file <- nzchar(steps$turn[at]) | (nzchar(steps$file[at]) & !startsWith(steps$file[at], "<"))
     .pl_unversioned(ifelse(steps$named[at] | by_file, steps$title[at], steps$table[at]))
   }
-  open <- f$node
+  all(name(match(.pl_may_come_with(f, side), steps$id)) == name(at))
+}
+
+# The tables further up that finding `f` of a run may have come with and that were not
+# examined there. A column by another name is another finding, and this one would be there
+# as well.
+.pl_may_come_with <- function(f, side) {
   met <- character()
+  open <- f$node
   while (length(open)) {
     up <- .pl_unseen_above(side, f, open[[1L]])
-    # A column by another name is another finding, and this one would be there as well.
     up <- names(up)[vapply(up, setequal, logical(1L), unlist(f$columns))]
-    if (any(name(match(up, steps$id)) != name(at))) return(FALSE)
     met <- c(met, open[[1L]])
     open <- setdiff(c(open[-1L], up), met)
   }
-  TRUE
+  met[-1L]
 }
 
-# What the run `other` says of each of the findings `fs` of the run `mine`:
-# `there`, `clear` or `unasked` (.pl_answer()). `known` are the keys of its own
-# findings.
+# TRUE when finding `f`, which the run `other` has at its step `to` as well, may have come
+# with a table that goes by its file (.pl_turns()), and none of these is known to be a file
+# that the table of that step was made from. It may then be another finding in a run that
+# looks at every table.
+.pl_may_be_of_another_file <- function(f, mine, other, to) {
+  if (!.pl_about_column(f) || !any(nzchar(mine$steps$turn))) return(FALSE)
+  at <- function(side, ids) lapply(side$steps, `[`, match(ids, side$steps$id))
+  up <- .pl_may_come_with(f, mine)
+  if (length(up)) up <- intersect(up, .pl_came_by(mine$x, f$node, f$columns))
+  up <- at(mine, up)
+  if (!any(nzchar(up$turn))) return(FALSE)
+  theirs <- at(other, .pl_came_by(other$x, to, f$columns))
+  !any(vapply(which(nzchar(up$turn)), function(k) {
+    one <- .pl_one_turn(lapply(up, `[`, k), theirs)
+    any(theirs$title == up$title[[k]] & one %in% TRUE)
+  }, logical(1L)))
+}
+
+# What the run `other` says of each of the findings `fs` of the run `mine`: `there`,
+# `clear` or `unasked` (.pl_answer()). They are known by the tables where a run that looks
+# at every one would have raised them, and are asked about from the steps that did.
 #
 # Findings known by the same (.pl_flag_keys()) are one finding, raised at each step
 # where the problem was met with. What the other run says of one of these steps goes for
 # that step: it had the problem there, found nothing, or did not look. Where it has no
 # such step, the finding is known already when it had the problem at another one, and
 # not known to be new, or gone, when it did not look for it there.
-.pl_answers <- function(fs, keys, known, mine, other, map, back) {
+.pl_answers <- function(fs, mine, other, map, back) {
+  keys <- lapply(mine$keys, `[`, seq_along(fs))
+  known <- other$keys
   said <- rep("there", length(fs))
   named <- .pl_among(keys, known)
   # It is the same at the very step that stands for this one, or by a name that both runs
@@ -2483,15 +2526,20 @@
   of <- function(side, ids) lapply(side$steps, `[`, match(ids, side$steps$id))
   sure <- paste(keys$about, map[keys$node]) %in% paste(known$about, known$node) &
     !is.na(.pl_one_turn(of(mine, keys$node), of(other, map[keys$node])))
-  sure[named & !sure] <- vapply(fs[named & !sure], .pl_known_by_name, logical(1L), mine, other)
+  sure[sure] <- !vapply(mine$known[which(sure)], function(f) {
+    .pl_may_be_of_another_file(f, mine, other, unname(map[f$node]))
+  }, logical(1L))
+  sure[named & !sure] <- vapply(mine$known[which(named & !sure)], .pl_known_by_name, logical(1L),
+                                mine, other)
   open <- !(named & sure)
   said[open] <- vapply(fs[open], .pl_answer, character(1L), mine, other, map, back)
   # The other run had it in a table of that name, and this run has one more by it, which it
   # did not look at. The audit does not know this table to be made of that one, but it may be.
   for (i in which(named & said == "clear")) {
-    at <- setdiff(.pl_open_at(mine, fs[[i]]), c(fs[[i]]$node, .pl_upstream(mine$x, fs[[i]]$node)))
+    f <- mine$known[[i]]
+    at <- setdiff(.pl_open_at(mine, f), c(f$node, .pl_upstream(mine$x, f$node)))
     title <- mine$steps$title[match(at, mine$steps$id)]
-    if (.pl_unversioned(fs[[i]]$table) %in% .pl_unversioned(title)) said[[i]] <- "unasked"
+    if (.pl_unversioned(f$table) %in% .pl_unversioned(title)) said[[i]] <- "unasked"
   }
   one_that <- function(what) .pl_among(keys, lapply(keys, `[`, said == what))
   said[said == "no step" & one_that("there")] <- "there"

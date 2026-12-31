@@ -61,6 +61,19 @@ test_that("a step that a stopped run never got to was not checked", {
   }
 })
 
+test_that("the report says when one of the two runs stopped early", {
+  run <- function(halt, ...) pl_halted(list(), c(pl_made, pl_halt, pl_note("e")), ..., halt = halt)
+  whole <- run(FALSE)
+  part <- run(TRUE)
+  says <- function(audit) audit$drift$remarks[[1L]]
+  expect_match(says(run(TRUE, whole)), "^This run stopped early, .* something it did not get to[.]$")
+  expect_match(says(run(FALSE, part)), "^The earlier run stopped early, .* something it did not get to[.]$")
+  expect_match(says(run(TRUE, part)), "^Both runs stopped early, .* something one of them did not get to[.]$")
+  expect_false(any(grepl("stopped early", run(FALSE, whole)$drift$remarks, fixed = TRUE)))
+  skip_if_no_page()
+  expect_match(pl_text(pl_pages(run(FALSE, part))$overview), says(run(FALSE, part)), fixed = TRUE)
+})
+
 test_that("a table is compared as far as both runs got", {
   read <- "d <- data.frame(id = 1:8, g = rep(c('a', 'b'), 4), v = 1:8)"
   more <- "d <- dplyr::mutate(d, w = v * 10)"

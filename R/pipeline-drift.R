@@ -142,9 +142,28 @@
 
   list(
     against = sprintf("%s (%s)", baseline$name, format(baseline$created, "%Y-%m-%d %H:%M")),
+    remarks = .pl_remarks(x, baseline),
     tables = tables,
     gone = gone,
     flags = flags
+  )
+}
+
+# What the report says about the comparison: how far to trust it when a run
+# stopped, and what it takes for a change to be listed.
+.pl_remarks <- function(x, baseline) {
+  short <- c("This run", "The earlier run")[c(.pl_fell_short(x), .pl_fell_short(baseline))]
+  c(
+    if (length(short)) sprintf(
+      "%s stopped early, so what is listed as new, gone or changed may only be something %s did not get to.",
+      if (length(short) > 1L) "Both runs" else short, if (length(short) > 1L) "one of them" else "it"
+    ),
+    if (isTRUE(x$values) && isTRUE(baseline$values)) {
+      "Categories are compared in columns with few different values (up to 30 by default)."
+    } else {
+      "Categories are not compared, because one of the runs recorded no values."
+    },
+    "A change in missing values is listed from 5 percentage points."
   )
 }
 

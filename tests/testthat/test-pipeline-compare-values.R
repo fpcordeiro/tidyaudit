@@ -127,13 +127,13 @@ test_that("the report says of a value that was not in memory what it was wanted 
   expect_match(overview, "left_join added 2 rows through repeated matches on id (3 in, 5 out) Joins new",
                fixed = TRUE)
   expect_match(overview, "Joins 1 join \u2715 1 high Keys", fixed = TRUE)
-  expect_match(overview, "Files and outputs 3 read, 1 written nothing flagged in what was examined 1 step not checked in full",
+  expect_match(overview, "Files and outputs 3 read, 1 written no findings in what was examined 1 step not checked in full",
                fixed = TRUE)
   expect_match(overview, "`j`: where write_csv() wrote the table", fixed = TRUE)
   expect_false(grepl("not checked before", overview, fixed = TRUE))
   overview <- pl_text(pl_pages(mended)$overview)
   expect_match(overview, "1 finding from the earlier run no longer appears \u2715 left_join added 2 rows", fixed = TRUE)
-  expect_match(overview, "Joins 1 join \u2713 nothing flagged", fixed = TRUE)
+  expect_match(overview, "Joins 1 join \u2713 no findings", fixed = TRUE)
   expect_false(grepl("could not be looked for", overview, fixed = TRUE))
 
   # A step given a value that was not read is not a table that was not followed:

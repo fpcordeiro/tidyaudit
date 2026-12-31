@@ -22,6 +22,6 @@ audit_last()
 \seealso{
 Other pipeline audit:
 \code{\link[=audit_on]{audit_on()}},
-\code{\link[=print.pipeline_audit]{print.pipeline_audit()}}
+\code{\link[=audit_pipeline]{audit_pipeline()}}
 }
 \concept{pipeline audit}

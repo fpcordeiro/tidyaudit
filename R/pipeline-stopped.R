@@ -1,8 +1,8 @@
 # Pipeline audit: how far each of two runs got.
 #
-# PROTOTYPE. A run that an error stopped made no check after that. Nor did one that went
-# on without the rest of a script, because the error was handled. What it never
-# got to was not looked at, whatever the other run has there.
+# A run that an error stopped made no check after that. Nor did one that went
+# on without the rest of a script, because the error was handled. What it
+# never got to was not looked at, whatever the other run has there.
 #
 # How far it got is known by the statements that the two runs share. They are
 # compared script by script, for a script that was left halfway says nothing of

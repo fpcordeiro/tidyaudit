@@ -1,9 +1,9 @@
 # Pipeline audit: console messages.
 #
-# PROTOTYPE. The record that feeds the report can also speak while the code
-# runs. After each top-level statement, every join and every filter gets one
-# line, and any other step stays silent unless it raised a finding of high or
-# medium severity. The findings come from the same rules the report uses
+# The record that feeds the report can also speak while the code runs. After
+# each top-level statement, every join and every filter gets one line, and
+# any other step stays silent unless it raised a finding of high or medium
+# severity. The findings come from the same rules the report uses
 # (pipeline-flags.R), run over the steps of the statement that just ended, so
 # the console and the report cannot disagree.
 

@@ -1,8 +1,8 @@
 # Pipeline audit: flags.
 #
-# PROTOTYPE. Rules read only what the tracer recorded (profiles, changes and
-# operation diagnostics), never the data, so they can be re-run, re-tuned and
-# tested without re-running a pipeline.
+# Rules read only what the tracer recorded (profiles, changes and operation
+# diagnostics), never the data, so they can be re-run, re-tuned and tested
+# without re-running a pipeline.
 #
 # A flag is a prompt to look, not a verdict. Three things are kept apart:
 #   flags     something in the data or the code deserves a look

@@ -20,147 +20,74 @@ audit_on(
 audit_off()
 }
 \arguments{
-\item{name}{Optional name for the audit. Defaults to the script name(s).}
+\item{name}{Name of the audit. Defaults to the name of the script.}
 
-\item{report}{Path of the HTML report to write. With \code{NULL} (the default)
-the report goes to a temporary file in interactive sessions and is not
-written otherwise. A relative path is taken from the working directory at
-the time of the call, whatever the scripts do to it afterwards. The
-report is never written over one of the scripts that ran or over a file
-the pipeline read or wrote, under whatever name the path leads there. A
-file that is already at that path is replaced only if it is empty or is
-the report of an earlier audit.}
+\item{report}{Path of the HTML report. By default, a temporary file in an
+interactive session, and no report otherwise. A file that already exists
+is replaced only if it is empty or an earlier report.}
 
-\item{open}{Logical. Open the report in a browser when it is written.}
+\item{open}{If \code{TRUE}, open the report in a browser.}
 
-\item{quiet}{Logical. If \code{TRUE}, do not print the summary when finished.}
+\item{quiet}{If \code{TRUE}, do not print the summary at the end.}
 
-\item{values}{Logical. If \code{TRUE} (the default) the audit records values
-from the data: the smallest and largest value, the quartiles and the
-total of each column, the most frequent categories of text columns,
-examples of unmatched join keys, and what warnings and errors say. Set to
-\code{FALSE} for an audit that records no value from the data: no cell, no
-minimum, maximum, mean, total or quartile, no category, no example and no
-message text. What remains are names, types, and counts and shares of
-rows. Findings that would quote a value are then stated without it, and
-the checks that compare totals or means are skipped. Column names are
-always recorded, including names that a step such as \code{pivot_wider()}
-makes out of values, and so are the paths of the files read and written.
-Data handed to a reader in the call itself, as in \code{read_csv(I(text))}, is
-never recorded as a path, with or without \code{values}. Findings taken over
-from a \code{baseline} are worded as that audit recorded them, so a baseline
-made with values can bring values into the comparison.}
+\item{values}{If \code{FALSE}, record no value from the data: no cells,
+minimums, maximums, means, totals, quartiles, categories, examples or
+texts of messages. Names, types, counts and shares remain, and checks that
+need more are skipped. Column names and file paths are always recorded,
+and a \code{baseline} made with values can bring values in.}
 
-\item{keys}{Optional named list giving the columns that should identify
-the rows of a table, by the name the table has in the script, e.g.
-\code{list(orders = "order_id", lines = c("order_id", "line"))}. Each time a
-table of that name is assigned, the key is checked for repeated and
-missing values.}
+\item{keys}{Named list of the columns that should identify the rows of a
+table, such as \code{list(orders = "order_id", lines = c("order_id", "line"))}.
+The key is checked for repeated and missing values each time a table of
+that name is assigned.}
 
-\item{baseline}{Optional audit of an earlier run of the same pipeline: the
-object returned then, or the path of one saved with \code{\link[=saveRDS]{saveRDS()}}. Tables
-are compared by name with that run, and changes in columns, types, row
-counts, categories and missing values are flagged. Findings are compared
-step by step: one is marked as new if the earlier run made the same check
-at the same step and found nothing, or had no such step, and as not
-checked before if the earlier run could not make the check. A finding of
-the earlier run that this one lacks is listed in the same way: as one that
-no longer appears, or as one that could not be looked for. If one of the
-two runs stopped with an error, or went on without the rest of a sourced
-script that did, a step it never got to counts as one it could not check,
-and a table is compared in the last state that both runs have. If
-both have an error, it is the same finding only if it stopped the
-same statement in both. How far a run got is known by the statements
-the two have in common; where an edit leaves that open, as it can
-within the statement that stopped, the step counts as not checked.
-Steps given up inside other code that handles an error, such as
-a block in \code{\link[=tryCatch]{tryCatch()}}, are not on record as given up, and count
-as steps the run did not have. So does a line typed at the console
-that stopped with an error. A step is known by the table it makes and by
-its call, in a loop over files also by the file, and in any other loop by
-its order. If the script was edited in between, it is known by what is
-still the same of these: a file read with another function is the same
-step, and a table that was only given another name is the same table, if
-the audit knows the file it was read from or the call that made it. Two
-files are the same if they are in the same place, or in the same place as
-seen from the directory the run began in. What one of the runs does not
-know, because it was not in memory (see the details of
-\code{\link[=audit_pipeline]{audit_pipeline()}}), is not taken for a difference: a finding that depends
-on it is marked as not checked before, or listed as one that could not be
-looked for. The same goes for a problem that was found only further up, if
-a step in between may have made it anew, and for rows that a step left out
-before the earlier run had looked at them. A finding in the other rows is
-still marked as new if both runs left out rows by the same rule. The audit
-knows that when the step has the same call, with nothing in it but columns
-that were read and made in the same way, values that the script gives
-once, and common functions that take one row at a time, such as
-\code{amount > 100} or \code{!is.na(id)}.}
+\item{baseline}{An earlier audit of the same pipeline, or the path of a
+saved one, to compare this run with.}
 
-\item{messages}{Logical. If \code{TRUE}, the audit reports as the code runs:
-after each statement it prints one line for every join and every filter,
-and one for anything else that raised a finding of high or medium
-severity. Steps with nothing to report stay silent. The lines come from
-the same rules as the report. For \code{audit_on()}, the default \code{NULL} means
-\code{TRUE} when statements are typed at the console of an interactive
-session and \code{FALSE} when a script is run.}
+\item{messages}{If \code{TRUE}, report while the code runs: one line for each
+join and each filter, and one for any other step with a finding of high or
+medium severity. By default, \code{TRUE} at the console and \code{FALSE} in a script.}
 
-\item{...}{Advanced options overriding the profiling defaults, e.g.
-\code{sample_above = 1e6} or \code{max_stmt_nodes = 500}.}
+\item{...}{Limits that rarely need changing: \code{sample_above} (tables with
+more rows are summarized from a sample; 200,000 by default),
+\code{max_stmt_nodes} (steps recorded for one statement; 150 by default) and
+\code{max_levels} (categories are compared in columns with up to this many
+different values; 30 by default).}
 }
 \value{
-\code{audit_on()} returns \code{NULL} invisibly. \code{audit_off()} returns the
-\code{pipeline_audit} object invisibly; \code{\link[=audit_last]{audit_last()}} retrieves it later.
+\code{audit_on()} returns \code{NULL}, invisibly. \code{audit_off()} returns the
+\code{pipeline_audit} object, invisibly. \code{\link[=audit_last]{audit_last()}} retrieves it later.
 }
 \description{
-\strong{Experimental prototype.}
-
-Put \code{tidyaudit::audit_on()} at the top of a script and, optionally,
-\code{tidyaudit::audit_off()} at the bottom. Everything in between is recorded
-exactly as \code{\link[=audit_pipeline]{audit_pipeline()}} would record it, however the script is run:
-with \code{source()} (including an editor's Source button), with \code{Rscript}, or
-line by line at the console.
+Put \code{tidyaudit::audit_on()} at the top of a script, and what follows is
+audited as \code{\link[=audit_pipeline]{audit_pipeline()}} would do it, however the script is run: with
+\code{source()}, with the Source button of an editor, with \code{Rscript}, or line by
+line at the console. \code{tidyaudit::audit_off()} ends the audit.
 }
 \details{
-Without an explicit \code{audit_off()}, the audit finishes when the sourced file
-ends or when the \code{Rscript} session exits. At the console, call
-\code{audit_off()} to finish. A script that stops with an error leaves an audit
-as well, marked as failed. So does one that ends the session itself, with
-\code{quit()} or through its own \code{options(error = )}: that audit is marked as
-failed when an error went unhandled or the exit status is not 0. (A status
-that a reader had deferred is not read to find out: \code{coverage} then says
-that the outcome is not known.) The same holds when the script calls
-\code{audit_off()} on its way out, from its error option or from \code{.Last()}.
+In a script, \code{audit_off()} is optional: the audit also ends with the sourced
+file or the \code{Rscript} session. At the console, call it to finish. With
+\code{Rscript}, a report is only written if \code{report} says where.
 
-To see errors that nothing handles, \code{audit_on()} written as a statement of
-its own in a script run with \code{Rscript} registers a handler for the session
-(see \code{\link[=globalCallingHandlers]{globalCallingHandlers()}}). \code{audit_off()} written as a statement of
-its own removes it again. Ended any other way, the audit leaves the
-handler in place, where it does nothing, until the session closes. Any
-other handlers are left as they were.
-
-Under \code{Rscript} there is no browser to open, so pass \code{report} to say where
-the HTML file should go.
-
-Typed at the console, \code{audit_on()} also reports as you work: each join and
-each filter you run prints one line saying what it did to the rows, and
-anything else that raises a finding says so. Use \code{messages = FALSE} to
-keep the console quiet, and \code{open = FALSE} if no report should open when
-the audit ends.
+A script that stops with an error, or quits with a status other than 0,
+leaves an audit marked as failed. To see such errors under \code{Rscript},
+\code{audit_on()} registers a handler for the session (see
+\code{\link[=globalCallingHandlers]{globalCallingHandlers()}}), which \code{audit_off()} removes.
 }
 \examples{
-\dontrun{
-tidyaudit::audit_on(report = "orders-audit.html")
-
-orders <- readr::read_csv("orders.csv")
-clean  <- dplyr::filter(orders, amount > 0)
-
-tidyaudit::audit_off()
-}
+script <- tempfile(fileext = ".R")
+writeLines(c(
+  "tidyaudit::audit_on(open = FALSE)",
+  "orders <- data.frame(id = 1:4, amount = c(10, NA, 30, 40))",
+  "large <- dplyr::filter(orders, amount > 15)",
+  "tidyaudit::audit_off()"
+), script)
+source(script)
 
 }
 \seealso{
 Other pipeline audit:
 \code{\link[=audit_last]{audit_last()}},
-\code{\link[=print.pipeline_audit]{print.pipeline_audit()}}
+\code{\link[=audit_pipeline]{audit_pipeline()}}
 }
 \concept{pipeline audit}

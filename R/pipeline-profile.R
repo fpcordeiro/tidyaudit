@@ -1,11 +1,12 @@
 # Pipeline audit: table and column profiles.
 #
-# PROTOTYPE. Every node carries a profile of its table: one summary per column.
-# Column summaries live in a pool and are shared between nodes. A verb that
-# leaves a column untouched returns the very same vector, so a column that is
-# one of the input's columns, by its address and its guard, reuses the input's
+# Every node carries a profile of its table: one summary per column. Column
+# summaries live in a pool and are shared between nodes. A verb that leaves a
+# column untouched returns the very same vector, so a column that is one of
+# the input's columns, by its address and its guard, reuses the input's
 # summary rather than being recomputed. That makes the common verbs (mutate,
-# select, rename, group_by) nearly free to profile, and keeps the report small.
+# select, rename, group_by) nearly free to profile, and keeps the report
+# small.
 
 .pl_default_opts <- function() {
   list(

@@ -1,8 +1,8 @@
 # Pipeline audit: the result object, its console summary and the HTML report.
 #
-# PROTOTYPE. The tracer's working state is full of environments and object
-# addresses. .pl_result() turns it into plain lists that can be printed,
-# saved, serialised to JSON and rendered without the session that made them.
+# The tracer's working state is full of environments and object addresses.
+# .pl_result() turns it into plain lists that can be printed, saved,
+# serialised to JSON and rendered without the session that made them.
 
 .pl_result <- function(s) {
   began <- .pl_now()
@@ -205,7 +205,7 @@
 
 #' @rdname audit_pipeline
 #' @param x A `pipeline_audit` object.
-#' @param n Maximum number of flags to list.
+#' @param n Maximum number of findings to list.
 #' @export
 print.pipeline_audit <- function(x, n = 12L, ...) {
   visible <- Filter(function(nd) is.null(nd$nested_in), x$nodes)

@@ -1,9 +1,9 @@
 # Pipeline audit: the tracer.
 #
-# PROTOTYPE. Turns intercepted calls into a graph. Every node is one table
-# state: the result of a verb, a file read, or a data frame that appeared or
-# changed outside the tracked functions. Edges run from the tables a state was
-# built from.
+# Turns intercepted calls into a graph. Every node is one table state: the
+# result of a verb, a file read, or a data frame that appeared or changed
+# outside the tracked functions. Edges run from the tables a state was built
+# from.
 #
 # Three layers cooperate:
 #   1. Hooks (.pl_hook_*) fire around every tracked call and record a node with

@@ -1,9 +1,9 @@
 # Pipeline audit: what may be evaluated a second time.
 #
-# PROTOTYPE. Two diagnostics need something the tracer cannot read back from a
-# finished call: the rows a filter dropped because its condition was NA, and
-# the path of a file whose reader swapped it for a connection. Both can be had
-# by evaluating an expression of the user's once more, and that is only done
+# Two diagnostics need something the tracer cannot read back from a finished
+# call: the rows a filter dropped because its condition was NA, and the path
+# of a file whose reader swapped it for a connection. Both can be had by
+# evaluating an expression of the user's once more, and that is only done
 # when doing so cannot run any code of theirs:
 #
 # * every function the expression calls is one of a short list, recognised by

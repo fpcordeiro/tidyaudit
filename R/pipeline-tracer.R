@@ -1362,11 +1362,19 @@
     pipe <- nm %in% c("%>%", "|>", "%<>%", "%T>%")
     # `f(x)$part` and `(f(x))` are about f, not about `$` or `(`.
     through <- nm %in% c("(", "{", "invisible", "$", "[[", "[", "@")
+    # `dplyr::storms` calls nothing.
+    if (nm %in% c("::", ":::")) return(NULL)
     if (nzchar(nm) && !pipe && !through) return(nm)
     if (length(expr) < 2L) break
     expr <- if (pipe && length(expr) >= 3L) expr[[3L]] else expr[[2L]]
   }
   NULL
+}
+
+# `dplyr::storms`, when that is all an expression is, or NULL.
+.pl_package_table <- function(expr) {
+  while (rlang::is_call(expr, "(", n = 1L)) expr <- expr[[2L]]
+  if (rlang::is_call(expr, c("::", ":::"), n = 2L)) .pl_deparse(expr)
 }
 
 # Create a node for a data frame the hooks did not produce.
@@ -1420,6 +1428,9 @@
   } else if (identical(where, "input") && is.call(hint)) {
     how <- .pl_head_name(hint)
   }
+  # A table that comes with a package goes by its name there.
+  from <- .pl_package_table(if (identical(where, "input")) hint else target$value)
+  if (!is.null(from)) how <- label <- from
   if (identical(class, "source")) {
     op <- how %||% "source"
     label <- label %||% (if (is.null(how)) "created outside tracked functions"

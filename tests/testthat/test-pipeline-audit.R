@@ -85,6 +85,67 @@ test_that("joins are diagnosed and flagged", {
   expect_true(all(vapply(high, function(f) identical(f$node, joined$id), logical(1L))))
 })
 
+test_that("only columns that both tables have are reported as a clash of names", {
+  joins <- list(
+    # The new column holds the rows of `y`.
+    list("dplyr::nest_join(x, y, by = 'id')"),
+    # The keys of both sides were asked for.
+    list("dplyr::left_join(x, y, by = 'id', keep = TRUE)"),
+    list("dplyr::inner_join(x, y, by = 'id', keep = TRUE, suffix = c('', '_y'))"),
+    list("dplyr::full_join(x, dplyr::rename(y, key = id), by = c('id' = 'key'), keep = TRUE)"),
+    list("dplyr::left_join(x, z, by = 'id')", "v.x", "v.y"),
+    list("dplyr::left_join(x, z, by = 'id', keep = TRUE)", "v.x", "v.y"),
+    list("dplyr::left_join(x, z, by = 'id', suffix = c('', '_z'))", "v_z"),
+    list("merge(x, z, by = 'id')", "v.x", "v.y")
+  )
+  for (join in joins) {
+    audit <- pl_run(c(
+      "x <- data.frame(id = 1:3, v = c(1, 2, 4))",
+      "y <- data.frame(id = 1:3, w = c(1, 2, 4))",
+      "z <- data.frame(id = 1:3, v = c(1, 2, 4))",
+      paste("j <-", join[[1L]])
+    ))
+    expect_length(audit$notes, 0L)
+    expect_identical(pl_flag(audit, "join_suffix")$columns, unlist(join[-1L]), label = join[[1L]])
+  }
+})
+
+test_that("steps that are meant to leave out rows are not rated as a loss", {
+  audit <- pl_run(c(
+    "x <- data.frame(id = 1:4)",
+    "y <- data.frame(id = 1L)",
+    "some <- dplyr::semi_join(x, y, by = 'id')",
+    "lost <- dplyr::inner_join(x, y, by = 'id')",
+    "none <- dplyr::anti_join(y, x, by = 'id')",
+    "same <- dplyr::setdiff(x, x)",
+    "gone <- dplyr::filter(x, id > 9)"
+  ))
+  rated <- function(name, code) {
+    hit <- Filter(function(f) f$code == code && f$node == pl_named(audit, name)$id, audit$flags)
+    vapply(hit, `[[`, character(1L), "severity")
+  }
+  expect_identical(rated("some", "join_rows_lost"), "info")
+  expect_identical(rated("lost", "join_rows_lost"), "high")
+  expect_identical(rated("none", "empty_result"), "info")
+  expect_identical(rated("same", "empty_result"), "info")
+  expect_identical(rated("gone", "empty_result"), "high")
+})
+
+test_that("a table that comes with a package goes by its name there", {
+  audit <- pl_run(c(
+    "piped <- dplyr::storms |> dplyr::filter(year > 2000)",
+    "given <- (dplyr::band_members)",
+    "part <- as.data.frame(dplyr::band_instruments$name)"
+  ))
+  expect_length(audit$notes, 0L)
+  storms <- audit$nodes[[pl_named(audit, "piped")$parents]]
+  expect_identical(storms$op, "dplyr::storms")
+  expect_identical(storms$label, "dplyr::storms")
+  expect_match(pl_flag(audit, "duplicate_rows")$title, "`dplyr::storms \u2192 piped` has", fixed = TRUE)
+  expect_identical(pl_named(audit, "given")$op, "dplyr::band_members")
+  expect_identical(pl_named(audit, "part")$op, "as.data.frame")
+})
+
 test_that("rows dropped by NA conditions and failed conversions are flagged", {
   audit <- pl_run(c(
     "raw <- data.frame(id = 1:5, amount = c('10', '20', 'N/A', '40', NA), flag = c(TRUE, NA, TRUE, FALSE, TRUE))",
@@ -569,6 +630,7 @@ test_that("every kind of join and filter gets one line that fits what happened",
     "right <- dplyr::right_join(x, y, by = 'k')",
     "semi <- dplyr::semi_join(x, y, by = 'k')",
     "anti <- dplyr::anti_join(x, y, by = 'k')",
+    "clear <- dplyr::anti_join(x, x, by = 'k')",
     "cross <- dplyr::cross_join(x, y)",
     "none <- dplyr::filter(x, v > 10)",
     "apart <- dplyr::inner_join(x, data.frame(k = 7:8, z = 1:2), by = 'k')"
@@ -582,6 +644,13 @@ test_that("every kind of join and filter gets one line that fits what happened",
   expect_true(has("cross_join: 4 x 4 = 16 rows."))
   expect_true(has("filter: dropped all 4 rows."))
   expect_true(has("inner_join: 4 rows in, 0 out. No key matched."))
+
+  # A line is marked as serious as the findings it states.
+  mark <- function(text) substr(grep(text, said, fixed = TRUE, value = TRUE), 1L, 1L)
+  nothing_to_say <- mark("Every row matched once.")
+  expect_identical(mark("semi_join: kept 2 of 4 rows"), nothing_to_say)
+  expect_identical(mark("anti_join: kept 0 of 4 rows"), nothing_to_say)
+  expect_false(mark("filter: dropped all 4 rows.") == nothing_to_say)
 })
 
 test_that("set operations on tables are traced and those on vectors are left alone", {
@@ -3296,6 +3365,8 @@ test_that("column types given to read.csv() are types that were declared", {
   guessed <- vapply(Filter(function(f) identical(f$code, "types_guessed"), audit$flags),
                     `[[`, character(1L), "table")
   expect_identical(guessed, "guessed")
+  # Each reader has its own name for the argument.
+  expect_match(pl_flag(audit, "types_guessed")$detail, "`colClasses`", fixed = TRUE)
   expect_true(pl_named(audit, "named")$diag$types_declared)
   expect_true(pl_named(audit, "called")$diag$types_declared)
   expect_identical(pl_named(audit, "named")$nrow, 1L)
@@ -4470,7 +4541,8 @@ test_that("columns without a name are reported as such, however the table lacks 
     "blank <- stats::setNames(data.frame(a = 1:3, b = 4:6), c('', ''))",
     "half <- stats::setNames(data.frame(a = 1:3, b = 4:6), c('a', NA))",
     "auto <- stats::setNames(data.frame(a = 1:3, b = 4:6), c('...1', 'b'))",
-    "named <- data.frame(a = 1:3, A = 4:6)"
+    "named <- data.frame(a = 1:3, A = 4:6)",
+    "twice <- data.frame(b = 1:3, b = 4:6, check.names = FALSE)"
   ))
   expect_length(audit$notes, 0L)
   titles <- function(code) {
@@ -4482,8 +4554,11 @@ test_that("columns without a name are reported as such, however the table lacks 
     "`half` has 1 column without a name",
     "`auto` has 1 column without a name: `...1`"
   ))
-  # Having no name is not having a name that differs from another by its case.
-  expect_identical(titles("similar_names"), "Column names differ only by case or spacing: `a`, `A`")
+  # Having no name is not having the name of another column.
+  expect_identical(titles("similar_names"), c(
+    "Column names are the same when case and spacing are ignored: `a`, `A`",
+    "Column names are the same when case and spacing are ignored: `b`, `b`"
+  ))
 })
 
 test_that("the audit's own code stays behind its boundary wherever a script meets it", {

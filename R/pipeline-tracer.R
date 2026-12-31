@@ -706,7 +706,7 @@
 #
 # A name is never looked up from the caller of the verb: there it could be
 # any variable that happens to share it.
-.pl_dots_read <- function(rec) {
+.pl_dots_read <- function(rec, takes = NULL) {
   frame <- rec$frame
   written <- tryCatch(as.list(substitute(list(...), frame))[-1L],
                       error = function(e) list())
@@ -714,6 +714,7 @@
   quos <- .pl_capture(frame, raw = TRUE)
   scoped <- is.list(quos) && length(quos) == length(written)
   labels <- names(written) %||% rep("", length(written))
+  if (!is.null(takes)) labels <- .pl_names_taken(labels, takes)
   out <- list()
   for (i in seq_along(written)) {
     expr <- written[[i]]
@@ -745,6 +746,16 @@
   out
 }
 
+# The names by which the function `takes` knows arguments that were given with
+# `labels`, of which one given by its place has none: `merge(x, y, "id")`.
+.pl_names_taken <- function(labels, takes) {
+  at <- stats::setNames(as.list(seq_along(labels)), labels)
+  call <- tryCatch(match.call(takes, as.call(c(list(quote(f)), at))), error = function(e) NULL)
+  at <- unlist(as.list(call)[-1L])
+  if (!is.null(names(at))) labels[at] <- names(at)
+  labels
+}
+
 # TRUE for `!!!x`, which R parses as three negations.
 .pl_is_splice <- function(expr) {
   bang <- function(e) is.call(e) && length(e) == 2L && identical(e[[1L]], quote(`!`))
@@ -754,11 +765,12 @@
 # Values of `...` that can be read safely. One that is not in memory is the
 # marker for that, by the name of its argument. `unread` names the arguments
 # that could not be read back ("" for one without a name), so that a caller
-# never takes "not readable" for "not given".
-.pl_dots_values <- function(rec) {
+# never takes "not readable" for "not given". `takes` is a function with the
+# arguments of the method that `...` goes to.
+.pl_dots_values <- function(rec, takes = NULL) {
   values <- list()
   unread <- character()
-  for (arg in .pl_dots_read(rec)) {
+  for (arg in .pl_dots_read(rec, takes)) {
     value <- arg$value
     if (.pl_is_away(value) || !.pl_in_memory(value)) {
       if (!.pl_is_away(value)) value <- .pl_not_taken(value, "an argument")

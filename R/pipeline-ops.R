@@ -82,7 +82,8 @@
 #
 # NULL when the keys are not plain equalities, or cannot be read back from the
 # call. FALSE when they were given by a value that is not in memory: the join
-# has keys, and the audit does not know them.
+# has keys, and the audit does not know them. No names in `x` and `y` when the
+# join has no keys.
 .pl_join_by <- function(spec, x, y, frame, dots, unread = character()) {
   implicit <- FALSE
   # Keys given by a value that is not in memory are not read, and not guessed.
@@ -95,16 +96,26 @@
   if (identical(spec$fn, "merge")) {
     # Keys given as an expression cannot be read, and are not guessed.
     if (any(c("by", "by.x", "by.y") %in% unread)) return(NULL)
-    by_x <- dots[["by.x"]] %||% dots[["by"]]
-    by_y <- dots[["by.y"]] %||% dots[["by"]]
-    if (is.null(by_x) || is.null(by_y)) {
-      by_x <- by_y <- intersect(.pl_names(x), .pl_names(y))
-      implicit <- is.null(dots[["by"]])
+    # `by = NULL` says that there are no keys. To data.table it says nothing,
+    # and what setkey() has set comes before the names the tables share.
+    given <- names(dots)
+    set <- NULL
+    if (inherits(x, "data.table")) {
+      given <- given[!vapply(dots, is.null, logical(1L))]
+      set <- attr(x, "sorted")
+      both <- intersect(set, attr(y, "sorted"))
+      if (length(both)) set <- both
     }
+    or <- function(name, value) if (name %in% given) dots[[name]] else value
+    by <- or("by", set %||% intersect(.pl_names(x), .pl_names(y)))
+    by_x <- or("by.x", by)
+    by_y <- or("by.y", by)
     if (unknown(by_x, by_y)) return(FALSE)
+    if (!length(by_x) && !length(by_y)) return(list(x = character(), y = character()))
     if (!is.character(by_x) || !is.character(by_y) ||
-        length(by_x) != length(by_y) || !length(by_x)) return(NULL)
-    return(list(x = by_x, y = by_y, implicit = implicit))
+        length(by_x) != length(by_y)) return(NULL)
+    return(list(x = by_x, y = by_y,
+                implicit = is.null(set) && !any(c("by", "by.x", "by.y") %in% given)))
   }
   by <- .pl_frame_get(frame, "by")
   if (unknown(by)) return(FALSE)
@@ -120,6 +131,13 @@
   list(x = unname(by_x), y = unname(by), implicit = FALSE)
 }
 
+# The arguments that merge() takes after its two tables, in their order. The
+# methods for data frames and for data.tables have the same.
+.pl_merge_takes <- function(by, by.x, by.y, all, all.x, all.y, sort, suffixes, no.dups, ...) NULL
+
+# TRUE for a join that paired every row with every row.
+.pl_crosses <- function(d) identical(d$type, "cross_join") || isTRUE(d$crossed)
+
 .pl_diag_join <- function(s, spec, node, inputs, value, frame, rec) {
   x <- inputs$x
   y <- inputs$y
@@ -131,7 +149,7 @@
     type = spec$fn,
     n_x = .pl_nrow(x), n_y = .pl_nrow(y), n_out = .pl_nrow(value)
   )
-  read <- .pl_dots_values(rec)
+  read <- .pl_dots_values(rec, if (identical(spec$fn, "merge")) .pl_merge_takes)
   dots <- read$values
   unread <- read$unread
   given <- function(name) name %in% names(dots)
@@ -170,6 +188,12 @@
   if (is.null(by)) {
     diag$note <- "Join condition is not a plain equality; match rates are not computed."
     diag$why <- "the join condition is not a plain equality"
+    return(diag)
+  }
+  if (!length(by$x)) {
+    # No keys: every row was paired with every row, as cross_join() does.
+    if (identical(spec$fn, "merge")) diag$type <- "merge"
+    diag$crossed <- !spec$fn %in% c("semi_join", "anti_join", "nest_join")
     return(diag)
   }
   if (!all(by$x %in% .pl_names(x)) || !all(by$y %in% .pl_names(y))) return(diag)

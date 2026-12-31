@@ -273,10 +273,10 @@
 
 .pl_rules_join <- function(node, d, add) {
   type <- d$type
-  if (identical(type, "cross_join")) {
+  if (.pl_crosses(d)) {
     add(node, "medium", "join_cartesian", "joins",
-        sprintf("cross_join paired every row with every row: %s x %s = %s rows",
-                .pl_n(d$n_x), .pl_n(d$n_y), .pl_n(d$n_out)),
+        sprintf("%s paired every row with every row: %s x %s = %s rows",
+                type, .pl_n(d$n_x), .pl_n(d$n_y), .pl_n(d$n_out)),
         "Make sure a full cross product is what is wanted; it is also what a join with no usable key produces.")
     return(invisible(NULL))
   }
@@ -1289,7 +1289,7 @@
     # A join whose keys were not in memory is listed with what was not
     # examined, below.
     identical(n$class, "join") && is.null(n$diag$relation) &&
-      !identical(n$diag$type, "cross_join") && is.null(n$diag$unexamined) && !length(n$away)
+      !.pl_crosses(n$diag) && is.null(n$diag$unexamined) && !length(n$away)
   }, visible)
   if (length(joins)) {
     add("join", sprintf("%d join%s could not be checked for match rates (no plain equality keys).",

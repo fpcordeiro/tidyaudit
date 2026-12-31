@@ -250,3 +250,29 @@ test_that("a table with more names than columns is examined by those of its colu
   expect_true("conflicting: 0" %in% said)
   expect_true("notes: 0" %in% said)
 })
+
+test_that("merge() of data.tables goes by the keys that are set on them", {
+  skip_if_not_installed("data.table")
+  audit <- pl_run(c(
+    "x <- data.table::data.table(id = 1:3, v = c(1, 2, 4))",
+    "z <- data.table::data.table(id = 1:3, v = c(1, 2, 5))",
+    "k <- data.table::data.table(id = 1:3, v = c(1, 2, 4), key = 'id')",
+    "none <- merge(x, z)",
+    # NULL is what data.table has when nothing is given.
+    "null <- merge(x, z, by = NULL)",
+    "left <- merge(k, z)",
+    "both <- merge(k, data.table::copy(k))",
+    "given <- merge(k, z, by = c('id', 'v'))"
+  ))
+  expect_length(audit$notes, 0L)
+  by <- function(name) pl_named(audit, name)$diag$by_x
+  expect_identical(by("none"), c("id", "v"))
+  expect_identical(by("null"), c("id", "v"))
+  expect_identical(by("left"), "id")
+  expect_identical(by("both"), "id")
+  expect_identical(by("given"), c("id", "v"))
+  # Only where nothing says what the keys are is that something to look at.
+  guessed <- Filter(function(f) identical(f$code, "join_implicit_by"), audit$flags)
+  expect_setequal(vapply(guessed, `[[`, "", "node"), c(pl_named(audit, "none")$id, pl_named(audit, "null")$id))
+  expect_false("join_row_growth" %in% pl_codes(audit))
+})

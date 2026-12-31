@@ -61,17 +61,28 @@ test_that("a step that a stopped run never got to was not checked", {
   }
 })
 
-test_that("the report says when one of the two runs stopped early", {
-  run <- function(halt, ...) pl_halted(list(), c(pl_made, pl_halt, pl_note("e")), ..., halt = halt)
-  whole <- run(FALSE)
-  part <- run(TRUE)
-  says <- function(audit) audit$drift$remarks[[1L]]
-  expect_match(says(run(TRUE, whole)), "^This run stopped early, .* something it did not get to[.]$")
-  expect_match(says(run(FALSE, part)), "^The earlier run stopped early, .* something it did not get to[.]$")
-  expect_match(says(run(TRUE, part)), "^Both runs stopped early, .* something one of them did not get to[.]$")
-  expect_false(any(grepl("stopped early", run(FALSE, whole)$drift$remarks, fixed = TRUE)))
+test_that("the report says when one of the two runs did not get through all of its code", {
+  expect_says <- function(run) {
+    whole <- run(FALSE)
+    part <- run(TRUE)
+    says <- function(audit) audit$drift$remarks[[1L]]
+    all <- " through all of its code, .* something"
+    expect_match(says(run(TRUE, whole)), paste0("^This run did not get", all, " it did not get to[.]$"))
+    expect_match(says(run(FALSE, part)), paste0("^The earlier run did not get", all, " it did not get to[.]$"))
+    expect_match(says(run(TRUE, part)), paste0("^Neither run got", all, " one of them did not get to[.]$"))
+    expect_false(any(grepl("all of its code", run(FALSE, whole)$drift$remarks, fixed = TRUE)))
+  }
+  expect_says(function(halt, ...) pl_halted(list(), c(pl_made, pl_halt, pl_note("e")), ..., halt = halt))
+  # A run that carried on without the rest of a script got to its end.
+  sourced <- function(halt, ...) {
+    pl_halted(list(part.R = c(pl_halt, pl_note("e"))), c(pl_made, "try(source('part.R', local = TRUE), silent = TRUE)"),
+              ..., halt = halt)
+  }
+  expect_false(sourced(TRUE)$failed)
+  expect_says(sourced)
   skip_if_no_page()
-  expect_match(pl_text(pl_pages(run(FALSE, part))$overview), says(run(FALSE, part)), fixed = TRUE)
+  after <- sourced(FALSE, sourced(TRUE))
+  expect_match(pl_text(pl_pages(after)$overview), after$drift$remarks[[1L]], fixed = TRUE)
 })
 
 test_that("a table is compared as far as both runs got", {

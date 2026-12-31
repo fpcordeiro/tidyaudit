@@ -1006,14 +1006,14 @@ function renderOverview() {
       var miss = A(t.missing).map(function (m) { return '<code>' + esc(m.column) + '</code> ' + fPct(m.from) + ' → ' + fPct(m.to); });
       // What changed, then what was not compared. That no change was found is
       // said only where there are columns that were compared.
-      var compared = function (changes) {
-        var same = t.n_common != null && unchecked.length >= t.n_common ? '' : '<span class="muted">no change found' + (unchecked.length ? ' in the others' : '') + '</span>';
+      var compared = function (changes, none) {
+        var same = t.n_common != null && unchecked.length >= t.n_common ? '' : '<span class="muted">' + (none || 'no change found' + (unchecked.length ? ' in the others' : '')) + '</span>';
         var not = unchecked.length ? '<span class="muted">not compared:</span> ' + unchecked.map(function (c) { return '<code>' + esc(c.column) + '</code> <span class="muted">(' + esc(c.why) + ')</span>'; }).join(', ') : '';
         return [changes.join(', ') || same, not].filter(Boolean).join('; ');
       };
-      h += '<tr class="click" data-sel="node:' + esc(t.node) + '"><td>' + called(t) + '</td><td class="num">' + fInt(r0) + '</td><td class="num">' + fInt(r1) + (r0 && r1 !== r0 ? ' <span class="muted">(' + (r1 > r0 ? '+' : '') + fPct((r1 - r0) / r0) + ')</span>' : '') + '</td><td>' + (cols.join('; ') || '<span class="muted">same</span>') + '</td><td>' + compared(cats) + '</td><td>' + compared(miss) + '</td></tr>';
+      h += '<tr class="click" data-sel="node:' + esc(t.node) + '"><td>' + called(t) + '</td><td class="num">' + fInt(r0) + '</td><td class="num">' + fInt(r1) + (r0 && r1 !== r0 ? ' <span class="muted">(' + (r1 > r0 ? '+' : '') + fPct((r1 - r0) / r0) + ')</span>' : '') + '</td><td>' + (cols.join('; ') || '<span class="muted">same</span>') + '</td><td>' + compared(cats, t.n_sets === 0 && 'none compared') + '</td><td>' + compared(miss) + '</td></tr>';
     });
-    if (unchanged) h += '<tr><td colspan="6" class="muted">' + unchanged + plural(unchanged, ' other table state') + ' compared: same rows and columns, no change found in categories or missing values.</td></tr>';
+    if (unchanged) h += '<tr><td colspan="6" class="muted">' + unchanged + plural(unchanged, ' other table state') + ' compared: no change found.</td></tr>';
     h += '</table></div>';
     var gone = A(D.drift.resolved);
     var listed = function (fs) { return '<div class="card">' + fs.map(function (f) { return '<div class="gap">' + sevDot(f.severity) + ' ' + rich(f.title) + ' <span class="mono muted">' + esc(f.where || '') + '</span></div>'; }).join('') + '</div>'; };

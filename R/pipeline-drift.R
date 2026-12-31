@@ -150,16 +150,19 @@
 }
 
 # What the report says about the comparison: how far to trust it when a run
-# stopped, and what it takes for a change to be listed.
+# stopped, or went on without the rest of a script, and what it takes for a
+# change to be listed.
 .pl_remarks <- function(x, baseline) {
-  short <- c("This run", "The earlier run")[c(.pl_fell_short(x), .pl_fell_short(baseline))]
+  short <- c(.pl_fell_short(x), .pl_fell_short(baseline))
   c(
-    if (length(short)) sprintf(
-      "%s stopped early, so what is listed as new, gone or changed may only be something %s did not get to.",
-      if (length(short) > 1L) "Both runs" else short, if (length(short) > 1L) "one of them" else "it"
+    if (any(short)) sprintf(
+      "%s through all of its code, so what is listed as new, gone or changed may only be something %s did not get to.",
+      if (all(short)) "Neither run got" else if (short[[1L]]) "This run did not get" else
+        "The earlier run did not get",
+      if (all(short)) "one of them" else "it"
     ),
     if (isTRUE(x$values) && isTRUE(baseline$values)) {
-      "Categories are compared in columns with few different values (up to 30 by default)."
+      "Categories are compared in text and factor columns with up to 30 different values in both runs (by default)."
     } else {
       "Categories are not compared, because one of the runs recorded no values."
     },
@@ -185,6 +188,7 @@
   missing <- list()
   shifted <- list()
   unchecked <- list()
+  n_sets <- 0L
   for (col in common) {
     a <- prof(baseline, old, col)
     b <- prof(x, new, col)
@@ -213,6 +217,7 @@
       next
     }
     if (!is.null(a$levels) && !is.null(b$levels)) {
+      n_sets <- n_sets + 1L
       appeared <- setdiff(b$levels, a$levels)
       vanished <- setdiff(a$levels, b$levels)
       if (length(appeared) || length(vanished)) {
@@ -226,7 +231,8 @@
     share_a <- if (isTRUE(old$nrow > 0)) (a$n_na %||% 0) / old$nrow else 0
     share_b <- if (isTRUE(new$nrow > 0)) (b$n_na %||% 0) / new$nrow else 0
     # A column whose profile could not be taken may have no count to compare.
-    if (isTRUE(abs(share_b - share_a) >= 0.05)) {
+    # From 10% to 15% is less than 0.05 by a rounding error.
+    if (isTRUE(abs(share_b - share_a) >= 0.05 - 1e-9)) {
       missing[[length(missing) + 1L]] <- list(column = col, from = share_a, to = share_b)
     }
     # Identifiers grow with the table; a moving mean says nothing about them.
@@ -248,9 +254,9 @@
     reordered = !length(added) && !length(removed) &&
       !identical(old$col_names, new$col_names),
     categories = categories, missing = missing, shifted = shifted,
-    # The columns the two runs share, and those of them that were not
-    # compared, each with why.
-    n_common = length(common), unchecked = unchecked
+    # The columns the two runs share, those of them that were not compared,
+    # each with why, and in how many the categories were.
+    n_common = length(common), unchecked = unchecked, n_sets = n_sets
   )
 }
 

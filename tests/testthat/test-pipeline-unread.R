@@ -688,7 +688,7 @@ test_that("the page tells a column that was not compared with an earlier run fro
   after <- run("balance,kind\\nNA,a\\nNA,b\\n", before)
   overview <- pl_text(pl_pages(after)$overview)
   expect_match(overview, "not compared", fixed = TRUE)
-  same <- "other table state compared: same rows and columns, no change found in categories or missing values."
+  same <- "other table state compared: no change found."
   expect_false(grepl(same, overview, fixed = TRUE))
   # An earlier finding that could not be looked for is not one that went away.
   eager <- run("balance,kind\\n12,n/a\\n23,b\\n", lazy = FALSE)
@@ -1670,7 +1670,30 @@ test_that("a column whose type changed is not given as the same in what was not 
   overview <- pl_text(pl_pages(after)$overview)
   expect_match(overview, "balance integer \u2192 numeric", fixed = TRUE)
   expect_match(overview, "not compared: balance", fixed = TRUE)
-  expect_false(grepl("numeric same", overview, fixed = TRUE))
+  expect_false(grepl("numeric no change found", overview, fixed = TRUE))
+})
+
+test_that("the page does not say of categories that were not compared that they are the same", {
+  skip_if_no_page()
+  # What the line of the table says. It has one because it has a row more.
+  says <- function(column, ..., rows = 8L, then = TRUE) {
+    run <- function(n, ...) {
+      pl_run(sprintf("d <- data.frame(v = %s, w = seq_len(%d) / 7)", gsub("N", n, column), n), ...)
+    }
+    after <- run(rows + 1L, ..., baseline = run(rows, values = then))
+    drift <- strsplit(pl_text(pl_pages(after)$overview), "Since the earlier run", fixed = TRUE)[[1L]][[2L]]
+    sub(" What the audit .*", "", sub(".* Missing d [0-9]+ [0-9]+ [(][^)]+[)] ", "", drift))
+  }
+  text <- "rep_len(c('a', 'b'), N)"
+  none <- "same none compared no change found"
+  expect_identical(says(text), "same no change found no change found")
+  # One of the runs kept no values, the columns are no text, or there are
+  # more than 30 values in one of the runs.
+  expect_identical(says(text, values = FALSE), none)
+  expect_identical(says(text, then = FALSE), none)
+  expect_identical(says("rep_len(1:2, N)"), none)
+  expect_identical(says("rep_len(c(TRUE, FALSE), N)"), none)
+  expect_identical(says("sprintf('shop %d', seq_len(N))", rows = 30L), none)
 })
 
 test_that("vroom's own reader is asked about its parsing problems as readr is", {

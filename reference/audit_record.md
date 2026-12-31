@@ -110,8 +110,8 @@ trail <- audit_record({
 })
 print(trail)
 #> 
-#> ── Audit Trail: "trail_20261231_115514" ────────────────────────────────────────
-#> Created: 2026-12-31 11:55:14
+#> ── Audit Trail: "trail_20261231_134457" ────────────────────────────────────────
+#> Created: 2026-12-31 13:44:57
 #> Snapshots: 3
 #> 
 #>   #  Label   Rows  Cols  NAs  Type

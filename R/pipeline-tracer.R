@@ -1364,16 +1364,18 @@
     through <- nm %in% c("(", "{", "invisible", "$", "[[", "[", "@")
     # `dplyr::storms` calls nothing.
     if (nm %in% c("::", ":::")) return(NULL)
-    if (nzchar(nm) && !pipe && !through) return(nm)
+    # In `x <- y <- f(z)`, what `x` is given is `y <- f(z)`.
+    given <- pipe || nm %in% c("<-", "=", "<<-")
+    if (nzchar(nm) && !given && !through) return(nm)
     if (length(expr) < 2L) break
-    expr <- if (pipe && length(expr) >= 3L) expr[[3L]] else expr[[2L]]
+    expr <- if (given && length(expr) >= 3L) expr[[3L]] else expr[[2L]]
   }
   NULL
 }
 
 # `dplyr::storms`, when that is all an expression is, or NULL.
 .pl_package_table <- function(expr) {
-  while (rlang::is_call(expr, "(", n = 1L)) expr <- expr[[2L]]
+  while (rlang::is_call(expr, c("(", "<-", "=", "<<-"))) expr <- expr[[length(expr)]]
   if (rlang::is_call(expr, c("::", ":::"), n = 2L)) .pl_deparse(expr)
 }
 
@@ -1386,11 +1388,19 @@
   prev <- if (!is.null(name)) s$bound[[name]] else NULL
   if (!is.null(prev) && is.null(s$nodes[[prev]])) prev <- NULL
   seq0 <- if (identical(where, "input")) rec$seq0 else s$stmts[[s$stmt]]$seq0
+  # A table that comes with a package goes by its name there, and is made from
+  # none of the tables of this run. An edit may take a column from a package:
+  # `d$state <- datasets::state.name`.
+  from <- if (!isTRUE(target$inplace)) {
+    .pl_package_table(if (identical(where, "input")) hint else target$value)
+  }
 
   parents <- character()
   class <- "source"
-  over <- .pl_overlap(s, fp, prefer = prev)
-  if (!is.null(over)) {
+  over <- if (is.null(from)) .pl_overlap(s, fp, prefer = prev)
+  if (!is.null(from)) {
+    static <- character()
+  } else if (!is.null(over)) {
     parents <- over
     class <- if (identical(over, prev)) "modify" else "untracked"
   } else if (!is.null(prev)) {
@@ -1409,7 +1419,7 @@
   # Data frames named in the expression that produced this value. These are
   # references rather than inputs: the value may only borrow a column or a key.
   # One that is not followed is NA.
-  if (identical(where, "input") && is.call(hint)) {
+  if (identical(where, "input") && is.call(hint) && is.null(from)) {
     static <- .pl_refs(s, .audit_value_symbols(hint), rec$caller)
   }
   of_lost <- anyNA(static) && !isTRUE(target$inplace)
@@ -1428,8 +1438,6 @@
   } else if (identical(where, "input") && is.call(hint)) {
     how <- .pl_head_name(hint)
   }
-  # A table that comes with a package goes by its name there.
-  from <- .pl_package_table(if (identical(where, "input")) hint else target$value)
   if (!is.null(from)) how <- label <- from
   if (identical(class, "source")) {
     op <- how %||% "source"

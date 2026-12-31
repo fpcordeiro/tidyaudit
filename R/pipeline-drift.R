@@ -7,8 +7,9 @@
 #
 # Tables are matched by name at two points, when the name is first bound and
 # when it is last bound, so adding a verb in the middle of a script does not
-# shift every later comparison. A change is reported where it first appears
-# and not again at every table downstream of it.
+# shift every later comparison. Where a run stopped before the last one, they
+# are matched at the last one that both runs have. A change is reported where
+# it first appears and not again at every table downstream of it.
 #
 # The findings of the two runs are compared step by step: see .pl_mark_new().
 
@@ -29,14 +30,12 @@
   baseline
 }
 
-# First and last node bound to each table name, in execution order.
+# The nodes bound to each table name, in execution order.
 .pl_named_states <- function(x) {
   out <- list()
   for (node in x$nodes) {
     if (is.null(node$name) || !is.null(node$nested_in)) next
-    entry <- out[[node$name]] %||% list(first = node$id)
-    entry$last <- node$id
-    out[[node$name]] <- entry
+    out[[node$name]] <- c(out[[node$name]], node$id)
   }
   out
 }
@@ -73,25 +72,51 @@
   not_all <- "it did not follow every table, and this may be one of those it did not follow"
   adrift_now <- .pl_adrift(x)
   adrift_then <- .pl_adrift(baseline)
+  # Nor is one that a run stopped before it got to.
+  sides <- if (.pl_fell_short(x) || .pl_fell_short(baseline)) .pl_sides(x, baseline)
+  off <- list(now = .pl_out_of_reach(sides$now, sides$then),
+              then = .pl_out_of_reach(sides$then, sides$now))
+  why_off <- function(now, then = NULL) {
+    c(if (any(now %in% off$now)) "the earlier run stopped before it got there",
+      if (any(then %in% off$then)) "this run stopped before it got there")
+  }
   tables <- list()
   for (name in names(now)) {
     if (is.null(then[[name]])) {
       tables[[length(tables) + 1L]] <- if (adrift_then) {
         list(name = name, status = "unexamined", why = paste("in the earlier run:", not_all))
+      } else if (length(why <- why_off(now[[name]]))) {
+        list(name = name, status = "unexamined", why = why)
       } else {
         list(name = name, status = "new")
       }
       next
     }
-    points <- unique(c("first", "last"))
-    if (identical(now[[name]]$first, now[[name]]$last) &&
-        identical(then[[name]]$first, then[[name]]$last)) points <- "first"
-    for (point in points) {
-      new <- x$nodes[[now[[name]][[point]]]]
-      old <- baseline$nodes[[then[[name]][[point]]]]
+    # The first and the last table of that name. Where a run stopped before the
+    # last one, the last that both runs have is compared too.
+    a <- now[[name]]
+    b <- then[[name]]
+    points <- list(first = c(a[[1L]], b[[1L]]), last = c(a[[length(a)]], b[[length(b)]]))
+    if (length(why_off(points$last[[1L]], points$last[[2L]]))) {
+      to <- unname(sides$now$map[a])
+      met <- utils::tail(which(to %in% b), 1L)
+      points <- list(first = points$first, reached = c(a[met], to[met]), last = points$last)
+    }
+    points <- points[lengths(points) > 0L & !duplicated(points, fromLast = TRUE)]
+    for (point in names(points)) {
+      ids <- points[[point]]
+      if (length(points) == 1L) point <- "only"
+      why <- why_off(ids[[1L]], ids[[2L]])
+      if (length(why)) {
+        tables[[length(tables) + 1L]] <- list(name = name, point = point, status = "unexamined",
+                                              why = why[[1L]])
+        next
+      }
+      new <- x$nodes[[ids[[1L]]]]
+      old <- baseline$nodes[[ids[[2L]]]]
       cmp <- .pl_compare_states(x, baseline, new, old)
       cmp$name <- name
-      cmp$point <- if (length(points) > 1L) point else "only"
+      cmp$point <- point
       cmp$node <- new$id
       tables[[length(tables) + 1L]] <- cmp
       .pl_drift_flags(new, cmp, add, first_time)
@@ -100,18 +125,20 @@
   # A name that now holds a table of which nothing could be read is not the
   # name of a table that is gone: the table is there, and was not compared.
   away <- unlist(lapply(x$unreadable, function(e) e$name))
-  gone <- setdiff(names(then), names(now))
-  for (name in gone) {
+  gone <- character()
+  for (name in setdiff(names(then), names(now))) {
     tables[[length(tables) + 1L]] <- if (name %in% away) {
       list(name = name, status = "unexamined",
            why = "in this run its names or other attributes were not in memory when the audit looked")
     } else if (adrift_now) {
       list(name = name, status = "unexamined", why = paste("in this run:", not_all))
+    } else if (length(why <- why_off(NULL, then[[name]]))) {
+      list(name = name, status = "unexamined", why = why)
     } else {
+      gone <- c(gone, name)
       list(name = name, status = "gone")
     }
   }
-  if (adrift_now) gone <- character()
 
   list(
     against = sprintf("%s (%s)", baseline$name, format(baseline$created, "%Y-%m-%d %H:%M")),
@@ -289,8 +316,8 @@
 # run is asked about each of these, and what it says decides:
 #
 #   it had the problem there       the finding is neither new nor gone
-#   it did not look                it was not checked before, or could not be
-#                                  looked for now
+#   it did not look, or stopped    it was not checked before, or could not be
+#   before it got there            looked for now
 #   it looked, and found nothing   it is new, or gone, if that is said of all
 #   it has no such step, or made   that says nothing: it is new, or gone, if
 #   another table there            nothing else is said of the others
@@ -335,10 +362,20 @@
 # the other run shows one. The two are taken for the same after the ones that
 # are the same as they stand. A read whose path was not read in one of the runs
 # is known by the table it makes, after the ones whose file both runs know.
-.pl_line_up <- function(now, then) {
+#
+# `map` is what is known already, where one of the runs stopped: a step that the
+# other run did not get to stands for no other one (.pl_sides()).
+.pl_line_up <- function(now, then, map = NULL) {
   a <- now$steps
   b <- then$steps
   to <- rep(NA_integer_, length(a$id))
+  shut <- integer()
+  if (!is.null(map)) {
+    to <- match(map, b$id)
+    # A number that none of them has: paired, with nothing.
+    to[is.na(to) & a$stmt %in% now$missed] <- length(b$id) + 1L
+    shut <- which(b$stmt %in% then$missed)
+  }
   # Pairs the steps that are still free and agree on all of `by`, in order. What
   # they agree on as to `needs` has to be something.
   pair <- function(by, from = TRUE, into = TRUE, needs = NULL) {
@@ -351,7 +388,7 @@
       paste(key, stats::ave(i, key, FUN = seq_along), sep = "\r")
     }
     left <- which(is.na(to) & from)
-    free <- setdiff(which(rep_len(into, length(b$id))), to)
+    free <- setdiff(which(rep_len(into, length(b$id))), c(to, shut))
     if (length(left) && length(free)) to[left] <<- free[match(kth(a, left), kth(b, free))]
   }
   # Pairs the steps that do the same to a table that was paired. A step comes
@@ -361,7 +398,7 @@
     for (i in which(is.na(to) & !is.na(a$up))) {
       if (is.na(to[[a$up[[i]]]])) next
       same <- which(done == paste(to[[a$up[[i]]]], a$op[[i]], a$does[[i]], sep = "\r"))
-      to[[i]] <<- setdiff(same, to)[1L]
+      to[[i]] <<- setdiff(same, c(to, shut))[1L]
     }
   }
   # Two paths that were not read are not known to be of one file.
@@ -597,7 +634,9 @@
     clear = list(below = new.env(hash = TRUE, parent = emptyenv()),
                  above = new.env(hash = TRUE, parent = emptyenv())),
     may_be_of = new.env(hash = TRUE, parent = emptyenv()),
-    kinds = new.env(hash = TRUE, parent = emptyenv())
+    kinds = new.env(hash = TRUE, parent = emptyenv()),
+    # The statements that its findings are about.
+    about = unlist(lapply(flags, `[[`, "stmt"))
   )
   stopped <- files[!nzchar(names(files))]
   side$cut_off <- stopped[startsWith(stopped, "<") | !stopped %in% side$steps$file]
@@ -743,7 +782,8 @@
   list(id = id, op = op, call = call, title = title, named = named, file = file, does = does,
        table = table, reads = reads, up = up, source = source, root = root, stmt = stmt, code = code,
        in_turns = .pl_in_turns(again, stmt, named, table), hides = hides,
-       shape = character(length(id)), lost = vapply(nodes[own], .pl_all_unsaid, logical(1L)))
+       place = character(length(id)), shape = character(length(id)),
+       lost = vapply(nodes[own], .pl_all_unsaid, logical(1L)))
 }
 
 # TRUE for the steps that do the same (`what`) and are not told apart by the
@@ -1572,6 +1612,8 @@
 .pl_alike <- function(a, b) {
   unread <- isTRUE(a$hides) || isTRUE(b$hides)
   one_name <- if (any(nzchar(c(a$table, b$table)))) isTRUE(a$table == b$table) else NA
+  # Where a run stopped, tables are also known by the step that made them (.pl_in_place()).
+  if (nzchar(a$place) && isTRUE(a$place == b$place)) one_name <- TRUE
   if (is.na(a$id) || is.na(b$id)) {
     FALSE
   } else if (isFALSE(one_name) && (isTRUE(a$lost) || isTRUE(b$lost))) {
@@ -1596,10 +1638,16 @@
 
 # TRUE when the table of step `id` of the run `one` goes by the same name in the
 # run `two`, that is by the name of the table of one of the steps `to`: the one
-# that stands for it, unless others are given.
+# that stands for it, unless others are given. Where a run stopped, it is also known
+# by the step that made it (.pl_in_place()).
 .pl_same_name <- function(one, two, map, id, to = map[id]) {
-  name <- one$steps$table[match(id, one$steps$id)]
-  !is.na(name) && nzchar(name) && name %in% two$steps$table[match(to, two$steps$id)]
+  at <- match(id, one$steps$id)
+  to <- match(to, two$steps$id)
+  goes_by <- function(what) {
+    name <- one$steps[[what]][at]
+    !is.na(name) && nzchar(name) && name %in% two$steps[[what]][to]
+  }
+  goes_by("table") || goes_by("place")
 }
 
 # TRUE when a step on the way to the table of step `id` parts the two runs,
@@ -2042,6 +2090,7 @@
         said <- if (is.na(same) && said == "clear") "no step" else ask(to, cols, clear, same, left)
       }
     }
+    own <- said
     # Where it is not known which read the table goes back to (NA), it is not
     # enough that nothing was found in one of those it may be.
     if (said == "clear") also <- also[is.na(also)]
@@ -2064,8 +2113,10 @@
       to <- names(of)
       said <- ask(to, cols, clear, of, left)
     }
-    list(said = intersect(c("there", "unasked", "clear", "no step"), said)[[1L]],
-         by = to[said == "clear"], at = to[said == "there"])
+    out <- intersect(c("there", "unasked", "clear", "no step"), said)[[1L]]
+    # It did not look at a step that it never got to.
+    if (out %in% c("clear", "no step") && .pl_out_of_sight(mine, id, map[id], own)) out <- "unasked"
+    list(said = out, by = to[said == "clear"], at = to[said == "there"])
   }
 
   its <- f$columns
@@ -2227,8 +2278,10 @@
   if ((no_step && (length(.pl_left_out(other, f)) > 0L || .pl_not_followed(f, mine, other) ||
                      .pl_cut_off(other, file) ||
                      (length(f$node) && open_by_name(f$node, f$columns, character())))) ||
-        .pl_of_unfollowed(f, mine, other, map, back)) return("unasked")
-  if (no_step) "no step" else "clear"
+        .pl_of_unfollowed(f, mine, other, map, back) ||
+        any(.pl_said_at(f, mine, other, map) %in% mine$missed)) return("unasked")
+  # Where a run stopped, one about a statement is told by that alone.
+  if (no_step && (length(f$node) || is.null(mine$missed))) "no step" else "clear"
 }
 
 # The steps of the run `other` that may stand for step `id` of the run `mine`
@@ -2369,7 +2422,10 @@
 #
 # A statement that does what a loop does once more, after it, has a `turn` as
 # well, for its step has the call of theirs. In `loop` it has none.
-.pl_turns <- function(now, then) {
+#
+# Where a run stopped, a loop may have had one turn in each run, with different ones of
+# the files that `both` of them have.
+.pl_turns <- function(now, then, both = NULL) {
   sides <- list(now = now, then = then)
   steps <- lapply(sides, function(side) {
     at <- side$steps
@@ -2386,6 +2442,8 @@
   # What is done more than once in one run, to the data of more than one file.
   several <- function(what, file) what[duplicated(what) & !duplicated(paste(what, file, sep = "\r"))]
   looped <- unlist(Map(function(at, what) several(what, at$its), steps, does))
+  its <- c(steps$now$its, steps$then$its)
+  looped <- c(looped, several(unlist(does)[its %in% both], its[its %in% both]))
   # A step that leads to no table goes by its verb, however its call is written.
   bare <- lapply(steps, function(at) !at$named & !nzchar(at$table))
   verbs <- unlist(Map(function(at, of) several(at$op[of], at$its[of]), steps, bare))
@@ -2408,12 +2466,15 @@
 # table and the columns, and the turn and the file of the step. With them, what they
 # are apart from the table, the step, the one that raised them, which is further down
 # when the problem is known to have come with this table (.pl_as_in_full()), and all the
-# steps where the run met with it.
+# steps where the run met with it. An error is known by the statement it stopped.
 .pl_flag_keys <- function(fs, side) {
   text <- function(f) vapply(fs, function(x) f(x) %||% "", character(1L))
   step <- match(text(function(f) f$node), side$steps$id)
   of_step <- lapply(side$steps[c("turn", "file")], function(x) replace(x[step], is.na(step), ""))
-  c(list(about = text(function(f) paste(f$code, .pl_unversioned(f$table), .pl_flag_cols(f), sep = "\r")),
+  stopped <- function(f) if (startsWith(f$code, "error")) stats::na.omit(side$errors[f$stmt])
+  c(list(about = text(function(f) {
+    paste(c(f$code, .pl_unversioned(f$table), .pl_flag_cols(f), stopped(f)), collapse = "\r")
+  }),
          kind = text(function(f) paste(f$code, .pl_flag_cols(f), sep = "\r")),
          node = text(function(f) f$node), raised = text(function(f) f$raised %||% f$node),
          met = lapply(fs, function(f) unlist(c(f$node, f$also_at)))),
@@ -2440,22 +2501,31 @@
 }
 
 # The findings of an earlier run. An audit saved by an earlier version does not
-# say of a problem in a column where it was met again. The rules read nothing
-# but what an audit has on record, so they are asked once more, and what they
-# say of such a finding goes with it.
+# say of a problem in a column where it was met again, nor at which statement a
+# finding without a table was. The rules read nothing but what an audit has on
+# record, so they are asked once more, and what they say of such a finding goes
+# with it.
 .pl_old_flags <- function(x) {
   flags <- Filter(function(f) !identical(f$area, "drift"), x$flags)
   silent <- vapply(flags, function(f) {
     identical(.pl_basis(f), "column") && is.null(f$also_at)
   }, logical(1L))
-  if (!any(silent)) return(flags)
+  loose <- vapply(flags, function(f) {
+    is.null(f$stmt) && (is.null(f$node) || identical(f$area, "files")) && f$code != "absolute_paths"
+  }, logical(1L))
+  if (!any(silent | loose)) return(flags)
   x$drift <- NULL
   again <- tryCatch(.pl_flags(x), error = function(e) list())
   key <- function(fs) {
-    vapply(fs, function(f) paste(f$node, f$code, .pl_flag_cols(f), sep = "\r"), character(1L))
+    vapply(fs, function(f) {
+      paste(f$node, f$code, .pl_flag_cols(f), if (is.null(f$node)) f$title, sep = "\r")
+    }, character(1L))
   }
   at <- match(key(flags), key(again))
-  for (i in which(silent & !is.na(at))) flags[[i]]$also_at <- again[[at[[i]]]]$also_at
+  for (i in which(!is.na(at))) {
+    if (silent[[i]]) flags[[i]]$also_at <- again[[at[[i]]]]$also_at
+    flags[[i]]$stmt <- again[[at[[i]]]]$stmt
+  }
   flags
 }
 
@@ -2464,25 +2534,13 @@
   flags <- x$flags
   mine <- vapply(flags, function(f) !identical(f$area, "drift"), logical(1L))
   old <- .pl_old_flags(baseline)
-  files <- .pl_called_files(x, baseline)
-  told_by <- .pl_told_by(x, baseline)
-  sides <- .pl_open_files(.pl_side(x, flags[mine], files$now, told_by$now),
-                          .pl_side(baseline, old, files$then, told_by$then))
-  sides <- .pl_turns(sides$now, sides$then)
-  # What the steps do, but for the values in it when one of the runs did not read them.
-  if (any(sides$now$steps$hides, sides$then$steps$hides)) {
-    text <- .pl_as_shown(sides$now$steps$does, sides$then$steps$does)
-    sides$now$steps$shape <- text$a
-    sides$then$steps$shape <- text$b
-  }
+  sides <- .pl_sides(x, baseline, flags[mine], old)
   now <- sides$now
   then <- sides$then
   now$keys <- .pl_flag_keys(now$known, now)
   then$keys <- .pl_flag_keys(then$known, then)
-  there <- .pl_line_up(now, then)
-  here <- stats::setNames(names(there), there)[!is.na(there)]
 
-  said <- .pl_answers(flags[mine], now, then, there, here)
+  said <- .pl_answers(flags[mine], now, then, now$map, then$map)
   for (i in seq_along(flags)) flags[[i]]$new <- FALSE
   for (i in seq_along(said)) {
     at <- which(mine)[[i]]
@@ -2490,7 +2548,7 @@
     flags[[at]]$new <- said[[i]] == "clear"
   }
 
-  said <- .pl_answers(old, then, now, here, there)
+  said <- .pl_answers(old, then, now, then$map, now$map)
   told <- vapply(old, function(g) !identical(g$severity, "info"), logical(1L))
   brief <- function(fs) lapply(fs, function(f) f[c("severity", "title", "where", "table")])
   list(flags = flags, resolved = brief(old[told & said == "clear"]),

@@ -321,8 +321,9 @@ print.pipeline_audit <- function(x, n = 12L, ...) {
     columns = x$columns,
     files = unname(x$files),
     io = x$io,
-    # Where a problem was met again is for comparing runs, not for the page.
-    flags = lapply(unname(x$flags), function(f) f[setdiff(names(f), "also_at")]),
+    # Where a problem was met again, and at which statement, is for comparing
+    # runs, not for the page.
+    flags = lapply(unname(x$flags), function(f) f[setdiff(names(f), c("also_at", "stmt"))]),
     areas = lapply(.pl_areas, function(a) {
       a$examined <- x$examined[[a$id]]
       # What the area did not look at: said next to its verdict.

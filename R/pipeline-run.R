@@ -124,24 +124,36 @@
 #'   at the same step and found nothing, or had no such step, and as not
 #'   checked before if the earlier run could not make the check. A finding of
 #'   the earlier run that this one lacks is listed in the same way: as one that
-#'   no longer appears, or as one that could not be looked for. A step is known
-#'   by the table it makes and by its call, and in a loop over files by the
-#'   file. If the script was edited in between, it is known by what is still
-#'   the same of these: a file read with another function is the same step, and
-#'   a table that was only given another name is the same table, if the audit
-#'   knows the file it was read from or the call that made it. Two files are
-#'   the same if they are in the same place, or in the same place as seen from
-#'   the directory the run began in. What one of the runs does not know,
-#'   because it was not in memory (see the details of [audit_pipeline()]), is
-#'   not taken for a difference: a finding that depends on it is marked as not
-#'   checked before, or listed as one that could not be looked for. The same goes
-#'   for a problem that was found only further up, if a step in between may have
-#'   made it anew, and for rows that a step left out before the earlier run had
-#'   looked at them. A finding in the other rows is still marked as new if both
-#'   runs left out rows by the same rule. The audit knows that when the step has
-#'   the same call, with nothing in it but columns that were read and made in the
-#'   same way, values that the script gives once, and common functions that take
-#'   one row at a time, such as `amount > 100` or `!is.na(id)`.
+#'   no longer appears, or as one that could not be looked for. If one of the
+#'   two runs stopped with an error, or went on without the rest of a sourced
+#'   script that did, a step it never got to counts as one it could not check,
+#'   and a table is compared in the last state that both runs have. If
+#'   both have an error, it is the same finding only if it stopped the
+#'   same statement in both. How far a run got is known by the statements
+#'   the two have in common; where an edit leaves that open, as it can
+#'   within the statement that stopped, the step counts as not checked.
+#'   Steps given up inside other code that handles an error, such as
+#'   a block in [tryCatch()], are not on record as given up, and count
+#'   as steps the run did not have. So does a line typed at the console
+#'   that stopped with an error. A step is known by the table it makes and by
+#'   its call, in a loop over files also by the file, and in any other loop by
+#'   its order. If the script was edited in between, it is known by what is
+#'   still the same of these: a file read with another function is the same
+#'   step, and a table that was only given another name is the same table, if
+#'   the audit knows the file it was read from or the call that made it. Two
+#'   files are the same if they are in the same place, or in the same place as
+#'   seen from the directory the run began in. What one of the runs does not
+#'   know, because it was not in memory (see the details of
+#'   [audit_pipeline()]), is not taken for a difference: a finding that depends
+#'   on it is marked as not checked before, or listed as one that could not be
+#'   looked for. The same goes for a problem that was found only further up, if
+#'   a step in between may have made it anew, and for rows that a step left out
+#'   before the earlier run had looked at them. A finding in the other rows is
+#'   still marked as new if both runs left out rows by the same rule. The audit
+#'   knows that when the step has the same call, with nothing in it but columns
+#'   that were read and made in the same way, values that the script gives
+#'   once, and common functions that take one row at a time, such as
+#'   `amount > 100` or `!is.na(id)`.
 #' @param messages Logical. If `TRUE`, the audit reports as the code runs:
 #'   after each statement it prints one line for every join and every filter,
 #'   and one for anything else that raised a finding of high or medium

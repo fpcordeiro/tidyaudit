@@ -117,14 +117,18 @@
   x$again <- new.env(hash = TRUE, parent = emptyenv())
 
   flags <- list()
+  # `stmt` is the statement a finding is about, or the script, when that is not
+  # the statement that made its table. Some take two: a file that was read, or
+  # written, and then written.
   add <- function(node, severity, code, area, title, detail = NULL,
-                  columns = NULL, where = NULL) {
+                  columns = NULL, where = NULL, stmt = NULL) {
     flags[[length(flags) + 1L]] <<- list(
       node = if (is.null(node)) NULL else node$id,
       table = if (is.null(node)) NULL else .pl_node_title(x, node$id),
       severity = severity, code = code, area = area, title = title,
       detail = detail, columns = columns,
-      where = where %||% (if (is.null(node)) "" else .pl_where(x, node))
+      where = where %||% (if (is.null(node)) "" else .pl_where(x, node)),
+      stmt = stmt
     )
     invisible(NULL)
   }
@@ -140,15 +144,16 @@
   # One error stops a run, however many statements it unwinds on its way out.
   if (isTRUE(x$failed)) {
     why <- .pl_trunc(x$error$message %||% "Stopped before completing.", 200L)
+    at <- x$error$stmt %||% x$error$script
     if (is.null(x$error$status)) {
       add(NULL, "high", "error", "run", paste0("Error: ", why),
           "The pipeline stopped here. Everything before this point is in the report.",
-          where = x$error$where %||% "")
+          where = x$error$where %||% "", stmt = at)
     } else {
       # No error stopped it: the script left, and said with the status how.
       add(NULL, "high", "error", "run", why,
           "The script ended the session here, with a status that says the run did not succeed. Everything before this point is in the report.",
-          where = x$error$where %||% "")
+          where = x$error$where %||% "", stmt = at)
     }
   }
   # An error that the calling code handled leaves the run standing and a
@@ -159,7 +164,7 @@
       add(NULL, "medium", "error_caught", "run",
           sprintf("%s could not be read as R code, and the run carried on", sc$name),
           paste0(unfinished, " The parser said: ", .pl_trunc(gsub("\\s+", " ", sc$error), 200L)),
-          where = .pl_place(sc$name, NULL))
+          where = .pl_place(sc$name, NULL), stmt = sc$id)
     }
   }
   for (st in x$statements) {
@@ -170,20 +175,20 @@
       add(NULL, "medium", "error_caught", "run",
           sprintf("%s stopped with an error, and the run carried on: %s", who,
                   .pl_trunc(gsub("\\s+", " ", st$error), 160L)),
-          unfinished, where = where)
+          unfinished, where = where, stmt = st$id)
     }
     if (!is.null(st$passed)) {
       add(NULL, "medium", "error_caught", "run",
           sprintf("An error went unhandled, and the script carried on: %s",
                   .pl_trunc(gsub("\\s+", " ", st$passed), 160L)),
           "The session's error option let the script go on to its next statement. Whatever the one that stopped would have produced is missing from everything downstream.",
-          where = where)
+          where = where, stmt = st$id)
     }
     if (length(st$warnings) && all(st$warnings == .pl_withheld)) {
       # Their text was not kept, so they cannot be told apart: all are counted.
       n <- st$n_warnings %||% length(st$warnings)
       add(NULL, "info", "warning", "run",
-          sprintf("%d warning%s %s", n, .pl_s(n), .pl_withheld), NULL, where = where)
+          sprintf("%d warning%s %s", n, .pl_s(n), .pl_withheld), NULL, where = where, stmt = st$id)
     } else if (length(st$warnings)) {
       # Each different warning is listed once, however often it was raised,
       # and a statement keeps only so many of them.
@@ -196,7 +201,7 @@
             sprintf("%d warning%s: %s", length(w), .pl_s(length(w)), first)
           },
           if (length(w) > 1L) paste(.pl_trunc(gsub("\\s+", " ", w), 200L), collapse = "\n"),
-          where = where)
+          where = where, stmt = st$id)
     }
   }
 
@@ -1177,6 +1182,7 @@
   unknown <- .pl_append_unknown(io)
   replaced <- !isTRUE(io$append) && !unknown
   if (isTRUE(io$overwrote_input)) {
+    read <- Filter(function(r) identical(r$type, "read") && identical(r$file, io$file), x$io)
     add(node, "high", "raw_overwritten", "files",
         sprintf("%s() %s `%s`, a file this pipeline read as input", io$op,
                 if (replaced) "overwrote" else if (unknown) "wrote to" else "added rows to",
@@ -1186,18 +1192,18 @@
         } else {
           "The file no longer holds what was read from it: run again, the pipeline starts from different data."
         },
-        where = where)
+        where = where, stmt = c(io$stmt, if (length(read)) read[[1L]]$stmt))
   } else if (!is.null(written[[io$file]]) && replaced) {
     add(node, "medium", "written_twice", "files",
         sprintf("`%s` is written twice in one run", f$display),
-        if (nzchar(written[[io$file]])) {
-          sprintf("First at %s. Only the second version survives.", written[[io$file]])
+        if (nzchar(written[[io$file]]$where)) {
+          sprintf("First at %s. Only the second version survives.", written[[io$file]]$where)
         } else {
           "Only the second version survives."
         },
-        where = where)
+        where = where, stmt = c(io$stmt, written[[io$file]]$stmt))
   }
-  written[[io$file]] <- where
+  written[[io$file]] <- list(where = where, stmt = io$stmt)
   written
 }
 
@@ -1235,12 +1241,12 @@
     add(NULL, "medium", "unseeded_random", "repro",
         "Random numbers are drawn before any set.seed()",
         "The result differs from run to run, so it cannot be reproduced or compared with an earlier run.",
-        where = where)
+        where = where, stmt = st$id)
   }
   if (grepl("\\bsetwd\\s*\\(", code)) {
     add(NULL, "info", "setwd", "repro",
         "setwd() ties the script to one machine's folders",
-        "Paths relative to the project root keep it portable.", where = where)
+        "Paths relative to the project root keep it portable.", where = where, stmt = st$id)
   }
   state
 }

@@ -1161,6 +1161,40 @@ test_that("a trailing comma in a call does not cost the step its diagnostics", {
   expect_equal(pl_named(audit, "j")$diag$declared, "many-to-many")
 })
 
+test_that("a statement with an empty argument in it is followed like any other", {
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  csv <- file.path(dir, "in.csv")
+  writeLines(c("id,v", "1,2", "2,3"), csv)
+  read <- sprintf("utils::read.csv('%s')", csv)
+  audit <- pl_run(c(
+    "kind <- 'a'",
+    sprintf("falls <- switch(kind, a = , b = %s, c = NULL)", read),
+    "raw <- falls",
+    "one <- function(d, n, k) utils::head(d, k)",
+    "skipped <- one(falls, , 1)",
+    "both <- dplyr::bind_rows(one(falls, , 1), one(falls, , 2))",
+    "quoted <- quote(f(falls, , b))",
+    "last <- data.frame(id = 9)"
+  ))
+  expect_length(audit$notes, 0L)
+  falls <- pl_named(audit, "falls")
+  expect_identical(falls$class, "read")
+  expect_identical(falls$aliases, "raw")
+  skipped <- pl_named(audit, "skipped")
+  expect_identical(skipped$op, "one")
+  expect_identical(skipped$parents, falls$id)
+  expect_identical(pl_named(audit, "both")$nrow, 3L)
+  expect_identical(pl_named(audit, "last")$ncol, 1L)
+
+  symbols <- tidyaudit:::.audit_value_symbols
+  expect_identical(symbols(quote(f(a, , b))), c("a", "b"))
+  expect_identical(symbols(quote(switch(k, x = , y = b))), c("k", "b"))
+  expect_identical(symbols(quote(d[, 1])), "d")
+  expect_identical(symbols(quote(left_join(a, , y = b))), c("b", "a"))
+  expect_identical(symbols(quote(f(, ))), character())
+})
+
 test_that("under Rscript a run that fails is reported as failed, and one that ends is not", {
   skip_on_cran()
   skip_if_not_installed("jsonlite")

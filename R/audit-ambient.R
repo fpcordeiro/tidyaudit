@@ -235,13 +235,14 @@ the$active <- NULL
 
     fn   <- .audit_call_name(e[[1L]])
     if (fn %in% .audit_operator_ops) return(invisible())
+    # An argument can be left empty: `f(x, , 2)`, `switch(k, a = , b = x)`.
+    args <- Filter(function(a) !rlang::is_missing(a), as.list(e)[-1L])
+    if (length(args) == 0L) return(invisible())
     if (fn %in% .audit_extract_ops) {
-      if (length(e) >= 2L) walk(e[[2L]])    # root object only
+      walk(args[[1L]])    # root object only
       return(invisible())
     }
 
-    args <- as.list(e)[-1L]
-    if (length(args) == 0L) return(invisible())
     nms  <- names(args)
     if (is.null(nms)) nms <- rep("", length(args))
 

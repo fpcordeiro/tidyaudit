@@ -92,10 +92,22 @@ audit_off()
   step, and as not checked before if the earlier run could not make the
   check. A finding of the earlier run that this one lacks is listed in
   the same way: as one that no longer appears, or as one that could not
-  be looked for. A step is known by the table it makes and by its call,
-  and in a loop over files by the file. If the script was edited in
-  between, it is known by what is still the same of these: a file read
-  with another function is the same step, and a table that was only
+  be looked for. If one of the two runs stopped with an error, or went
+  on without the rest of a sourced script that did, a step it never got
+  to counts as one it could not check, and a table is compared in the
+  last state that both runs have. If both have an error, it is the same
+  finding only if it stopped the same statement in both. How far a run
+  got is known by the statements the two have in common; where an edit
+  leaves that open, as it can within the statement that stopped, the
+  step counts as not checked. Steps given up inside other code that
+  handles an error, such as a block in
+  [`tryCatch()`](https://rdrr.io/r/base/conditions.html), are not on
+  record as given up, and count as steps the run did not have. So does a
+  line typed at the console that stopped with an error. A step is known
+  by the table it makes and by its call, in a loop over files also by
+  the file, and in any other loop by its order. If the script was edited
+  in between, it is known by what is still the same of these: a file
+  read with another function is the same step, and a table that was only
   given another name is the same table, if the audit knows the file it
   was read from or the call that made it. Two files are the same if they
   are in the same place, or in the same place as seen from the directory

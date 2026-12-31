@@ -134,10 +134,22 @@ audit_pipeline(
   step, and as not checked before if the earlier run could not make the
   check. A finding of the earlier run that this one lacks is listed in
   the same way: as one that no longer appears, or as one that could not
-  be looked for. A step is known by the table it makes and by its call,
-  and in a loop over files by the file. If the script was edited in
-  between, it is known by what is still the same of these: a file read
-  with another function is the same step, and a table that was only
+  be looked for. If one of the two runs stopped with an error, or went
+  on without the rest of a sourced script that did, a step it never got
+  to counts as one it could not check, and a table is compared in the
+  last state that both runs have. If both have an error, it is the same
+  finding only if it stopped the same statement in both. How far a run
+  got is known by the statements the two have in common; where an edit
+  leaves that open, as it can within the statement that stopped, the
+  step counts as not checked. Steps given up inside other code that
+  handles an error, such as a block in
+  [`tryCatch()`](https://rdrr.io/r/base/conditions.html), are not on
+  record as given up, and count as steps the run did not have. So does a
+  line typed at the console that stopped with an error. A step is known
+  by the table it makes and by its call, in a loop over files also by
+  the file, and in any other loop by its order. If the script was edited
+  in between, it is known by what is still the same of these: a file
+  read with another function is the same step, and a table that was only
   given another name is the same table, if the audit knows the file it
   was read from or the call that made it. Two files are the same if they
   are in the same place, or in the same place as seen from the directory
@@ -261,40 +273,40 @@ writeLines(c(
 ), script)
 audit <- audit_pipeline(script, open = FALSE)
 #> 
-#> ── Pipeline audit: "file1b072e920107.R" ────────────────────────────────────────
+#> ── Pipeline audit: "file18aa2191d98b.R" ────────────────────────────────────────
 #> 4 statements · 4 tables · 4 steps
-#> Ran in 91 ms (audit overhead 78 ms)
+#> Ran in 70 ms (audit overhead 60 ms)
 #> 
 #> Flags: 2 high · 4 medium · 1 info
-#> ✖ file1b072e920107.R:5 left_join: 1 unmatched key (1 row) would match after
+#> ✖ file18aa2191d98b.R:5 left_join: 1 unmatched key (1 row) would match after
 #> trimming spaces and ignoring case
-#> ✖ file1b072e920107.R:5 left_join added 1 row through repeated matches on `cust`
+#> ✖ file18aa2191d98b.R:5 left_join added 1 row through repeated matches on `cust`
 #> (4 in, 5 out)
-#> ! file1b072e920107.R:1 `cust` has 1 value written more than one way
-#> ! file1b072e920107.R:3 `custs` has 1 row that repeats another row exactly
+#> ! file18aa2191d98b.R:1 `cust` has 1 value written more than one way
+#> ! file18aa2191d98b.R:3 `custs` has 1 row that repeats another row exactly
 #> (33.3%)
-#> ! file1b072e920107.R:4 filter dropped 1 row because the condition was NA
+#> ! file18aa2191d98b.R:4 filter dropped 1 row because the condition was NA
 #> (amount > 15)
-#> ! file1b072e920107.R:5 left_join: 3 of 4 rows (75.0%) found no match
-#> ℹ file1b072e920107.R:4 `cust` has 1 value with leading or trailing spaces
+#> ! file18aa2191d98b.R:5 left_join: 3 of 4 rows (75.0%) found no match
+#> ℹ file18aa2191d98b.R:4 `cust` has 1 value with leading or trailing spaces
 audit
 #> 
-#> ── Pipeline audit: "file1b072e920107.R" ────────────────────────────────────────
+#> ── Pipeline audit: "file18aa2191d98b.R" ────────────────────────────────────────
 #> 4 statements · 4 tables · 4 steps
-#> Ran in 91 ms (audit overhead 78 ms)
+#> Ran in 70 ms (audit overhead 60 ms)
 #> 
 #> Flags: 2 high · 4 medium · 1 info
-#> ✖ file1b072e920107.R:5 left_join: 1 unmatched key (1 row) would match after
+#> ✖ file18aa2191d98b.R:5 left_join: 1 unmatched key (1 row) would match after
 #> trimming spaces and ignoring case
-#> ✖ file1b072e920107.R:5 left_join added 1 row through repeated matches on `cust`
+#> ✖ file18aa2191d98b.R:5 left_join added 1 row through repeated matches on `cust`
 #> (4 in, 5 out)
-#> ! file1b072e920107.R:1 `cust` has 1 value written more than one way
-#> ! file1b072e920107.R:3 `custs` has 1 row that repeats another row exactly
+#> ! file18aa2191d98b.R:1 `cust` has 1 value written more than one way
+#> ! file18aa2191d98b.R:3 `custs` has 1 row that repeats another row exactly
 #> (33.3%)
-#> ! file1b072e920107.R:4 filter dropped 1 row because the condition was NA
+#> ! file18aa2191d98b.R:4 filter dropped 1 row because the condition was NA
 #> (amount > 15)
-#> ! file1b072e920107.R:5 left_join: 3 of 4 rows (75.0%) found no match
-#> ℹ file1b072e920107.R:4 `cust` has 1 value with leading or trailing spaces
+#> ! file18aa2191d98b.R:5 left_join: 3 of 4 rows (75.0%) found no match
+#> ℹ file18aa2191d98b.R:4 `cust` has 1 value with leading or trailing spaces
 
 # The same for a block of code, with a declared key:
 audit_pipeline({
@@ -304,7 +316,7 @@ audit_pipeline({
 #> 
 #> ── Pipeline audit: "code block" ────────────────────────────────────────────────
 #> 2 statements · 2 tables · 2 steps
-#> Ran in 17 ms (audit overhead 11 ms)
+#> Ran in 14 ms (audit overhead 9 ms)
 #> 
 #> Flags: 1 high · 0 medium · 0 info
 #> ✖ `sku` does not identify the rows of `items`

@@ -133,9 +133,9 @@ pl_engine <- function() {
   if (file.exists(jsc)) jsc else ""
 }
 
-# The parts of the report of `audit` as the page draws them: the overview, the
-# list of tables, and for each of `nodes` what is shown when that step, and
-# the table it belongs to, is selected. The page is given the little of a
+# The parts of the report of `audit` as the page draws them: the tabs, the
+# overview, the list of tables, and for each of `nodes` what is shown when that
+# step, and the table it belongs to, is selected. The page is given the little of a
 # browser it asks for, and its script is run as it is, with one line added
 # that hands out the function that selects.
 pl_pages <- function(audit, nodes = character()) {
@@ -177,7 +177,7 @@ pl_pages <- function(audit, nodes = character()) {
     "var setTimeout = function () {};",
     paste0("__el('pipeline-data').textContent = ", jsonlite::toJSON(data, auto_unbox = TRUE), ";"),
     code,
-    paste0("var __out = { overview: __el('page-overview').innerHTML, ",
+    paste0("var __out = { tabs: __el('tabs').innerHTML, overview: __el('page-overview').innerHTML, ",
            "tables: __el('page-tables').innerHTML, steps: {}, boxes: {} };"),
     paste0("var __ids = ", jsonlite::toJSON(as.character(nodes)), ";"),
     "__ids.forEach(function (id) {",

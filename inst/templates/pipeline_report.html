@@ -913,8 +913,8 @@ function renderOverview() {
   }
   h += '<div class="section"><div class="tiles">' +
     tile(fInt(scripts.length), plural(scripts.length, 'script'), fInt(stmts.length) + plural(stmts.length, ' statement')) +
-    tile(fInt(tables.length), plural(tables.length, 'table'), 'named data frames') +
-    tile(fInt(vis.length), plural(vis.length, 'step'), 'recorded transformations') +
+    tile(fInt(tables.length), plural(tables.length, 'table'), plural(tables.length, 'named data frame')) +
+    tile(fInt(vis.length), plural(vis.length, 'step'), plural(vis.length, 'recorded transformation')) +
     tile(fInt(nr) + ' / ' + fInt(nw), 'files read / written') +
     tile('<span class="sev high">' + sevDot('high') + '</span> ' + fInt(cnt.high), 'high') +
     tile('<span class="sev medium">' + sevDot('medium') + '</span> ' + fInt(cnt.medium), 'medium', fInt(cnt.info) + ' informational') +
@@ -939,7 +939,7 @@ function renderOverview() {
   });
   if (state.area) h += '<button class="chip" data-area-clear="1" aria-pressed="true">' + esc(AREA[state.area].title) + ' ✕</button>';
   h += '</div><div class="card">';
-  if (!groups.length) h += '<div class="empty">' + (flags.length ? 'Nothing matches this filter.' : 'No findings. See below for what could not be checked.') + '</div>';
+  if (!groups.length) h += '<div class="empty">' + (flags.length ? 'Nothing matches this filter.' : 'No findings.' + (A(D.coverage).length ? ' See below for what could not be checked.' : '')) + '</div>';
   groups.forEach(function (g) {
     var n = g.node ? N[g.node] : null;
     h += '<div class="fgroup"><div class="fg-head" data-flag="' + esc(g.items[0].id) + '" tabindex="0">' + sevTag(g.worst) +

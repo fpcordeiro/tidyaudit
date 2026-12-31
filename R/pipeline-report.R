@@ -381,7 +381,10 @@ print.pipeline_audit <- function(x, n = 12L, ...) {
       "i" = "Remove the file, or give the report another name."
     ))
   }
-  con <- file(file, open = "w", encoding = "UTF-8")
+  # Written as it is, in UTF-8. A connection with an encoding of its own would
+  # convert it once more in a session that is not in UTF-8, such as one that
+  # cron starts, and the page would be cut off or garbled.
+  con <- file(file, open = "w")
   on.exit(close(con), add = TRUE)
   writeLines(enc2utf8(html), con = con, useBytes = TRUE)
   if (isTRUE(open) && interactive()) utils::browseURL(file)

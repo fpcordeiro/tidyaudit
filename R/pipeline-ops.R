@@ -180,8 +180,16 @@
   diag$implicit_by <- by$implicit
 
   # Columns the join had to rename because both sides had them. One without a
-  # name, `NA` in the record, was renamed by nobody.
-  diag$suffixed <- setdiff(node$col_names, c(.pl_names(x), .pl_names(y), NA))
+  # name, `NA` in the record, was renamed by nobody, and nest_join() renames
+  # none: its new column holds the rows of `y`.
+  came <- c(.pl_names(x), .pl_names(y))
+  diag$suffixed <- if (!identical(spec$fn, "nest_join")) setdiff(node$col_names, c(came, NA))
+  if (length(came) == length(node$col_names)) {
+    # Every column of both sides is there, so the call asked for the keys of
+    # both (`keep = TRUE`). Keys of one name are then told apart by a suffix.
+    is_key <- c(.pl_names(x) %in% by$x, .pl_names(y) %in% by$y)
+    diag$suffixed <- setdiff(diag$suffixed, node$col_names[is_key])
+  }
   diag$from_y <- setdiff(intersect(.pl_names(value), .pl_names(y)), .pl_names(x))
 
   # A key column that was not in memory when its table was recorded has a

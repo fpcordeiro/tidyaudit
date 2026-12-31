@@ -397,7 +397,8 @@
                if (length(d$from_y)) paste0(" (", .pl_cols_text(d$from_y), ")") else "", ".", ex),
         columns = d$from_y)
   } else if (only_x > 0 && grepl("inner_join|semi_join|right_join|merge \\((inner|right)\\)", type)) {
-    add(node, if (share >= 0.5) "high" else if (share >= 0.05) "medium" else "info",
+    # Leaving out rows is what semi_join() is for.
+    add(node, if (type == "semi_join" || share < 0.05) "info" else if (share < 0.5) "medium" else "high",
         "join_rows_lost", "joins",
         sprintf("%s dropped %s of %s rows (%s) that had no match", type, .pl_n(only_x),
                 .pl_n(d$n_x), .pl_pct(share)),
@@ -490,7 +491,8 @@
   parent <- if (length(node$parents)) x$nodes[[node$parents[[1L]]]] else NULL
 
   if (!is.null(parent) && isTRUE(parent$nrow > 0) && identical(node$nrow, 0L)) {
-    add(node, "high", "empty_result", "rows",
+    # Of these two it is often what was hoped for: every row has its partner.
+    add(node, if (node$op %in% c("anti_join", "setdiff")) "info" else "high", "empty_result", "rows",
         sprintf("%s left no rows (%s went in)", node$op, .pl_n(parent$nrow)),
         "Everything downstream of this step works on an empty table.")
   }
@@ -758,7 +760,8 @@
         paste0("The parser decided the type of all ", node$ncol, " columns from the data.",
                if (length(ids)) paste0(" Identifier-like columns read as numbers: ",
                                        .pl_cols_text(ids), ".") else "",
-               " Pin them with `col_types` so a changed file fails loudly."),
+               " Set `", if (identical(node$pkg, "utils")) "colClasses" else "col_types",
+               "` so that a changed file cannot change them."),
         columns = ids)
   }
   invisible(NULL)
@@ -805,7 +808,8 @@
     twins <- legible[folded %in% folded[duplicated(folded) & !nameless]]
     if (length(twins)) {
       add(node, "info", "similar_names", "types",
-          sprintf("Column names differ only by case or spacing: %s", .pl_cols_text(twins)),
+          sprintf("Column names are the same when case and spacing are ignored: %s",
+                  .pl_cols_text(twins)),
           NULL, columns = twins)
     }
   }

@@ -203,8 +203,9 @@ test_that("what a step did with a table that could not be followed is left unsai
     ), baseline = baseline)
   }
   says <- function(audit) pl_compared(audit, but = "d")
-  # Repeated matches in the one join, and a row without one in each of them.
-  expect_identical(says(run("1, 1", TRUE, run("1, 1", FALSE)))[c("gone", "open")], pl_says(open = 3L)[c("gone", "open")])
+  # Repeated matches in the one join, and a row without one in each of them. That
+  # semi_join() left out a row is for information, and not listed once it is gone.
+  expect_identical(says(run("1, 1", TRUE, run("1, 1", FALSE)))[c("gone", "open")], pl_says(open = 2L)[c("gone", "open")])
   back <- says(run("1, 1", FALSE, run("1, 1", TRUE)))
   expect_identical(back$new, character())
   expect_identical(back$not_before, c("bind_partial", "join_row_growth", "join_rows_lost", "join_rows_lost"))

@@ -492,7 +492,7 @@ test_that("an area in which something was not examined is not given as checked",
   expect_true(any(grepl("Not everything could be checked", printed, fixed = TRUE)))
   expect_true(any(grepl("checks were not made", printed, fixed = TRUE)))
 
-  # A run that raises no flag is given no tick for it when checks were left
+  # A run without findings is given no tick for it when checks were left
   # unmade, and is given one when none were.
   quiet <- function(lazy) {
     audit <- pl_run(sprintf("d <- readr::read_csv(I('v\\n1\\n2\\n'), col_types = 'd', lazy = %s)", lazy))
@@ -500,9 +500,9 @@ test_that("an area in which something was not examined is not given as checked",
     capture.output(print(audit), type = "message")
   }
   tick <- "^(v|\u2714) "
-  expect_true(any(grepl("No flags raised in what was examined", quiet(TRUE), fixed = TRUE)))
+  expect_true(any(grepl("No findings in what was examined", quiet(TRUE), fixed = TRUE)))
   expect_false(any(grepl(tick, quiet(TRUE))))
-  expect_true(any(grepl(paste0(tick, "No flags raised"), quiet(FALSE))))
+  expect_true(any(grepl(paste0(tick, "No findings\\."), quiet(FALSE))))
   expect_false(any(grepl("in what was examined|not made", quiet(FALSE))))
 })
 
@@ -688,13 +688,17 @@ test_that("the page tells a column that was not compared with an earlier run fro
   after <- run("balance,kind\\nNA,a\\nNA,b\\n", before)
   overview <- pl_text(pl_pages(after)$overview)
   expect_match(overview, "not compared", fixed = TRUE)
-  expect_false(grepl("same rows, columns, categories and missing rates", overview, fixed = TRUE))
+  same <- "other table state compared: same rows and columns, no change found in categories or missing values."
+  expect_false(grepl(same, overview, fixed = TRUE))
   # An earlier finding that could not be looked for is not one that went away.
   eager <- run("balance,kind\\n12,n/a\\n23,b\\n", lazy = FALSE)
   later <- run("balance,kind\\n12,n/a\\n23,b\\n", eager)
   overview <- pl_text(pl_pages(later)$overview)
   expect_match(overview, "could not be looked for", fixed = TRUE)
   expect_false(grepl("no longer appear", overview, fixed = TRUE))
+  # A table that was compared in full is among the ones that are the same.
+  again <- run("balance,kind\\n12,n/a\\n23,b\\n", eager, lazy = FALSE)
+  expect_match(pl_text(pl_pages(again)$overview), paste("1", same), fixed = TRUE)
 })
 
 test_that("columns arrow has not converted yet are left as they are", {
@@ -1257,7 +1261,7 @@ test_that("a step given a value that is not in memory is recorded as not fully c
   expect_false(grepl("no longer appear", overview, fixed = TRUE))
   expect_match(overview, "could not be looked for", fixed = TRUE)
   expect_false(grepl("Joins 1 join \u2713", overview, fixed = TRUE))
-  expect_match(overview, "Joins 1 join nothing flagged in what was examined", fixed = TRUE)
+  expect_match(overview, "Joins 1 join no findings in what was examined", fixed = TRUE)
   expect_false(grepl("no plain equality keys", overview, fixed = TRUE))
   expect_match(overview, "j table 1 1 none in what was examined", fixed = TRUE)
 
@@ -1320,7 +1324,7 @@ test_that("a table of which nothing could be read is not one that went away", {
                fixed = TRUE)
   expect_false(grepl("Joins 0 joins \u2713", overview, fixed = TRUE))
   printed <- capture.output(print(after), type = "message")
-  expect_false(any(grepl("^(v|\u2714) No flags raised", printed)))
+  expect_false(any(grepl("^(v|\u2714) No findings", printed)))
 
   # A table downstream of one that could not be followed is not given a
   # clean record upstream.

@@ -367,6 +367,21 @@ test_that("the audit prints and exports", {
   printed <- cli::cli_fmt(print(audit))
   expect_true(any(grepl("Pipeline audit", printed, fixed = TRUE)))
   expect_true(any(grepl("condition was NA", printed, fixed = TRUE)))
+  expect_true(any(grepl("^2 statements . 2 tables . 2 steps$", printed)))
+  expect_true(any(grepl("^Findings: 0 high . 1 medium . 1 info$", printed)))
+
+  # One of a kind is one, and nothing found is no finding.
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  file <- file.path(dir, "out.csv")
+  write <- sprintf("utils::write.csv(data.frame(k = c(1.5, 2)), '%s', row.names = FALSE)", file)
+  printed <- cli::cli_fmt(print(pl_run(write)))
+  expect_true(any(grepl("^1 statement . 0 tables . 1 step . 1 file written$", printed)))
+  printed <- cli::cli_fmt(print(pl_run(c(write, sprintf("d <- utils::read.csv('%s')", file)))))
+  expect_true(any(grepl(" 1 file read . 1 written$", printed)))
+  printed <- cli::cli_fmt(print(pl_run("d <- data.frame(k = c(1.5, 2))")))
+  expect_true(any(grepl("No findings.", printed, fixed = TRUE)))
+
   skip_if_not_installed("jsonlite")
   out <- tempfile(fileext = ".html")
   on.exit(unlink(out), add = TRUE)
@@ -510,6 +525,11 @@ test_that("a baseline run reveals what changed since", {
   expect_length(Filter(function(f) f$area == "drift", same$flags), 0L)
   expect_false(any(vapply(same$flags, function(f) isTRUE(f$new), logical(1L))))
   expect_error(pl_run("x <- 1", baseline = list()), "earlier pipeline audit")
+
+  # An audit without values has no categories to compare, which is said.
+  bare <- pl_run("raw <- data.frame(status = c('paid', 'refunded'))", baseline = first, values = FALSE)
+  expect_match(bare$drift$remarks[[1L]], "Categories are not compared", fixed = TRUE)
+  expect_match(same$drift$remarks[[1L]], "Categories are compared", fixed = TRUE)
 })
 
 test_that("local functions that mask verbs, splices and lazy bindings are left alone", {

@@ -214,13 +214,14 @@ print.pipeline_audit <- function(x, n = 12L, ...) {
   n_write <- sum(vapply(x$io, function(io) identical(io$type, "write"), logical(1L)))
 
   cli::cli_h1("Pipeline audit: {.val {x$name}}")
+  n_of <- function(n, what) paste0(.pl_n(n), " ", what, .pl_s(n))
   parts <- c(
-    if (length(x$scripts) > 1L) paste(length(x$scripts), "scripts"),
-    paste(length(x$statements), "statements"),
-    paste(length(tables), "tables"),
-    paste(length(visible), "steps"),
-    if (n_read) paste(n_read, "files read"),
-    if (n_write) paste(n_write, "written")
+    if (length(x$scripts) > 1L) n_of(length(x$scripts), "script"),
+    n_of(length(x$statements), "statement"),
+    n_of(length(tables), "table"),
+    n_of(length(visible), "step"),
+    if (n_read) paste(n_of(n_read, "file"), "read"),
+    if (n_write) paste(if (n_read) .pl_n(n_write) else n_of(n_write, "file"), "written")
   )
   cli::cli_text(paste(parts, collapse = " \u00b7 "))
   ran <- .pl_fmt_secs(x$duration)
@@ -242,15 +243,15 @@ print.pipeline_audit <- function(x, n = 12L, ...) {
   n_left <- length(x$unchecked)
   cli::cli_text("")
   if (!length(flags) && n_left) {
-    cli::cli_alert_info("No flags raised in what was examined.")
+    cli::cli_alert_info("No findings in what was examined.")
   } else if (!length(flags)) {
-    cli::cli_alert_success("No flags raised.")
+    cli::cli_alert_success("No findings.")
   } else {
     sev <- vapply(flags, `[[`, character(1L), "severity")
     counts <- c(high = sum(sev == "high"), medium = sum(sev == "medium"),
                 info = sum(sev == "info"))
     cli::cli_text(
-      "{.strong Flags:} {.red {counts[['high']]} high} \u00b7 ",
+      "{.strong Findings:} {.red {counts[['high']]} high} \u00b7 ",
       "{.yellow {counts[['medium']]} medium} \u00b7 {counts[['info']]} info"
     )
     shown <- utils::head(flags, n)

@@ -3501,6 +3501,8 @@ test_that("a file is read again only as far as it was read the first time", {
   expect_equal(long("whole"), 1L)
   shown <- Filter(function(f) !identical(f$table, "whole"), audit$flags)
   expect_false(any(grepl("1234567890", unlist(shown), fixed = TRUE)))
+  # readr has its own name for the argument that sets the types.
+  expect_match(pl_flag(audit, "types_guessed")$detail, " Set `col_types` so", fixed = TRUE)
 })
 
 test_that("column types given to read.csv() are types that were declared", {

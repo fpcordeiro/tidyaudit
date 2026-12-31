@@ -1668,9 +1668,9 @@ test_that("a column whose type changed is not given as the same in what was not 
   expect_identical(vapply(table$unchecked, `[[`, character(1L), "column"), "balance")
   expect_length(table$missing, 0L)
   overview <- pl_text(pl_pages(after)$overview)
-  expect_match(overview, "balance integer \u2192 numeric", fixed = TRUE)
-  expect_match(overview, "not compared: balance", fixed = TRUE)
-  expect_false(grepl("numeric no change found", overview, fixed = TRUE))
+  # The categories and the missing values, of which nothing else is said.
+  expect_match(overview, "balance integer \u2192 numeric( not compared: balance [(][^)]+[)]){2}")
+  expect_false(grepl("none compared|no change found", overview))
 })
 
 test_that("the page does not say of categories that were not compared that they are the same", {

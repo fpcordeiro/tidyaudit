@@ -33,8 +33,9 @@ is replaced only if it is empty or an earlier report.}
 \item{values}{If \code{FALSE}, record no value from the data: no cells,
 minimums, maximums, means, totals, quartiles, categories, examples or
 texts of messages. Names, types, counts and shares remain, and checks that
-need more are skipped. Column names and file paths are always recorded,
-and a \code{baseline} made with values can bring values in.}
+need more are skipped. Column names are always recorded, including those
+that \code{pivot_wider()} makes out of values, and so are file paths. A
+\code{baseline} made with values can bring values in.}
 
 \item{keys}{Named list of the columns that should identify the rows of a
 table, such as \code{list(orders = "order_id", lines = c("order_id", "line"))}.
@@ -48,9 +49,10 @@ saved one, to compare this run with.}
 join and each filter, and one for any other step with a finding of high or
 medium severity. By default, \code{TRUE} at the console and \code{FALSE} in a script.}
 
-\item{...}{Limits that rarely need changing: \code{sample_above} (tables with
-more rows are summarized from a sample; 200,000 by default),
-\code{max_stmt_nodes} (steps recorded for one statement; 150 by default) and
+\item{...}{Limits that rarely need changing: \code{sample_above} (above this
+many rows, quartiles, distinct values and the checks of text use a sample;
+200,000 by default), \code{max_stmt_nodes} (steps recorded for one statement;
+150 by default) and
 \code{max_levels} (categories are compared in columns with up to this many
 different values; 30 by default).}
 }
@@ -72,7 +74,8 @@ file or the \code{Rscript} session. At the console, call it to finish. With
 A script that stops with an error, or quits with a status other than 0,
 leaves an audit marked as failed. To see such errors under \code{Rscript},
 \code{audit_on()} registers a handler for the session (see
-\code{\link[=globalCallingHandlers]{globalCallingHandlers()}}), which \code{audit_off()} removes.
+\code{\link[=globalCallingHandlers]{globalCallingHandlers()}}). \code{audit_off()} removes it when it is a statement
+of its own. Otherwise, as in \code{try(audit_off())}, it stays and does nothing.
 }
 \examples{
 script <- tempfile(fileext = ".R")

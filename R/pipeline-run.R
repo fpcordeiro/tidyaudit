@@ -34,19 +34,21 @@
 #' @section Columns that are not in memory:
 #' `vroom::vroom()`, `readr::read_csv(lazy = TRUE)` and arrow can return
 #' columns that are only read when they are used. The audit leaves them alone:
-#' it records their type and lists the checks it could not make. To have
-#' everything examined, read the data into memory: `altrep = FALSE` in vroom,
+#' it records their type and lists the checks it could not make. To have them
+#' examined, read the data into memory: `altrep = FALSE` in vroom,
 #' `lazy = FALSE` in readr (the default), `options(arrow.use_altrep = FALSE)`
-#' for arrow.
+#' for arrow. The file names that `id` adds in readr and vroom are not
+#' examined even then.
 #'
 #' @section Comparing with an earlier run:
 #' Save an audit with [saveRDS()] and pass it as `baseline` the next time.
 #' Tables are compared by name: columns, types, row counts, missing values
-#' (changes of 5 percentage points or more) and categories (in columns with up
-#' to 30 different values). Findings are compared step by step and marked as
-#' new, as not checked before, or as no longer there. If one of the two runs
-#' stopped early, something listed as new, gone or changed may only be
-#' something it did not get to.
+#' (changes of 5 percentage points or more) and the categories of text and
+#' factor columns (up to 30 different values). Findings are compared step by
+#' step and marked as new, as not checked before, or as no longer there. If an
+#' error kept one of the two runs from getting through all of its code,
+#' something listed as new, gone or changed may only be something it did not
+#' get to.
 #'
 #' @param scripts Paths of the `.R` scripts, in the order to run them. Or a
 #'   block of code, `audit_pipeline({ ... })`, which runs in the calling
@@ -66,8 +68,9 @@
 #' @param values If `FALSE`, record no value from the data: no cells,
 #'   minimums, maximums, means, totals, quartiles, categories, examples or
 #'   texts of messages. Names, types, counts and shares remain, and checks that
-#'   need more are skipped. Column names and file paths are always recorded,
-#'   and a `baseline` made with values can bring values in.
+#'   need more are skipped. Column names are always recorded, including those
+#'   that `pivot_wider()` makes out of values, and so are file paths. A
+#'   `baseline` made with values can bring values in.
 #' @param keys Named list of the columns that should identify the rows of a
 #'   table, such as `list(orders = "order_id", lines = c("order_id", "line"))`.
 #'   The key is checked for repeated and missing values each time a table of
@@ -77,9 +80,10 @@
 #' @param messages If `TRUE`, report while the code runs: one line for each
 #'   join and each filter, and one for any other step with a finding of high or
 #'   medium severity.
-#' @param ... Limits that rarely need changing: `sample_above` (tables with
-#'   more rows are summarized from a sample; 200,000 by default),
-#'   `max_stmt_nodes` (steps recorded for one statement; 150 by default) and
+#' @param ... Limits that rarely need changing: `sample_above` (above this
+#'   many rows, quartiles, distinct values and the checks of text use a sample;
+#'   200,000 by default), `max_stmt_nodes` (steps recorded for one statement;
+#'   150 by default) and
 #'   `max_levels` (categories are compared in columns with up to this many
 #'   different values; 30 by default).
 #'
@@ -202,7 +206,8 @@ audit_pipeline <- function(scripts, name = NULL, report = NULL,
 #' A script that stops with an error, or quits with a status other than 0,
 #' leaves an audit marked as failed. To see such errors under `Rscript`,
 #' `audit_on()` registers a handler for the session (see
-#' [globalCallingHandlers()]), which `audit_off()` removes.
+#' [globalCallingHandlers()]). `audit_off()` removes it when it is a statement
+#' of its own. Otherwise, as in `try(audit_off())`, it stays and does nothing.
 #'
 #' @inheritParams audit_pipeline
 #' @param messages If `TRUE`, report while the code runs: one line for each

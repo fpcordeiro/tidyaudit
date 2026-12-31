@@ -133,17 +133,56 @@ test_that("steps that are meant to leave out rows are not rated as a loss", {
 
 test_that("a table that comes with a package goes by its name there", {
   audit <- pl_run(c(
-    "piped <- dplyr::storms |> dplyr::filter(year > 2000)",
+    "piped <- datasets::iris |> dplyr::filter(Sepal.Length > 4)",
     "given <- (dplyr::band_members)",
-    "part <- as.data.frame(dplyr::band_instruments$name)"
+    "both <- twice <- dplyr::band_instruments2",
+    "again <- made <- data.frame(id = 1:3)",
+    "part <- as.data.frame(dplyr::band_instruments$name)",
+    "first <- dplyr::band_instruments[1:2, ]"
   ))
   expect_length(audit$notes, 0L)
-  storms <- audit$nodes[[pl_named(audit, "piped")$parents]]
-  expect_identical(storms$op, "dplyr::storms")
-  expect_identical(storms$label, "dplyr::storms")
-  expect_match(pl_flag(audit, "duplicate_rows")$title, "`dplyr::storms \u2192 piped` has", fixed = TRUE)
-  expect_identical(pl_named(audit, "given")$op, "dplyr::band_members")
-  expect_identical(pl_named(audit, "part")$op, "as.data.frame")
+  iris <- audit$nodes[[pl_named(audit, "piped")$parents]]
+  expect_identical(iris$op, "datasets::iris")
+  expect_identical(iris$label, "datasets::iris")
+  expect_match(pl_flag(audit, "duplicate_rows")$title, "`datasets::iris \u2192 piped` has", fixed = TRUE)
+  op <- function(name) pl_named(audit, name)$op
+  expect_identical(op("given"), "dplyr::band_members")
+  expect_identical(op("both"), "dplyr::band_instruments2")
+  expect_identical(op("again"), "data.frame")
+  # These are made from such a table, and are not it.
+  expect_identical(op("part"), "as.data.frame")
+  expect_identical(op("first"), "source")
+  expect_identical(pl_named(audit, "first")$label, "dplyr::band_instruments[1:2, ]")
+})
+
+test_that("an edit that takes its values from a package is an edit", {
+  audit <- pl_run(c(
+    "d <- data.frame(id = 1:50)",
+    "d$state <- datasets::state.name",
+    "d[['area']] <- datasets::state.area"
+  ))
+  expect_length(audit$notes, 0L)
+  expect_identical(vapply(audit$nodes, `[[`, "", "label", USE.NAMES = FALSE),
+                   c("data.frame()", "d$state <- \u2026", "d[[\"area\"]] <- \u2026"))
+  expect_identical(vapply(audit$nodes, `[[`, "", "op", USE.NAMES = FALSE), c("data.frame", "assign", "assign"))
+})
+
+test_that("a table that comes with a package is made from no table of the script", {
+  audit <- pl_run(c(
+    "j <- dplyr::left_join(dplyr::band_members, dplyr::filter(dplyr::band_instruments, plays == 'guitar'), by = 'name')",
+    "d <- data.frame(id = 1:10)",
+    "d <- dplyr::band_members"
+  ))
+  expect_length(audit$notes, 0L)
+  of <- Filter(function(n) startsWith(n$op, "dplyr::"), audit$nodes)
+  expect_setequal(vapply(of, `[[`, "", "op"), c("dplyr::band_members", "dplyr::band_instruments"))
+  for (node in of) {
+    expect_length(node$parents, 0L)
+    expect_identical(node$class, "source")
+  }
+  # What is made from them is, as ever.
+  made_from <- vapply(pl_named(audit, "j")$parents, function(id) audit$nodes[[id]]$op, "", USE.NAMES = FALSE)
+  expect_identical(made_from, c("dplyr::band_members", "filter"))
 })
 
 test_that("rows dropped by NA conditions and failed conversions are flagged", {

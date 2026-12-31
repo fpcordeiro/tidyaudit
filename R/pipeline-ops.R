@@ -10,6 +10,9 @@
   # read, or something that is no data frame) has nothing to be set against.
   alone <- c("filter", "slice", "distinct", "drop_na", "mutate", "fill", "summarise")
   if (spec$class %in% alone && !length(inputs)) return(NULL)
+  # What follows looks columns up by name.
+  inputs <- Map(.pl_well_named, inputs, names(inputs))
+  value <- .pl_well_named(value, "the result")
   switch(
     spec$class,
     join      = .pl_diag_join(s, spec, node, inputs, value, frame, rec),
@@ -170,12 +173,15 @@
     return(diag)
   }
   if (!all(by$x %in% .pl_names(x)) || !all(by$y %in% .pl_names(y))) return(diag)
-  diag$by_x <- by$x
-  diag$by_y <- by$y
+  # Copies, for the reason given at .pl_col_names(): with `by = key(y)` this is
+  # the vector that setnames() changes.
+  diag$by_x <- by$x[seq_along(by$x)]
+  diag$by_y <- by$y[seq_along(by$y)]
   diag$implicit_by <- by$implicit
 
-  # Columns the join had to rename because both sides had them.
-  diag$suffixed <- setdiff(.pl_names(value), union(.pl_names(x), .pl_names(y)))
+  # Columns the join had to rename because both sides had them. One without a
+  # name, `NA` in the record, was renamed by nobody.
+  diag$suffixed <- setdiff(node$col_names, c(.pl_names(x), .pl_names(y), NA))
   diag$from_y <- setdiff(intersect(.pl_names(value), .pl_names(y)), .pl_names(x))
 
   # A key column that was not in memory when its table was recorded has a
@@ -694,7 +700,8 @@
   if (is.null(cols) || !all(cols %in% .pl_names(x)) || !all(cols %in% .pl_names(value))) {
     return(NULL)
   }
-  if (is.null(gone)) cols else gone
+  # A copy, for the reason given at .pl_col_names(): `.by = !!key(x)`, say.
+  if (is.null(gone)) cols[seq_along(cols)] else gone
 }
 
 .pl_diag_summarise <- function(s, spec, node, inputs, value, frame) {
@@ -787,11 +794,12 @@
     all_cols <- unique(unlist(lapply(known, `[[`, "names")))
     lacking <- vapply(all_cols, function(col) {
       sum(!vapply(known, function(k) col %in% k$names, logical(1L)))
-    }, integer(1L))
-    partial <- lacking[lacking > 0L]
+    }, integer(1L), USE.NAMES = FALSE)
+    # By position: nothing can be looked up by the name of a column without one.
+    partial <- which(lacking > 0L)
     if (length(partial)) {
-      diag$partial <- lapply(names(partial), function(col) {
-        list(column = col, missing_from = partial[[col]])
+      diag$partial <- lapply(partial, function(i) {
+        list(column = all_cols[[i]], missing_from = lacking[[i]])
       })
     }
   }

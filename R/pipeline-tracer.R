@@ -21,7 +21,8 @@
 
 .pl_new_session <- function(name, mode, env, opts) {
   s <- new.env(parent = emptyenv())
-  s$name       <- name
+  # A copy, for the reason given at .pl_col_names().
+  s$name       <- name[seq_along(name)]
   s$mode       <- mode
   s$env        <- env
   s$opts       <- opts
@@ -974,7 +975,7 @@
   ids <- rep(NA_character_, n)
   known <- vector("list", n)
   for (k in which(!unread & !lost)) {
-    known[[k]] <- list(nrow = .pl_nrow(slots[[k]]), names = .pl_names(slots[[k]]))
+    known[[k]] <- list(nrow = .pl_nrow(slots[[k]]), names = .pl_col_names(slots[[k]]))
     if (k <= limit) ids[[k]] <- .pl_resolve(s, slots[[k]], rec = rec)
   }
 
@@ -1066,11 +1067,12 @@
 
 # -- Identity -----------------------------------------------------------------
 
+# Where each column lives, under the name it has now.
 .pl_col_addr <- function(df) {
   n <- .pl_ncol(df)
   out <- character(n)
   for (j in seq_len(n)) out[[j]] <- rlang::obj_address(.subset2(df, j))
-  names(out) <- .pl_names(df)
+  names(out) <- .pl_col_names(df)
   out
 }
 
@@ -1505,6 +1507,7 @@
 # Does the declared key identify every row of this table?
 .pl_check_key <- function(value, keys) {
   out <- list(columns = keys)
+  value <- .pl_well_named(value)
   absent <- setdiff(keys, .pl_names(value))
   if (length(absent)) {
     out$absent <- absent
@@ -1568,7 +1571,7 @@
       .pl_unexamined(.pl_why_cols(left))
     } else {
       tryCatch(
-        node$nrow - nrow(dplyr::distinct(dplyr::ungroup(value))),
+        node$nrow - nrow(dplyr::distinct(dplyr::ungroup(.pl_well_named(value)))),
         error = function(e) NULL
       )
     }
@@ -1889,6 +1892,9 @@
   }
   # An empty name is how base writers are told to print.
   if (!nzchar(path)) return(other("<console>"))
+  # A copy, for the reason given at .pl_col_names(): a script may keep its paths
+  # in a data.table, and change them in place once it has read a file.
+  path <- path[seq_along(path)]
   if (grepl("^(https?|ftp|s3|gs)://", path, useBytes = TRUE)) {
     return(list(key = path, display = path, kind = "url"))
   }

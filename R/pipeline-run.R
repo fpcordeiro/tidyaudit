@@ -531,6 +531,11 @@ audit_last <- function() .pl$last
       "i" = "For example {.code list(orders = \"order_id\", lines = c(\"order_id\", \"line\"))}."
     ), call = call)
   }
+  # Copies, for the reason given at .pl_col_names(): what was declared with
+  # `list(orders = key(orders))` stays what it was when it was declared, and
+  # stays declared for the tables it was declared for.
+  keys <- lapply(keys, function(k) k[seq_along(k)])
+  names(keys) <- names(keys)[seq_along(keys)]
   keys
 }
 
@@ -694,6 +699,8 @@ audit_last <- function() .pl$last
 
 .pl_script_open <- function(s, path, n_stmts, file = path) {
   id <- paste0("p", length(s$scripts) + 1L)
+  # A copy, as in .pl_path_info().
+  path <- path[seq_along(path)]
   known <- is.character(file) && length(file) == 1L && !is.na(file) && file.exists(file)
   s$scripts[[id]] <- list(
     id = id, path = path, name = basename(path), n_stmts = n_stmts,
@@ -911,7 +918,8 @@ audit_last <- function() .pl$last
   }
   if (.pl_is_away(text)) return(.pl_unread_text)
   text <- .pl_valid_text(as.character(text))
-  if (length(text) == 1L && !is.na(text)) text else paste(text, collapse = "\n")
+  # A copy, as in .pl_path_info().
+  if (length(text) == 1L && !is.na(text)) text[1L] else paste(text, collapse = "\n")
 }
 
 .pl_withheld <- "(text withheld: the audit was run with values = FALSE)"
@@ -984,6 +992,9 @@ audit_last <- function() .pl$last
 # Kept until the failure turns out to have been handled.
 .pl_fault <- function(s, stmt = NULL, script = NULL, message = NULL) {
   if (!identical(.pl$session, s) || !is.null(s$fault)) return(invisible(NULL))
+  # A copy, as in .pl_path_info(): a script that handles the error can keep
+  # what it says.
+  message <- message[seq_along(message)]
   s$fault <- list(stmt = stmt, script = script, message = message)
   if (is.null(stmt) && !is.null(script) && !is.null(s$scripts[[script]])) {
     sc <- s$scripts[[script]]

@@ -50,8 +50,9 @@ objects being there, for example to call \code{parallel::clusterExport()}.}
 \item{values}{If \code{FALSE}, record no value from the data: no cells,
 minimums, maximums, means, totals, quartiles, categories, examples or
 texts of messages. Names, types, counts and shares remain, and checks that
-need more are skipped. Column names and file paths are always recorded,
-and a \code{baseline} made with values can bring values in.}
+need more are skipped. Column names are always recorded, including those
+that \code{pivot_wider()} makes out of values, and so are file paths. A
+\code{baseline} made with values can bring values in.}
 
 \item{keys}{Named list of the columns that should identify the rows of a
 table, such as \code{list(orders = "order_id", lines = c("order_id", "line"))}.
@@ -65,9 +66,10 @@ saved one, to compare this run with.}
 join and each filter, and one for any other step with a finding of high or
 medium severity.}
 
-\item{...}{Limits that rarely need changing: \code{sample_above} (tables with
-more rows are summarized from a sample; 200,000 by default),
-\code{max_stmt_nodes} (steps recorded for one statement; 150 by default) and
+\item{...}{Limits that rarely need changing: \code{sample_above} (above this
+many rows, quartiles, distinct values and the checks of text use a sample;
+200,000 by default), \code{max_stmt_nodes} (steps recorded for one statement;
+150 by default) and
 \code{max_levels} (categories are compared in columns with up to this many
 different values; 30 by default).}
 
@@ -111,21 +113,23 @@ Several scripts run one after another in the same environment.
 
 \code{vroom::vroom()}, \code{readr::read_csv(lazy = TRUE)} and arrow can return
 columns that are only read when they are used. The audit leaves them alone:
-it records their type and lists the checks it could not make. To have
-everything examined, read the data into memory: \code{altrep = FALSE} in vroom,
+it records their type and lists the checks it could not make. To have them
+examined, read the data into memory: \code{altrep = FALSE} in vroom,
 \code{lazy = FALSE} in readr (the default), \code{options(arrow.use_altrep = FALSE)}
-for arrow.
+for arrow. The file names that \code{id} adds in readr and vroom are not
+examined even then.
 }
 
 \section{Comparing with an earlier run}{
 
 Save an audit with \code{\link[=saveRDS]{saveRDS()}} and pass it as \code{baseline} the next time.
 Tables are compared by name: columns, types, row counts, missing values
-(changes of 5 percentage points or more) and categories (in columns with up
-to 30 different values). Findings are compared step by step and marked as
-new, as not checked before, or as no longer there. If one of the two runs
-stopped early, something listed as new, gone or changed may only be
-something it did not get to.
+(changes of 5 percentage points or more) and the categories of text and
+factor columns (up to 30 different values). Findings are compared step by
+step and marked as new, as not checked before, or as no longer there. If an
+error kept one of the two runs from getting through all of its code,
+something listed as new, gone or changed may only be something it did not
+get to.
 }
 
 \examples{

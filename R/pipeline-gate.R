@@ -260,6 +260,37 @@
   as.character(setdiff(.pl_names(attr(df, "groups", exact = TRUE)), ".rows"))
 }
 
+# What the columns of a table are called now, one name for each of them: what
+# the record of a table keeps.
+#
+# It is a copy. data.table changes names in place (`:=`, setnames(),
+# setcolorder()), so the vector .pl_names() returns goes on changing with the
+# table, and with it whatever was recorded of the steps before. `[` copies;
+# as.character() and unname() return the same vector.
+#
+# A table may have more or fewer names than columns itself. One that
+# dplyr::filter() made from a data.table shares its names, and is left with
+# the wrong number of them once a column is added to the data.table in place,
+# or removed from it. A column without a name gets NA.
+.pl_col_names <- function(df) .pl_names(df)[seq_len(.pl_ncol(df))]
+
+# The table `df` with one name for each column, for what looks columns up by
+# name. Nearly every table has that and is returned as it is. In one that has
+# more names than columns (.pl_col_names()), looking up a name that no column
+# goes with can crash R; in one that has fewer, dplyr stops at the column that
+# has none. Such a column is called after its place, and after the table it is
+# in, so that it is never taken for a column of another one.
+.pl_well_named <- function(df, table = "the table") {
+  nms <- as.character(.pl_names(df))
+  n <- .pl_ncol(df)
+  if (length(nms) == n && !anyNA(nms)) return(df)
+  nms <- nms[seq_len(n)]
+  lacking <- which(is.na(nms))
+  nms[lacking] <- sprintf("(column %d of %s)", lacking, table)
+  attr(df, "names") <- nms
+  df
+}
+
 # The table `df` as code that does not ask the gate may have it, which can
 # call any method there is for it: as it is when all of its columns are in
 # memory. Otherwise it is the columns that are, in the class that dplyr gave

@@ -462,7 +462,8 @@
     }
   }
 
-  common <- intersect(a_names, b_names)
+  # A column without a name is not known again by it.
+  common <- setdiff(intersect(a_names, b_names), NA)
   ia <- match(common, a_names)
   ib <- match(common, b_names)
   types <- list()

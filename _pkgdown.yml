@@ -19,8 +19,8 @@ reference:
       - audit_record
       - audit_start
 
-  - title: "Pipeline Audit (experimental)"
-    desc: "Audit unmodified scripts: pipeline graph, statistics at every step, red flags"
+  - title: "Pipeline Audit"
+    desc: "Audit scripts without changing them"
     contents:
       - audit_pipeline
       - audit_on

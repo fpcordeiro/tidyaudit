@@ -1,8 +1,8 @@
 # Pipeline audit: intercepting verbs without changing user code.
 #
-# PROTOTYPE. Auditing must not require edits to a script, so tracked functions
-# (dplyr/tidyr verbs, readers, writers) are intercepted by *masking*, the same
-# mechanism R uses when one attached package masks another:
+# Auditing must not require edits to a script, so tracked functions
+# (dplyr/tidyr verbs, readers, writers) are intercepted by *masking*, the
+# same mechanism R uses when one attached package masks another:
 #
 # * An environment is attached at the top of the search path. It holds one
 #   active binding per tracked function name, replacements for `::` and

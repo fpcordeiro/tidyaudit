@@ -1,9 +1,9 @@
 # Pipeline audit: what changed since an earlier run.
 #
-# PROTOTYPE. A refreshed input is the most common source of surprises, and the
-# hardest to see from inside one run. Given the audit of an earlier run, each
-# named table is compared with the table of the same name there: its schema,
-# its size, its categories and its missing values.
+# A refreshed input is the most common source of surprises, and the hardest
+# to see from inside one run. Given the audit of an earlier run, each named
+# table is compared with the table of the same name there: its schema, its
+# size, its categories and its missing values.
 #
 # Tables are matched by name at two points, when the name is first bound and
 # when it is last bound, so adding a verb in the middle of a script does not

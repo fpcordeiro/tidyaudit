@@ -1,8 +1,8 @@
 # Pipeline audit: operation diagnostics.
 #
-# PROTOTYPE. Computed at the exit of a tracked call, while its inputs and its
-# result are both still available. Everything here is evidence, not judgement:
-# counts, rates and examples are stored on the node, and the rules in
+# Computed at the exit of a tracked call, while its inputs and its result are
+# both still available. Everything here is evidence, not judgement: counts,
+# rates and examples are stored on the node, and the rules in
 # pipeline-flags.R decide later what deserves a flag.
 
 .pl_diagnose <- function(s, spec, node, inputs, value, frame, rec, orig) {

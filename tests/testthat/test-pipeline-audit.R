@@ -1,4 +1,4 @@
-# Pipeline audit (prototype): tracing unmodified scripts.
+# Pipeline audit: tracing unmodified scripts.
 
 test_that("pipes, nested calls and namespaced verbs become a lineage graph", {
   audit <- pl_run(c(

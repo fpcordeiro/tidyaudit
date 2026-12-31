@@ -279,6 +279,50 @@ test_that("files link scripts, and overwriting an input is flagged", {
   expect_true("leading_zeros" %in% codes)
 })
 
+test_that("a file is written from the table that its writer was given", {
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  # All of these convert columns in a copy of their own before they write.
+  writers <- c(
+    "write.csv(%s, 'x.csv')", "utils::write.table(%s, 'x.txt')",
+    if (requireNamespace("readr", quietly = TRUE)) {
+      c("readr::write_delim(%s, 'x.txt')", "readr::write_excel_csv(%s, 'x.csv')")
+    },
+    if (requireNamespace("vroom", quietly = TRUE)) "vroom::vroom_write(%s, 'x.tsv')"
+  )
+  # What is written, and the step that made it.
+  given <- c("d" = "data.frame", "l$d" = "data.frame", "l[[k]]" = "data.frame",
+             "dplyr::filter(d, id > 1)" = "filter", "(d |> dplyr::filter(id > 1))" = "filter")
+  for (writer in writers) {
+    for (table in names(given)) {
+      code <- sprintf(writer, table)
+      audit <- pl_in_dir(dir, pl_run(c(
+        "d <- data.frame(id = 1:3, day = as.Date('2026-01-01') + 0:2, kind = factor(c('a', 'b', 'a')))",
+        "l <- list(d = d)",
+        "k <- 1",
+        code
+      )))
+      expect_length(audit$notes, 0L)
+      expect_identical(vapply(audit$nodes, `[[`, "", "op", USE.NAMES = FALSE),
+                       unique(c("data.frame", given[[table]])), label = code)
+      expect_length(audit$io, 1L)
+      expect_identical(audit$nodes[[audit$io[[1L]]$node]]$op, given[[table]], label = code)
+      expect_false("untracked" %in% vapply(audit$coverage, `[[`, "", "kind"), label = code)
+    }
+  }
+  # Through a function of the script's own, and one that changes the table first.
+  audit <- pl_in_dir(dir, pl_run(c(
+    "keep <- function(tbl, file) write.csv(tbl, file)",
+    "d <- data.frame(id = 1:3, v = c(1.5, 2, 4))",
+    "keep(d, 'whole.csv')",
+    "write.csv(d[d$id > 1, ], 'part.csv')"
+  )))
+  from <- lapply(audit$io, function(io) audit$nodes[[io$node]])
+  expect_identical(from[[1L]]$id, pl_named(audit, "d")$id)
+  expect_identical(from[[2L]]$class, "untracked")
+  expect_identical(from[[2L]]$parents, pl_named(audit, "d")$id)
+})
+
 test_that("a failing script still yields an audit and the error surfaces", {
   path <- pl_script(c(
     "a <- data.frame(x = 1:3)",

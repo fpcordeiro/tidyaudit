@@ -1956,22 +1956,48 @@
 # The table a writer was given: the node that stands for it and its size, or
 # NULL when it was given something else.
 #
-# Usually the writer's frame still holds it. Some writers turn their input
-# into something of their own as they go (arrow makes a Table of it), and then
-# it is found the way it was passed: in the variable the call names, or, when
-# the call wraps a tracked verb, in the result that verb has just left waiting.
+# The writer's frame may still hold it. Many writers turn their input into
+# something of their own as they go (write.table() makes text of its dates, in
+# a copy, and arrow a Table of the whole), and then it is found the way it was
+# passed: in the variable the call names, or, when the call wraps a tracked
+# verb, in the result that verb has just left waiting.
 .pl_written <- function(s, rec, spec, frame, orig) {
   expr <- .pl_arg_expr(rec, orig, spec$data)
   value <- .pl_frame_get(frame, spec$data, raw = TRUE)
-  if (!.pl_is_df(value) && is.symbol(expr) && is.environment(rec$caller)) {
-    value <- .pl_safe_value(expr, rec$caller, raw = TRUE)
+  met <- .pl_is_df(value) && .pl_attributes_in_memory(value) &&
+    !is.null(.pl_find(s, .pl_fp(value, deep = FALSE)))
+  if (!met) {
+    given <- .pl_passed(expr, rec$caller)
+    if (.pl_is_df(given)) {
+      value <- given
+    } else {
+      made <- .pl_just_made(s, rec, expr)
+      if (!is.null(made)) return(made)
+    }
   }
-  if (.pl_any_table(value)) {
-    # A table of which nothing can be read is not followed into the file.
-    if (!.pl_followable(s, value, paste0("what ", spec$fn, "() wrote"))) return(NULL)
-    id <- .pl_resolve(s, value, rec = rec, hint = expr)
-    return(list(id = id, nrow = .pl_nrow(value), ncol = .pl_ncol(value)))
-  }
+  if (!.pl_any_table(value)) return(NULL)
+  # A table of which nothing can be read is not followed into the file.
+  if (!.pl_followable(s, value, paste0("what ", spec$fn, "() wrote"))) return(NULL)
+  id <- .pl_resolve(s, value, rec = rec, hint = expr)
+  list(id = id, nrow = .pl_nrow(value), ncol = .pl_ncol(value))
+}
+
+# What an argument was given as a variable, or as an element of a plain list
+# (`l$orders`, `l[[i]]`). Anything else is the `tidyaudit_missing` marker.
+.pl_passed <- function(expr, env) {
+  if (is.symbol(expr)) return(.pl_safe_value(expr, env, raw = TRUE))
+  if (!rlang::is_call(expr, c("$", "[["), n = 2L) || !is.symbol(expr[[2L]])) return(.pl_missing)
+  holder <- .pl_safe_value(expr[[2L]], env, raw = TRUE)
+  at <- expr[[3L]]
+  if (is.symbol(at)) at <- if (rlang::is_call(expr, "$")) as.character(at) else .pl_safe_value(at, env)
+  if (!is.list(holder) || is.object(holder) || !.pl_attributes_in_memory(holder) ||
+      !(is.character(at) || is.numeric(at)) || length(at) != 1L) return(.pl_missing)
+  tryCatch(.subset2(holder, at), error = function(e) .pl_missing)
+}
+
+# The result of the tracked verb that is the argument `expr` of a call, when it
+# has not gone anywhere else, as .pl_written() returns it. NULL if there is none.
+.pl_just_made <- function(s, rec, expr) {
   waiting <- .pl_dangling(s, rec$seq0)
   if (length(waiting) != 1L) return(NULL)
   # The call has to be the verb's own, at the end of a pipe or in parentheses

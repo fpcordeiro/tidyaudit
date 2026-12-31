@@ -212,8 +212,8 @@
   d <- node$diag
   if (is.null(d) || is.null(d$n_x) || is.null(d$n_out)) return(NULL)
   type <- d$type
-  if (identical(type, "cross_join")) {
-    return(sprintf("cross_join: %s x %s = %s rows.", .pl_n(d$n_x), .pl_n(d$n_y),
+  if (.pl_crosses(d)) {
+    return(sprintf("%s: %s x %s = %s rows.", type, .pl_n(d$n_x), .pl_n(d$n_y),
                    .pl_n(d$n_out)))
   }
   left  <- .pl_say_table(s, node$parents[1L], "the left table")

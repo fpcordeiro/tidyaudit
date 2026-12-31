@@ -691,6 +691,7 @@ test_that("every kind of join and filter gets one line that fits what happened",
     "anti <- dplyr::anti_join(x, y, by = 'k')",
     "clear <- dplyr::anti_join(x, x, by = 'k')",
     "cross <- dplyr::cross_join(x, y)",
+    "every <- merge(x, y, by = NULL)",
     "none <- dplyr::filter(x, v > 10)",
     "apart <- dplyr::inner_join(x, data.frame(k = 7:8, z = 1:2), by = 'k')"
   ))
@@ -701,6 +702,7 @@ test_that("every kind of join and filter gets one line that fits what happened",
   expect_true(has("semi_join: kept 2 of 4 rows, those with a match in `y`."))
   expect_true(has("anti_join: kept 2 of 4 rows, those without a match in `y`."))
   expect_true(has("cross_join: 4 x 4 = 16 rows."))
+  expect_true(has("merge: 4 x 4 = 16 rows."))
   expect_true(has("filter: dropped all 4 rows."))
   expect_true(has("inner_join: 4 rows in, 0 out. No key matched."))
 
@@ -1737,6 +1739,56 @@ test_that("merge() is labelled by the rows it keeps", {
   expect_equal(type("b"), "merge (left)")
   expect_equal(pl_named(audit, "l")$diag$n_only_x, 1L)
   expect_true("join_unmatched" %in% pl_codes(audit))
+})
+
+test_that("merge() has the keys it was given, by name or by place", {
+  keys <- list(
+    "merge(x, z, by = 'id')" = "id", "merge(x, z, 'id')" = "id", "merge(x, z, , 'id', 'id')" = "id",
+    "merge(y = z, x = x, 'id', all = TRUE)" = "id", "merge(x, z)" = c("id", "v")
+  )
+  for (join in names(keys)) {
+    audit <- pl_run(c(
+      "x <- data.frame(id = 1:3, v = c(1, 2, 4))",
+      "z <- data.frame(id = 1:3, v = c(1, 2, 5))",
+      paste("j <-", join)
+    ))
+    expect_length(audit$notes, 0L)
+    expect_identical(pl_named(audit, "j")$diag$by_x, keys[[join]], label = join)
+    expect_identical(pl_named(audit, "j")$diag$by_y, keys[[join]], label = join)
+    guessed <- join == "merge(x, z)"
+    expect_identical("join_implicit_by" %in% pl_codes(audit), guessed, label = join)
+    expect_identical("join_suffix" %in% pl_codes(audit), !guessed, label = join)
+    expect_false("join_row_growth" %in% pl_codes(audit), label = join)
+  }
+})
+
+test_that("a join without keys is one of every row with every row", {
+  run <- function(join) {
+    pl_run(c(
+      "x <- data.frame(id = 1:3, v = c(1, 2, 4))",
+      "z <- data.frame(id = 1:2, v = c(1, 5))",
+      "o <- data.frame(k = 7:8)",
+      "none <- character()",
+      paste("j <-", join)
+    ))
+  }
+  joins <- c(
+    "merge(x, z, by = NULL)" = "merge", "merge(x, z, NULL, all = TRUE)" = "merge", "merge(x, o)" = "merge",
+    "dplyr::left_join(x, z, by = none)" = "left_join", "dplyr::cross_join(x, z)" = "cross_join"
+  )
+  for (join in names(joins)) {
+    audit <- run(join)
+    expect_length(audit$notes, 0L)
+    # dplyr has a warning of its own for this way to ask for it.
+    expect_identical(setdiff(pl_codes(audit), "warning"), "join_cartesian", label = join)
+    expect_identical(pl_flag(audit, "join_cartesian")$title,
+                     paste(joins[[join]], "paired every row with every row: 3 x 2 = 6 rows"), label = join)
+    expect_false("join" %in% vapply(audit$coverage, `[[`, "", "kind"), label = join)
+  }
+  # One that only picks rows, or puts them in a column, pairs none.
+  for (join in c("dplyr::semi_join(x, z, by = none)", "dplyr::nest_join(x, z, by = none)")) {
+    expect_false("join_cartesian" %in% pl_codes(run(join)), label = join)
+  }
 })
 
 test_that("a summary column that reuses an input name is a result, not a group", {

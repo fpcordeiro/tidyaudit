@@ -137,8 +137,9 @@ pl_engine <- function() {
 # overview, the list of tables, and for each of `nodes` what is shown when that
 # step, and the table it belongs to, is selected. The page is given the little of a
 # browser it asks for, and its script is run as it is, with one line added
-# that hands out the function that selects.
-pl_pages <- function(audit, nodes = character()) {
+# that hands out some of its functions and sizes. `js` is an expression that
+# gets them as `page` and can use what is in pipeline-graph.js.
+pl_pages <- function(audit, nodes = character(), js = NULL) {
   report <- tempfile(fileext = ".html")
   file <- tempfile(fileext = ".js")
   drawn <- tempfile(fileext = ".json")
@@ -154,7 +155,11 @@ pl_pages <- function(audit, nodes = character()) {
   code <- cut("<script>\n", "</script>\n</body>")
   end <- "init();\n})();"
   if (!grepl(end, code, fixed = TRUE)) stop("the report's script does not end as expected")
-  code <- sub(end, "init();\n__api = { select: select, G: G };\n})();", code, fixed = TRUE)
+  code <- sub(end, paste0(
+    "init();\n__api = { select: select, G: G, layout: layout, linePath: linePath, boxPlain: boxPlain, ",
+    "use: function (graph) { G = graph; }, ",
+    "BOXW: BOXW, HEAD: HEAD, ROW: ROW, FILEH: FILEH, COLGAP: COLGAP };\n})();"
+  ), code, fixed = TRUE)
   driver <- c(
     "var __els = {}, __api = null;",
     paste0(
@@ -184,6 +189,10 @@ pl_pages <- function(audit, nodes = character()) {
     "  __api.select('node', id, false); __out.steps[id] = __el('a-body').innerHTML;",
     "  __api.select('box', __api.G.boxOf[id], false); __out.boxes[id] = __el('a-body').innerHTML;",
     "});",
+    if (!is.null(js)) {
+      c(readLines(test_path("pipeline-graph.js"), warn = FALSE),
+        paste0("__out.js = (function (page) { return ", js, "; })(__api);"))
+    },
     # Written out in ASCII, whatever the console of the machine makes of the rest.
     paste0("var __text = JSON.stringify(__out).replace(/[\\u0080-\\uffff]/g, function (c) { ",
            "return '\\\\u' + ('0000' + c.charCodeAt(0).toString(16)).slice(-4); });"),

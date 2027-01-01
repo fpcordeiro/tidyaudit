@@ -338,7 +338,7 @@ function nodeTitle(n) { return n.name ? n.name + (n.version > 1 ? ' v' + n.versi
 function worst(list) { return list.some(function (f) { return f.severity === 'high'; }) ? 'high' : list.some(function (f) { return f.severity === 'medium'; }) ? 'medium' : list.length ? 'info' : null; }
 
 /* ---------- graph model: tables as boxes, verbs as rows ---------- */
-var BOXW = 268, HEAD = 46, ROW = 24, FILEH = 46, COLGAP = 84, ROWGAP = 22;
+var BOXW = 268, HEAD = 46, ROW = 24, FILEH = 46, COLGAP = 84, ROWGAP = 22, LANEGAP = 16;
 var G = buildGraph();
 
 function buildGraph() {
@@ -355,7 +355,8 @@ function buildGraph() {
     if (c.parents[0] !== n.id || c.roles[0] === 'ref') return false;
     return !n.name || n.name === c.name;
   }
-  var boxes = [], boxOf = {}, byId = {};
+  var boxes = [], boxOf = {}, byId = {}, at = {};
+  vis.forEach(function (n, k) { at[n.id] = k; });
   vis.forEach(function (n) {
     if (inner(n)) return;
     var steps = [n.id], cur = n;
@@ -366,7 +367,7 @@ function buildGraph() {
     }
     var fl = [];
     steps.forEach(function (id) { fl = fl.concat(flagsByNode[id] || []); });
-    var b = { id: 'b' + boxes.length, type: 'table', tail: n.id, steps: steps, script: n.script, flags: fl, w: BOXW, h: HEAD + steps.length * ROW };
+    var b = { id: 'b' + boxes.length, type: 'table', tail: n.id, steps: steps, since: at[steps[0]], script: n.script, flags: fl, w: BOXW, h: HEAD + steps.length * ROW };
     boxes.push(b); byId[b.id] = b;
     steps.forEach(function (id) { boxOf[id] = b.id; });
   });
@@ -378,7 +379,7 @@ function buildGraph() {
         var pb = boxOf[p];
         if (!pb) return;
         if (pb === b.id && k > 0 && b.steps[k - 1] === p) return;
-        edges.push({ from: pb, to: b.id, step: id, kind: n.roles[j] === 'ref' ? 'ref' : (j === 0 ? 'flow' : 'side') });
+        edges.push({ from: pb, out: p, to: b.id, step: id, kind: n.roles[j] === 'ref' ? 'ref' : (j === 0 ? 'flow' : 'side') });
       });
     });
   });
@@ -390,11 +391,11 @@ function buildGraph() {
     if (!nb || !F[e.file]) return;
     var c = cur[e.file];
     if (!c || (e.type === 'write' && c.read)) {
-      c = { box: { id: 'b' + boxes.length, type: 'file', file: e.file, w: BOXW - 40, h: FILEH, flags: [], rewritten: !!(c && c.read), bad: !!e.overwrote_input }, read: false };
+      c = { box: { id: 'b' + boxes.length, type: 'file', file: e.file, since: at[e.node] + (e.type === 'read' ? -0.5 : 0.5), w: BOXW - 40, h: FILEH, flags: [], rewritten: !!(c && c.read), bad: !!e.overwrote_input }, read: false };
       boxes.push(c.box); byId[c.box.id] = c.box; cur[e.file] = c;
     }
     if (e.type === 'read') { c.read = true; edges.push({ from: c.box.id, to: nb, step: e.node, kind: 'flow', io: e.op }); }
-    else { edges.push({ from: nb, to: c.box.id, step: null, kind: 'flow', io: e.op }); c.box.script = e.script; }
+    else { edges.push({ from: nb, out: e.node, to: c.box.id, step: null, kind: 'flow', io: e.op }); c.box.script = e.script; }
   });
   layout(boxes, edges, byId);
   return { boxes: boxes, edges: edges, boxOf: boxOf, byId: byId, kids: kids };
@@ -403,62 +404,147 @@ function buildGraph() {
 function layout(boxes, edges, byId) {
   // Every link orders the columns (a table sits to the right of whatever it
   // was built from or refers to), but only data flow pulls boxes into line.
-  var preds = {}, succs = {}, before = {};
-  boxes.forEach(function (b) { preds[b.id] = []; succs[b.id] = []; before[b.id] = []; });
+  var before = {}, after = {};
+  boxes.forEach(function (b) { before[b.id] = []; after[b.id] = []; b.left = []; b.right = []; b.y = 0; });
+  edges.forEach(function (e) { after[e.from].push(e.to); });
+  function reaches(from, to) {
+    var seen = {}, todo = [from];
+    while (todo.length) {
+      var id = todo.pop();
+      if (id === to) return true;
+      if (!seen[id]) { seen[id] = true; todo.push.apply(todo, after[id]); }
+    }
+    return false;
+  }
+  // A table that is saved, read back under another name and joined to itself
+  // makes a circle. In one, the link that goes back in time runs back, and it
+  // says nothing about the order.
   edges.forEach(function (e) {
-    if (e.from === e.to) return;
-    before[e.to].push(e.from);
-    if (e.kind !== 'ref') { preds[e.to].push(e.from); succs[e.from].push(e.to); }
+    var back = byId[e.from].since >= byId[e.to].since && reaches(e.to, e.from);
+    if (!back) before[e.to].push(e.from);
   });
-  var rank = {}, busy = {};
+  var rank = {};
   function rk(id) {
-    if (rank[id] != null) return rank[id];
-    if (busy[id]) return 0;
-    busy[id] = true;
-    var r = 0;
-    before[id].forEach(function (p) { r = Math.max(r, rk(p) + 1); });
-    busy[id] = false;
-    return (rank[id] = r);
+    if (rank[id] == null) {
+      rank[id] = 0;
+      rank[id] = before[id].reduce(function (r, p) { return Math.max(r, rk(p) + 1); }, 0);
+    }
+    return rank[id];
   }
   boxes.forEach(function (b) { rk(b.id); });
-  // Inputs sit next to their first consumer rather than all at the far left.
-  boxes.forEach(function (b) {
-    if (!before[b.id].length && succs[b.id].length) {
-      rank[b.id] = Math.min.apply(null, succs[b.id].map(function (s) { return rank[s]; })) - 1;
+  // An input sits next to its first consumer rather than at the far left, and
+  // so does a table made from inputs that nothing else uses.
+  var own = {};
+  function alone(id) {
+    if (own[id] == null) {
+      own[id] = false;
+      own[id] = before[id].every(function (p) { return after[p].every(function (s) { return s === id; }) && alone(p); });
+    }
+    return own[id];
+  }
+  boxes.slice().sort(function (a, b) { return rank[b.id] - rank[a.id]; }).forEach(function (b) {
+    if (after[b.id].length && alone(b.id)) {
+      rank[b.id] = Math.max(rank[b.id], Math.min.apply(null, after[b.id].map(function (s) { return rank[s]; })) - 1);
     }
   });
   var cols = [];
-  boxes.forEach(function (b) { var r = Math.max(0, rank[b.id]); b.rank = r; (cols[r] = cols[r] || []).push(b); });
+  boxes.forEach(function (b) { var r = b.rank = rank[b.id]; (cols[r] = cols[r] || []).push(b); });
   for (var i = 0; i < cols.length; i++) cols[i] = cols[i] || [];
-  // Start with every column stacked and centred on a common line.
-  cols.forEach(function (col, r) {
-    var total = col.reduce(function (a, b) { return a + b.h + ROWGAP; }, -ROWGAP), y = -total / 2;
-    col.forEach(function (b) { b.x = 30 + r * (BOXW + COLGAP); b.y = y; y += b.h + ROWGAP; });
+  function colX(r) { return 30 + r * (BOXW + COLGAP); }
+
+  // A link that has to pass a column gets a lane there: a place of its own
+  // among the boxes, so that no line ever runs under one. Links that leave a box
+  // at the same step share their lanes.
+  //
+  // `left` and `right` hold the links of a box or a lane to the column on each
+  // side. `to` is the box or lane at the other end, `y` how far down it the line
+  // ends, and `mid` how far down it is the point to line up with: the middle, for
+  // two boxes, and the end of the line for everything else. References do not
+  // pull two boxes into line.
+  var lanes = {};
+  function join(l, yl, r, yr, ref) {
+    var direct = !l.lane && !r.lane;
+    l.right.push({ to: r, y: yr, mid: direct ? r.h / 2 : yr, pulls: !ref || l.lane });
+    r.left.push({ to: l, y: yl, mid: direct ? l.h / 2 : yl, pulls: !ref || r.lane });
+  }
+  // A link that goes back turns around the box it leaves, and around the one it
+  // goes to: it has a lane in their columns too, close to them.
+  function around(l, box, y) {
+    [l.left, l.right].forEach(function (side) { side.push({ to: box, y: y, mid: y, pulls: true }); });
+  }
+  edges.forEach(function (e) {
+    var a = byId[e.from], b = byId[e.to], back = b.rank <= a.rank, step = back ? -1 : 1;
+    var out = outPt(a, e.out)[1] - a.y, into = inPt(b, e.step)[1] - b.y, last = a, y = out;
+    e.via = [];
+    for (var c = back ? a.rank : a.rank + 1; back ? c >= b.rank : c < b.rank; c += step) {
+      var key = [a.id, out, c].join(':'), l = lanes[key];
+      if (!l) {
+        l = lanes[key] = { lane: true, x: colX(c), y: 0, h: 0, rank: c, left: [], right: [] };
+        cols[c].push(l);
+        if (c === a.rank) around(l, a, out);
+        else if (back) join(l, 0, last, 0);
+        else join(last, y, l, 0, e.kind === 'ref');
+      }
+      e.via.push(l); last = l; y = 0;
+    }
+    if (back) around(last, b, into);
+    else join(last, y, b, into, e.kind === 'ref');
   });
-  function mid(id) { var b = byId[id]; return b.y + b.h / 2; }
-  // Put the boxes of one column as close as possible to where they want to
-  // be without overlapping: overlapping neighbours merge into a block that
-  // sits at the mean of its members' wishes.
+
+  function gap(p, q) { return p.lane && q.lane ? 12 : p.lane || q.lane ? LANEGAP : ROWGAP; }
+  // Put what is in one column as close as possible to where it wants to be
+  // without overlapping: overlapping neighbours merge into a block that sits
+  // at the mean of its members' wishes.
   function place(col) {
     var blocks = [];
     col.forEach(function (b) {
       blocks.push({ items: [b], top: b.want, h: b.h });
       while (blocks.length > 1) {
         var q = blocks[blocks.length - 1], p = blocks[blocks.length - 2];
-        if (p.top + p.h + ROWGAP <= q.top) break;
+        if (p.top + p.h + gap(p.items[p.items.length - 1], q.items[0]) <= q.top) break;
         blocks.pop();
         p.items = p.items.concat(q.items);
         var off = 0, sum = 0;
-        p.items.forEach(function (it) { sum += it.want - off; off += it.h + ROWGAP; });
+        p.items.forEach(function (it, k) {
+          if (k) off += gap(p.items[k - 1], it);
+          sum += it.want - off; off += it.h;
+        });
         p.top = sum / p.items.length;
-        p.h = off - ROWGAP;
+        p.h = off;
       }
     });
     blocks.forEach(function (bl) {
       var y = bl.top;
-      bl.items.forEach(function (it) { it.y = y; y += it.h + ROWGAP; });
+      bl.items.forEach(function (it, k) { if (k) y += gap(bl.items[k - 1], it); it.y = y; y += it.h; });
     });
   }
+  // Swap neighbours in a column for as long as fewer lines cross.
+  function untangle(col) {
+    function crossed(p, q) {
+      var n = 0;
+      ['left', 'right'].forEach(function (side) {
+        p[side].forEach(function (a) {
+          q[side].forEach(function (b) {
+            if (a.to.rank !== p.rank && b.to.rank !== p.rank) n += Math.sign(a.to.y + a.y - b.to.y - b.y);
+          });
+        });
+      });
+      return n > 0;
+    }
+    for (var again = true, k = 0; again && k < 4; k++) {
+      again = false;
+      for (var i = 1; i < col.length; i++) {
+        if (crossed(col[i - 1], col[i])) { col.splice(i - 1, 2, col[i], col[i - 1]); again = true; }
+      }
+    }
+  }
+  // Start with every column stacked and centred on a common line.
+  cols.forEach(function (col, r) {
+    var total = 0;
+    col.forEach(function (b, k) { b.x = colX(r); if (k) total += gap(col[k - 1], b); b.y = total; total += b.h; });
+    col.forEach(function (b) { b.y -= total / 2; });
+  });
+  function pulls(link) { return link.pulls; }
   for (var it = 0; it < 12; it++) {
     var fwd = it % 2 === 0;
     var order = cols.map(function (_, k) { return k; });
@@ -466,23 +552,47 @@ function layout(boxes, edges, byId) {
     order.forEach(function (r) {
       var col = cols[r];
       col.forEach(function (b) {
-        var nb = (fwd ? preds : succs)[b.id];
-        if (!nb.length) nb = (fwd ? succs : preds)[b.id];
-        b.want = nb.length ? nb.reduce(function (a, id) { return a + mid(id); }, 0) / nb.length - b.h / 2 : b.y;
+        var by = (fwd ? b.left : b.right).filter(pulls);
+        if (!by.length) by = (fwd ? b.right : b.left).filter(pulls);
+        b.want = by.length ? by.reduce(function (s, link) { return s + link.to.y + link.mid; }, 0) / by.length - b.h / 2 : b.y;
       });
-      col.sort(function (a, b) { return a.want - b.want; });
+      col.sort(function (a, b) { return a.want + a.h / 2 - b.want - b.h / 2; });
+      untangle(col);
       place(col);
     });
   }
-  var minY = Math.min.apply(null, boxes.map(function (b) { return b.y; }).concat([Infinity]));
-  boxes.forEach(function (b) { b.y = Math.round(b.y - minY + 30); });
+  var minY = Infinity;
+  cols.forEach(function (col) { col.forEach(function (b) { minY = Math.min(minY, b.y); }); });
+  cols.forEach(function (col) { col.forEach(function (b) { b.y = Math.round(b.y - minY + 30); }); });
 }
 
-function outPt(b) { return [b.x + b.w, b.type === 'file' ? b.y + b.h / 2 : b.y + HEAD + (b.steps.length - 0.5) * ROW]; }
+function outPt(b, step) {
+  if (b.type === 'file') return [b.x + b.w, b.y + b.h / 2];
+  return [b.x + b.w, b.y + HEAD + (b.steps.indexOf(step) + 0.5) * ROW];
+}
 function inPt(b, step) {
   if (b.type === 'file') return [b.x, b.y + b.h / 2];
   var k = Math.max(0, b.steps.indexOf(step));
   return [b.x, b.y + HEAD + (k + 0.5) * ROW];
+}
+// The line of a link: level along its lanes, and turning only between two
+// columns, where there are no boxes.
+function linePath(e) {
+  var a = G.byId[e.from], b = G.byId[e.to], back = b.rank <= a.rank;
+  var x = a.x + a.w, y = outPt(a, e.out)[1], dir = 1, d = 'M' + x + ' ' + y;
+  function level(to) { if (to !== x) d += ' H' + to; x = to; }
+  function turn(nx, ny, ndir) {
+    var k = nx === x ? 32 : Math.abs(nx - x) / 2;
+    d += ' C' + (x + dir * k) + ' ' + y + ',' + (nx - ndir * k) + ' ' + ny + ',' + nx + ' ' + ny;
+    x = nx; y = ny; dir = ndir;
+  }
+  level(a.x + BOXW);
+  e.via.forEach(function (l) {
+    turn(back ? l.x + BOXW : l.x, l.y, back ? -1 : 1);
+    level(back ? l.x : l.x + BOXW);
+  });
+  turn(b.x, inPt(b, e.step)[1], 1);
+  return d;
 }
 
 /* ---------- state ---------- */
@@ -541,24 +651,24 @@ function lineage(id) {
 function renderPipeline() {
   var W = 0, H = 0;
   G.boxes.forEach(function (b) { W = Math.max(W, b.x + b.w + 60); H = Math.max(H, b.y + b.h + 60); });
+  G.edges.forEach(function (e) { e.via.forEach(function (l) { H = Math.max(H, l.y + 30); }); });
   G.W = W; G.H = H;
   var showRef = $('show-ref').checked;
   var sel = state.sel, selBox = sel && sel.box ? sel.box : null;
   var tracing = selBox && $('trace').checked, lin = tracing ? lineage(selBox) : null;
   function related(id) { return !lin || id === selBox || lin.up[id] || lin.down[id]; }
-  var svg = '<svg width="' + W + '" height="' + H + '" xmlns="http://www.w3.org/2000/svg">';
+  // Links that are lit up are drawn last, on top of the ones they share a line with.
+  var links = '', lit = '';
   G.edges.forEach(function (e) {
     if (e.kind === 'ref' && !showRef) return;
-    var a = G.byId[e.from], b = G.byId[e.to];
-    var p1 = outPt(a), p2 = inPt(b, e.step);
-    var dx = Math.max(36, Math.abs(p2[0] - p1[0]) / 2);
     var path = lin && e.kind !== 'ref' && (((e.to === selBox || lin.up[e.to]) && lin.up[e.from]) || ((e.from === selBox || lin.down[e.from]) && lin.down[e.to]));
     var on = (lin ? path : selBox && (e.from === selBox || e.to === selBox)) ? ' on' : '';
-    svg += '<path class="edge ' + e.kind + on + '" d="M' + p1[0] + ' ' + p1[1] + ' C' + (p1[0] + dx) + ' ' + p1[1] + ',' + (p2[0] - dx) + ' ' + p2[1] + ',' + p2[0] + ' ' + p2[1] + '"/>';
-    if (e.kind !== 'ref') svg += '<circle class="edge-end' + on + '" cx="' + p2[0] + '" cy="' + p2[1] + '" r="3"/>';
+    var end = inPt(G.byId[e.to], e.step);
+    var drawn = '<path class="edge ' + e.kind + on + '" d="' + linePath(e) + '"/>' +
+      (e.kind !== 'ref' ? '<circle class="edge-end' + on + '" cx="' + end[0] + '" cy="' + end[1] + '" r="3"/>' : '');
+    if (on) lit += drawn; else links += drawn;
   });
-  svg += '</svg>';
-  var html = svg;
+  var html = '<svg width="' + W + '" height="' + H + '" xmlns="http://www.w3.org/2000/svg">' + links + lit + '</svg>';
   G.boxes.forEach(function (b) {
     var dim = (state.script && b.script !== state.script) || !related(b.id) ? ' dim' : '';
     var isSel = selBox === b.id ? ' sel' : '';

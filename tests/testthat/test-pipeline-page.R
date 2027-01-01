@@ -129,3 +129,115 @@ test_that("a table whose mean moved is not one in which no change was found", {
     expect_match(since(audit), "^3 other table states compared: no change found.")
   }
 })
+
+test_that("no line of the graph runs under a box", {
+  skip_if_no_page()
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  scripts <- list(
+    # A lookup that is used all the way through, and an early table that is referred to.
+    lookup = c(
+      "ref <- data.frame(g = 1:3, name = c('a', 'b', 'c'))",
+      "d <- data.frame(id = 1:30, g = rep(1:3, 10))",
+      "s1 <- dplyr::left_join(d, ref, by = 'g')",
+      "s2 <- dplyr::filter(s1, id > 2)",
+      "s3 <- dplyr::mutate(s2, w = id / 7)",
+      "s4 <- dplyr::left_join(s3, dplyr::rename(ref, other = name), by = 'g')",
+      "s5 <- dplyr::filter(s4, id > 3)",
+      "s5$of <- max(d$id)",
+      "s6 <- dplyr::left_join(s5, dplyr::rename(ref, third = name), by = 'g')"
+    ),
+    # Tables that are saved, read back and joined to themselves.
+    circles = c(
+      "d <- data.frame(id = 1:10, v = 1:10 / 7)",
+      "saveRDS(d, 'first.rds')",
+      "saveRDS(d, 'second.rds')",
+      "d <- dplyr::mutate(d, w = v * 2)",
+      "e <- readRDS('first.rds')",
+      "d <- dplyr::left_join(d, dplyr::rename(e, before = v), by = 'id')",
+      "f <- dplyr::rename(readRDS('second.rds'), start = v)",
+      "g <- dplyr::filter(f, id > 1)",
+      "d <- dplyr::left_join(d, g, by = 'id')",
+      "o <- dplyr::filter(d, w > 0)",
+      "saveRDS(o, 'last.rds')"
+    )
+  )
+  js <- paste(
+    "{ faults: faults(page, page.G), crossings: crossings(page, page.G),",
+    "references: page.G.edges.filter(function (e) { return e.kind === 'ref'; }).length }"
+  )
+  graphs <- lapply(scripts, function(code) pl_pages(pl_in_dir(dir, pl_run(code)), js = js)$js)
+  expect_identical(graphs$lookup$faults, list())
+  expect_identical(graphs$lookup$references, 1L)
+  expect_identical(graphs$circles$faults, list())
+  # Boxes change places when fewer lines cross then.
+  expect_identical(graphs$circles$crossings, 0L)
+  # Many more, with links of every kind at random.
+  random <- pl_pages(pl_run("d <- data.frame(id = 1)"), js = paste(
+    "Array.apply(null, Array(300)).map(function (_, k) {",
+    "return faults(page, randomGraph(page, k + 1)).slice(0, 3); })"
+  ))$js
+  expect_length(random, 300L)
+  expect_identical(unlist(random), NULL)
+})
+
+test_that("the graph reads from left to right, with every table next to what it is used for", {
+  skip_if_no_page()
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  # What stands in each column, and how high the middle of each box is.
+  js <- paste(
+    "page.G.boxes.map(function (b) {",
+    "return { name: page.boxPlain(b).replace(/ v[0-9]+$/, ''), column: b.rank, middle: b.y + b.h / 2 }; })"
+  )
+  columns <- function(...) {
+    boxes <- pl_pages(pl_in_dir(dir, pl_run(c(...))), js = js)$js
+    names <- vapply(boxes, `[[`, "", "name")
+    at <- vapply(boxes, `[[`, 1L, "column")
+    list(columns = unname(lapply(split(names, at), sort)),
+         middle = stats::setNames(vapply(boxes, function(b) as.numeric(b$middle), 1), names))
+  }
+  # Boxes of different heights that follow from each other are level.
+  chain <- columns(
+    "a <- data.frame(id = 1:9)", "b <- a |> dplyr::filter(id > 1) |> dplyr::mutate(v = id / 7)",
+    "c <- dplyr::filter(b, id > 2)", "d <- c |> dplyr::arrange(v) |> dplyr::mutate(w = v) |> dplyr::filter(id > 3)"
+  )
+  expect_identical(chain$columns, list("a", "b", "c", "d"))
+  expect_lte(diff(range(chain$middle)), 1)
+  # A table that is only referred to does not pull them out of line.
+  refers <- columns(
+    "total <- data.frame(n = 5)", "a <- data.frame(id = 1:9)", "b <- dplyr::filter(a, id > 1)",
+    "b$of <- total$n", "c <- dplyr::filter(b, id > 2)"
+  )
+  expect_identical(refers$columns, list(c("a", "total"), "b", "c"))
+  expect_lte(diff(range(refers$middle[c("a", "b", "c")])), 1)
+  # What is only used late stands late, with all it is made from.
+  late <- columns(
+    "a <- data.frame(id = 1:9)", "look <- data.frame(id = 1:9, u = 1:9 / 7)", "up <- dplyr::filter(look, u > 0)",
+    "b <- dplyr::filter(a, id > 1)", "c <- dplyr::filter(b, id > 2)", "d <- dplyr::left_join(c, up, by = 'id')"
+  )
+  expect_identical(late$columns, list("a", c("b", "look"), c("c", "up"), "d"))
+  # In a circle, what comes first in time comes first.
+  circle <- columns(
+    "d <- data.frame(id = 1:9, v = 1:9 / 7)", "saveRDS(d, 'd.rds')", "e <- readRDS('d.rds')",
+    "d <- dplyr::left_join(d, dplyr::rename(e, w = v), by = 'id')", "saveRDS(d, 'last.rds')", "o <- dplyr::filter(d, v > 0)"
+  )
+  expect_identical(circle$columns[[1L]], "d")
+  expect_identical(circle$columns[[2L]], c("d.rds", "last.rds", "o"))
+})
+
+test_that("an arrow leaves from the step that it carries on from", {
+  skip_if_no_page()
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  audit <- pl_in_dir(dir, pl_run(c(
+    "d <- data.frame(id = 1:9, v = 1:9 / 7)", "saveRDS(d, 'before.rds')",
+    "d <- dplyr::filter(d, id > 1)", "write.csv(d, 'after.csv')", "d <- dplyr::mutate(d, w = v)"
+  )))
+  from <- pl_pages(audit, js = paste(
+    "page.G.edges.map(function (e) { return { to: page.boxPlain(page.G.byId[e.to]), step: e.out }; })"
+  ))$js
+  steps <- vapply(from, function(e) audit$nodes[[e$step]]$op, "")
+  expect_identical(stats::setNames(steps, vapply(from, `[[`, "", "to")),
+                   c("before.rds" = "data.frame", "after.csv" = "filter"))
+})

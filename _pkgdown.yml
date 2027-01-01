@@ -4,24 +4,45 @@ template:
   bootstrap: 5
 
 reference:
-  - title: "Audit Trail"
-    desc: "Create and inspect pipeline audit trails"
+  - title: "Pipeline audit"
+    desc: "Run scripts as they are and report what happened to the data"
+    contents:
+      - audit_pipeline
+      - audit_on
+      - audit_last
+      - audit_export
+
+  - title: "Joins, keys and comparisons"
+    desc: "Check a join before making it, test keys, and compare two tables"
+    contents:
+      - validate_join
+      - validate_primary_keys
+      - validate_var_relationship
+      - compare_tables
+
+  - title: "Filters"
+    desc: "Filter rows and see what was dropped"
+    contents:
+      - filter_keep
+      - filter_drop
+
+  - title: "Columns and values"
+    desc: "Missing values, summaries, text and frequency tables"
+    contents:
+      - diagnose_nas
+      - summarize_column
+      - get_summary_table
+      - diagnose_strings
+      - audit_transform
+      - tab
+
+  - title: "Deprecated"
+    desc: "The audit trail. Use audit_pipeline() instead."
     contents:
       - audit_trail
       - audit_tap
       - audit_diff
       - audit_report
-
-  - title: "Pipeline Audit"
-    desc: "Audit scripts without changing them"
-    contents:
-      - audit_pipeline
-      - audit_on
-      - audit_last
-
-  - title: "Operation-Aware Taps"
-    desc: "Pipeline taps with enriched diagnostics"
-    contents:
       - left_join_tap
       - right_join_tap
       - inner_join_tap
@@ -31,38 +52,19 @@ reference:
       - filter_tap
       - filter_out_tap
       - tab_tap
-
-  - title: "Export & Serialization"
-    desc: "Save, load, and visualize trails"
-    contents:
-      - audit_export
       - trail_to_list
       - trail_to_df
       - write_trail
       - read_trail
 
-  - title: "Diagnostic Functions"
-    desc: "Analyze joins, keys, and table differences"
-    contents:
-      - validate_join
-      - validate_primary_keys
-      - validate_var_relationship
-      - compare_tables
-
-  - title: "Data Quality"
-    desc: "Filter diagnostics, missing values, string cleaning, and tabulation"
-    contents:
-      - filter_keep
-      - filter_drop
-      - diagnose_nas
-      - summarize_column
-      - get_summary_table
-      - diagnose_strings
-      - audit_transform
-      - tab
-
 articles:
-  - title: "Getting Started"
+  - title: "Pipeline audit"
+    navbar: ~
     contents:
       - tidyaudit
+      - checks
+
+  - title: "Diagnostic functions"
+    navbar: ~
+    contents:
       - diagnostics

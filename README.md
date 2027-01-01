@@ -97,8 +97,6 @@ Use `write_trail(trail, "orders.json", format = "json")` to save the same
 numeric diagnostics and tabulations for use in another tool. Choose RDS
 when custom results need to retain their exact R classes.
 
-![audit_export demo](man/figures/audit_export_readme.gif)
-
 ### Audited execution — no taps required
 
 Sometimes you don't want to thread taps through every pipe. Wrap a whole script

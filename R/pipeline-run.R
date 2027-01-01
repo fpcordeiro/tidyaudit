@@ -43,12 +43,12 @@
 #' @section Comparing with an earlier run:
 #' Save an audit with [saveRDS()] and pass it as `baseline` the next time.
 #' Tables are compared by name: columns, types, row counts, missing values
-#' (changes of 5 percentage points or more) and the categories of text and
-#' factor columns (up to 30 different values). Findings are compared step by
-#' step and marked as new, as not checked before, or as no longer there. If an
-#' error kept one of the two runs from getting through all of its code,
-#' something listed as new, gone or changed may only be something it did not
-#' get to.
+#' (changes of 5 percentage points or more), the means of numeric columns
+#' (changes of 25% or more) and the categories of text and factor columns (up
+#' to 30 different values). Findings are compared step by step and marked as
+#' new, as not checked before, or as no longer there. If an error kept one of
+#' the two runs from getting through all of its code, something listed as new,
+#' gone or changed may only be something it did not get to.
 #'
 #' @param scripts Paths of the `.R` scripts, in the order to run them. Or a
 #'   block of code, `audit_pipeline({ ... })`, which runs in the calling
@@ -206,8 +206,9 @@ audit_pipeline <- function(scripts, name = NULL, report = NULL,
 #' A script that stops with an error, or quits with a status other than 0,
 #' leaves an audit marked as failed. To see such errors under `Rscript`,
 #' `audit_on()` registers a handler for the session (see
-#' [globalCallingHandlers()]). `audit_off()` removes it when it is a statement
-#' of its own. Otherwise, as in `try(audit_off())`, it stays and does nothing.
+#' [globalCallingHandlers()]). `audit_off()` removes it, unless it is called
+#' from inside another function, as in `try(audit_off())`. The handler then
+#' stays, and does nothing.
 #'
 #' @inheritParams audit_pipeline
 #' @param messages If `TRUE`, report while the code runs: one line for each
@@ -1383,9 +1384,9 @@ audit_last <- function() .pl$last
 }
 
 # Takes the handlers down again, leaving any others as they were. That is
-# done from audit_off() written as a statement of its own, with no error
-# pending and the session not on its way out. Anywhere else they stay, and do
-# nothing without an audit to report to.
+# done from audit_off() when it is not called from inside another function, no
+# error is pending and the session is not on its way out. Anywhere else they
+# stay, and do nothing without an audit to report to.
 .pl_unwatch_errors <- function(s) {
   if (!isTRUE(s$watch_errors)) return(invisible(NULL))
   s$watch_errors <- FALSE

@@ -128,8 +128,8 @@ audit_report <- function(.trail, format = "console") {
   )
   cli::cli_text("Column types: {type_str}")
 
-  # NA summary. Terminal delete/retire snapshots carry a total NA count but no
-  # per-column schema, so fall back to a single line in that case.
+  # NA summary. The total covers every column, and the columns with missing
+  # values may be ones that the snapshot was told to leave out.
   na_cols <- schema[!is.na(schema$n_na) & schema$n_na > 0L, , drop = FALSE]
   if (isTRUE(last_snap$total_nas > 0L) && nrow(na_cols) > 0L) {
     pct <- round(100 * na_cols$n_na / last_snap$nrow, 1)

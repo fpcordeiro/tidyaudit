@@ -4,9 +4,9 @@
 \name{tidyaudit-package}
 \alias{tidyaudit}
 \alias{tidyaudit-package}
-\title{tidyaudit: Pipeline Audit Trails and Data Diagnostics for 'tidyverse' Workflows}
+\title{tidyaudit: Automatic Audits and Data Diagnostics for 'tidyverse' Pipelines}
 \description{
-Provides pipeline audit trails and data diagnostics for 'tidyverse' workflows. The audit trail system captures lightweight metadata snapshots at each step of a pipeline, building a structured record without storing the data itself. Operation-aware taps enrich snapshots with join match rates and filter drop statistics. Trails can be serialized to 'JSON' or 'RDS' and exported as self-contained 'HTML' visualizations. Also includes diagnostic functions for interactive data analysis including frequency tables, string quality auditing, and data comparison.
+Audits data pipelines without changing their code. Scripts run as usual while the package records what happens to every data frame, then reports the steps that deserve a look: joins that add or lose rows, keys that do not match, rows dropped because of missing values, values lost when a column changes type, and changes since an earlier run. The result is a self-contained 'HTML' report. Also includes functions to check joins, keys, filters and missing values by hand, compare tables, clean strings and build frequency tables.
 }
 \seealso{
 Useful links:

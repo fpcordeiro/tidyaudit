@@ -113,6 +113,7 @@
 #'   stock <- dplyr::count(items, sku, wt = qty)
 #' }, keys = list(items = "sku"), open = FALSE)
 #'
+#' @seealso `vignette("checks", package = "tidyaudit")` lists every check.
 #' @family pipeline audit
 #' @order 1
 #' @export

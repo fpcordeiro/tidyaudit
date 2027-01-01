@@ -934,7 +934,9 @@
             },
             columns = col)
       }
-      if (entry && isTRUE(p$date_share >= 0.9) && once("text_date")) {
+      # A writer turns dates into text itself (.pl_writers_copy()).
+      if (entry && isTRUE(p$date_share >= 0.9) && !isTRUE(node$writers_copy) &&
+          once("text_date")) {
         add(node, "info", "text_date", "types",
             sprintf("`%s` is text, but its values look like dates", col),
             "Comparisons and sorting treat it as text until it is converted.", columns = col)

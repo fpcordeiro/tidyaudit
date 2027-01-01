@@ -7,172 +7,130 @@
 [![Codecov test coverage](https://codecov.io/gh/fpcordeiro/tidyaudit/graph/badge.svg)](https://app.codecov.io/gh/fpcordeiro/tidyaudit)
 <!-- badges: end -->
 
-## Pipeline audit trails and data diagnostics for tidyverse workflows
-
-**Audit trails** track what happens at every step of a dplyr pipeline by
-recording metadata-only snapshots: row counts, column changes, NA totals,
-numeric shifts, and custom functions. Build a trail by dropping **taps**
-into your pipe — transparent pass-throughs that record a snapshot and let the
-data flow on unchanged. Operation-aware taps, such as `left_join_tap()` and `filter_tap()` go
-further, capturing match rates and drop counts. The result is a
-structured trail you can print, diff, export as HTML, or serialize to JSON. You
-can learn more in `vignette("tidyaudit")`.
-
-tidyaudit also includes a **diagnostic toolkit** for interactive data
-exploration — join validation, key checks, table comparison, and more —
-described in `vignette("diagnostics")`.
-
-## Quick start
+tidyaudit checks data pipelines while they run. Point it at your scripts,
+unchanged, and it follows every data frame from the files you read to the files
+you write. The report shows each step and points out what deserves a look: a
+join that added rows, a filter that dropped rows because of missing values, a
+ZIP code that lost its leading zero.
 
 ```r
 library(tidyaudit)
-library(dplyr)
-set.seed(123)
-
-orders  <- data.frame(id = 1:100, amount = runif(100, 10, 500), region_id = sample(1:5, 100, TRUE))
-regions <- data.frame(region_id = 1:4, name = c("North", "South", "East", "West"))
-
-trail <- audit_trail("order_pipeline")
-
-result <- orders |>
-  audit_tap(trail, "raw") |>
-  left_join_tap(regions, by = "region_id", .trail = trail, .label = "with_region") |>
-  filter_tap(amount > 100, .trail = trail, .label = "high_value", .stat = amount)
-#> i filter_tap: amount > 100
-#> Dropped 18 of 100 rows (18.0%)
-#> Stat amount: dropped 1,062.191 of 25,429.39
-
-print(trail)
-#> -- Audit Trail: "order_pipeline" -----------------------------------------------
-#> Created: 2026-02-21 14:36:35
-#> Snapshots: 3
+audit_pipeline(c("01_import.R", "02_enrich.R", "03_report.R"))
+#> 3 scripts · 28 statements · 15 tables · 21 steps · 8 files read · 7 written
+#> Ran in 563 ms (audit overhead 167 ms)
 #>
-#>   #  Label        Rows  Cols  NAs  Type
-#>   -  -----------  ----  ----  ---  ------------------------------------
-#>   1  raw           100     3    0  tap
-#>   2  with_region   100     4   23  left_join (many-to-one, 77% matched)
-#>   3  high_value     82     4   20  filter (dropped 18 rows, 18%)
-#>
-#> Changes:
-#>   raw -> with_region: = rows, +1 cols, +23 NAs
-#>   with_region -> high_value: -18 rows, = cols, -3 NAs
-
-audit_diff(trail, "raw", "high_value")
-#> -- Audit Diff: "raw" -> "high_value" --
-#>
-#>   Metric  Before  After  Delta
-#>   ------  ------  -----  -----
-#>   Rows       100     82    -18
-#>   Cols         3      4     +1
-#>   NAs          0     20    +20
-#>
-#> Columns added: name
-#>
-#> Numeric shifts (common columns):
-#>     Column     Mean before  Mean after   Shift
-#>     ---------  -----------  ----------  ------
-#>     id               50.50       49.66   -0.84
-#>     amount          254.29      297.16  +42.87
-#>     region_id         3.08        3.05   -0.03
+#> Findings: 6 high · 16 medium · 12 info
+#> ✖ 01_import.R:6 `zip` was read as a number and lost its leading zeros
+#> ✖ 01_import.R:16 55 values of `amount` became NA when it changed from character
+#> to numeric
+#> ✖ 02_enrich.R:11 left_join added 108 rows through repeated matches on `state`
+#> (600 in, 708 out)
+#> ...
 ```
 
-Three taps. Three snapshots. A complete record of what the pipeline did to
-your data — and what it cost.
+The full report opens in your browser. Its diagram has every step, and you can
+select one to see what it did:
 
-### Export as HTML
+<img src="man/figures/README-report.png" alt="The diagram of a report with one join selected. A panel next to it says that the join added 108 rows and that 106 rows found no match." width="100%">
 
-Share a trail as a self-contained HTML file — one file you can email, attach to
-a report, or drop into a compliance folder:
+The report is one HTML file. To keep it or send it to others, save it with
+`report = "audit.html"`. It quotes values from your data, unless you set
+`values = FALSE`.
+
+These three scripts come with the package. To try them:
 
 ```r
-audit_export(trail, "order_pipeline.html")
+source(system.file("examples", "pipeline", "run_demo.R", package = "tidyaudit"))
 ```
-
-The output is an interactive flow diagram with clickable nodes and edges,
-light/dark theme toggle, and embedded JSON export. No server or internet
-required.
-
-Click a `tab_tap()` step to inspect its frequency table or crosstab.
-Use `write_trail(trail, "orders.json", format = "json")` to save the same
-numeric diagnostics and tabulations for use in another tool. Choose RDS
-when custom results need to retain their exact R classes.
-
-## Features
-
-### Audit trail system
-
-Build a structured timeline of your pipeline's behavior. Drop taps into
-any dplyr pipe and get a traceable, diffable, exportable record of every step.
-
-- `audit_trail()` / `audit_tap()` — create a trail and record snapshots
-  inside pipes
-- `left_join_tap()`, `filter_tap()`, and friends — **operation-aware taps**
-  that capture match rates, drop counts, stat impact, and relationship types
-- `tab_tap()` — track frequency distributions across pipeline steps
-- `audit_diff()` — before/after comparison of any two snapshots
-- `audit_report()` — full pipeline report in one call
-- `audit_export()` — self-contained HTML visualization
-- `write_trail()` / `read_trail()` — serialize to RDS or JSON for CI
-  pipelines and dashboards
-- Snapshot controls (`.numeric_summary`, `.cols_include`, `.cols_exclude`) —
-  fine-tune what each tap captures
-
-### Diagnostic toolkit
-
-Standalone functions for interactive data exploration — the questions you ask
-in the console before, during, and after building a pipeline.
-
-- `validate_join()` — analyze a join before performing it (match rates,
-  duplicates, unmatched keys)
-- `validate_primary_keys()` / `validate_var_relationship()` — key and
-  relationship validation
-- `compare_tables()` — column, row, numeric, and categorical comparison
-  between two data frames
-- `filter_keep()` / `filter_drop()` — filter with diagnostic output and
-  configurable warning thresholds
-- `diagnose_nas()` / `summarize_column()` / `get_summary_table()` — data
-  quality diagnostics
-- `diagnose_strings()` / `audit_transform()` — string quality auditing and
-  type-aware transformation diagnostics
-- `tab()` — frequency tables and crosstabulations with sorting, cutoffs, and
-  weighting
-
-To display a comparison and save the same report as plain text, supply
-`file`. Assign the result to save quietly and inspect it later.
-
-```r
-compare_tables(before, after, key_cols = "id", file = "comparison.txt")
-result <- compare_tables(before, after, key_cols = "id",
-                         file = "comparison-full.txt", show_n = Inf)
-```
-
-For large comparisons, `top_n = 5` keeps five changes per column while
-preserving the full counts. Set `max_pairs = 1e6` to stop before duplicate
-keys expand the comparison beyond one million matched row pairs.
 
 ## Installation
 
 ```r
-# Install from CRAN
 install.packages("tidyaudit")
 
-# Install development version
+# The development version
 pak::pak("fpcordeiro/tidyaudit")
 ```
 
+The report needs the jsonlite package, and the example scripts need readr.
+
+## Audit from inside a script
+
+Put this line at the top of a script, and run the script as you always do:
+
+```r
+tidyaudit::audit_on()
+```
+
+With `Rscript`, write `audit_on(report = "audit.html")` to get the report.
+
+`audit_on()` also works at the console, where it reports as you go:
+
+```r
+library(dplyr)
+audit_on()
+orders <- readr::read_csv("data/raw/orders.csv", show_col_types = FALSE)
+#> ! orders: `customer_id` has 202 values written more than one way
+#> ! orders: `amount` spells out missing values as text in 55 rows: "N/A" (55)
+#> ...
+paid <- filter(orders, status == "paid")
+#> ! filter: dropped 701 of 4,000 rows (17.5%), 192 because the condition was NA
+#>   (missing values in `status`).
+audit_off()
+```
+
+## Compare with an earlier run
+
+Save an audit and pass it to the next one:
+
+```r
+scripts <- c("01_import.R", "02_enrich.R", "03_report.R")
+audit <- audit_pipeline(scripts)
+saveRDS(audit, "last-run.rds")
+
+# A month later, with new files
+audit_pipeline(scripts, baseline = "last-run.rds")
+```
+
+The report then also shows what changed since the earlier run:
+
+```
+! 01_import.R:7 `orders_raw` went from 4,000 to 2,900 rows since the earlier
+run (-27.5%)
+! 01_import.R:7 `status` has 1 value not seen in the earlier run: "on hold"
+```
+
+## Check data by hand
+
+These functions help when you explore data at the console:
+
+- `validate_join()`: match rates, repeated keys and unmatched rows, before you
+  join
+- `validate_primary_keys()`: whether some columns identify each row
+- `validate_var_relationship()`: whether two columns are one-to-one, one-to-many
+  or many-to-many
+- `compare_tables()`: what differs between two versions of a table
+- `filter_keep()` and `filter_drop()`: filter, and see what was dropped
+- `diagnose_nas()`, `summarize_column()` and `get_summary_table()`: missing
+  values and summaries of columns
+- `diagnose_strings()`: blanks, stray spaces and case variants in text
+- `audit_transform()`: what a function changes in a column
+- `tab()`: frequency tables and crosstabs
+
+[dtaudit](https://github.com/fpcordeiro/dtaudit) has similar functions for
+data.table.
+
 ## Learn more
 
-- [Audit trail walkthrough](https://fpcordeiro.github.io/tidyaudit/articles/tidyaudit.html)
-  — build your first trail, use operation-aware taps, export and share results
-- [Diagnostic functions guide](https://fpcordeiro.github.io/tidyaudit/articles/diagnostics.html)
-  — validate joins, compare tables, diagnose data quality, and more
+- [Get started](https://fpcordeiro.github.io/tidyaudit/articles/tidyaudit.html)
+  goes through one small example.
+- [What the pipeline audit checks](https://fpcordeiro.github.io/tidyaudit/articles/checks.html)
+  lists every check, and what the audit cannot see.
+- [Guide to the diagnostic functions](https://fpcordeiro.github.io/tidyaudit/articles/diagnostics.html)
+  shows how to check data by hand.
 
-## Relationship to dtaudit
-
-tidyaudit is the tidyverse-native counterpart to
-[dtaudit](https://github.com/fpcordeiro/dtaudit), a data.table-based package
-on CRAN. Same design vocabulary, independent implementations — choose the
-one that matches your stack.
+The audit trail of earlier versions (`audit_trail()` and the `*_tap()`
+functions) is deprecated. It still works, but use `audit_pipeline()` instead.
 
 ## License
 

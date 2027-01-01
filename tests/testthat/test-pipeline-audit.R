@@ -211,6 +211,21 @@ test_that("a step that is no verb is described by the code that gave the table i
   }
 })
 
+test_that("a finding names the table where the step has no name", {
+  audit <- pl_run(c(
+    "d <- data.frame(id = 1:4, v = c('1', '2', 'x', '4'))",
+    "d$v <- suppressWarnings(as.numeric(d$v))",
+    "none <- d[d$id > 9, ]",
+    "n <- nrow(d[d$id > 8, ])",
+    "e <- dplyr::filter(d, id > 7)"
+  ))
+  titles <- vapply(audit$flags, `[[`, "", "title")
+  expect_true("the step that made `d`: missing values appeared in `v` (+1)" %in% titles)
+  expect_true("the step that made `none` left no rows (4 went in)" %in% titles)
+  expect_true("filter left no rows (4 went in)" %in% titles)
+  expect_false(any(grepl("untracked|modify|assign", titles)))
+})
+
 test_that("rows dropped by NA conditions and failed conversions are flagged", {
   audit <- pl_run(c(
     "raw <- data.frame(id = 1:5, amount = c('10', '20', 'N/A', '40', NA), flag = c(TRUE, NA, TRUE, FALSE, TRUE))",

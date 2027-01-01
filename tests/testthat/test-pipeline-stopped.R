@@ -1338,7 +1338,7 @@ test_that("in the statement that stopped, a step is known by what it does", {
   expect_identical(said(grown("rows"), other = grown("all")), open("filter_na"))
 })
 
-test_that("the report says that a run stopped before it got to a table", {
+test_that("the report says that a run did not get to a table", {
   skip_if_no_page()
   lines <- c("d <- read.csv('a.csv')", "d <- dplyr::filter(d, v > 0)", pl_halt, "d <- dplyr::filter(d, v > 3)",
              pl_note("e"))
@@ -1347,16 +1347,27 @@ test_that("the report says that a run stopped before it got to a table", {
   }
   after <- run(TRUE, run(FALSE))
   text <- pl_text(pl_pages(after)$overview)
-  expect_match(text, "d final not compared: this run stopped before it got there", fixed = TRUE)
-  expect_match(text, "e not compared: this run stopped before it got there", fixed = TRUE)
+  expect_match(text, "d final not compared: this run did not get there", fixed = TRUE)
+  expect_match(text, "e not compared: this run did not get there", fixed = TRUE)
   expect_match(text, "d as far as both runs got 5 4", fixed = TRUE)
   expect_match(text, "1 finding from the earlier run could not be looked for", fixed = TRUE)
   expect_match(text, "2 tables not compared", fixed = TRUE)
   before <- run(FALSE, run(TRUE))
   text <- pl_text(pl_pages(before)$overview)
-  expect_match(text, "d final not compared: the earlier run stopped before it got there", fixed = TRUE)
-  expect_match(text, "e not compared: the earlier run stopped before it got there", fixed = TRUE)
+  expect_match(text, "d final not compared: the earlier run did not get there", fixed = TRUE)
+  expect_match(text, "e not compared: the earlier run did not get there", fixed = TRUE)
   expect_match(text, "not checked before", fixed = TRUE)
+  # A run that went on without the rest of a script did not stop.
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  writeLines(c("a <- data.frame(id = 1:3)", "stop('broke')", "b <- data.frame(id = 1:9)"),
+             file.path(dir, "part.R"))
+  first <- pl_run(c("a <- data.frame(id = 1:3)", "b <- data.frame(id = 1:9)", "z <- data.frame(id = 1:2)"))
+  later <- pl_in_dir(dir, pl_run(c("try(source('part.R', local = TRUE), silent = TRUE)",
+                                   "z <- data.frame(id = 1:2)"), baseline = first))
+  expect_false(later$failed)
+  text <- pl_text(pl_pages(later)$overview)
+  expect_match(text, "b not compared: this run did not get there", fixed = TRUE)
 })
 
 test_that("an audit of a stopped run that was saved by an earlier version is asked in the same way", {

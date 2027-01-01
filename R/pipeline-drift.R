@@ -72,13 +72,13 @@
   not_all <- "it did not follow every table, and this may be one of those it did not follow"
   adrift_now <- .pl_adrift(x)
   adrift_then <- .pl_adrift(baseline)
-  # Nor is one that a run stopped before it got to.
+  # Nor is one that a run did not get to.
   sides <- if (.pl_fell_short(x) || .pl_fell_short(baseline)) .pl_sides(x, baseline)
   off <- list(now = .pl_out_of_reach(sides$now, sides$then),
               then = .pl_out_of_reach(sides$then, sides$now))
   why_off <- function(now, then = NULL) {
-    c(if (any(now %in% off$now)) "the earlier run stopped before it got there",
-      if (any(then %in% off$then)) "this run stopped before it got there")
+    c(if (any(now %in% off$now)) "the earlier run did not get there",
+      if (any(then %in% off$then)) "this run did not get there")
   }
   tables <- list()
   for (name in names(now)) {
@@ -154,6 +154,7 @@
 # change to be listed.
 .pl_remarks <- function(x, baseline) {
   short <- c(.pl_fell_short(x), .pl_fell_short(baseline))
+  values <- isTRUE(x$values) && isTRUE(baseline$values)
   c(
     if (any(short)) sprintf(
       "%s through all of its code, so what is listed as new, gone or changed may only be something %s did not get to.",
@@ -161,12 +162,13 @@
         "The earlier run did not get",
       if (all(short)) "one of them" else "it"
     ),
-    if (isTRUE(x$values) && isTRUE(baseline$values)) {
+    if (values) {
       "Categories are compared in text and factor columns with up to 30 different values in both runs (by default)."
     } else {
-      "Categories are not compared, because one of the runs recorded no values."
+      "Categories and means are not compared, because one of the runs recorded no values."
     },
-    "A change in missing values is listed from 5 percentage points."
+    paste0("A change in missing values is listed from 5 percentage points",
+           if (values) ", and one in the mean of a column from 25%", ".")
   )
 }
 

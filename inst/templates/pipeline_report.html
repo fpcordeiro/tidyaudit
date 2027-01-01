@@ -990,7 +990,7 @@ function renderOverview() {
       var r0 = A(t.rows)[0], r1 = A(t.rows)[1];
       // Columns that were not compared: not examined in one of the two runs.
       var unchecked = A(t.unchecked);
-      if (t.status === 'compared' && r0 === r1 && !A(t.added).length && !A(t.removed).length && !A(t.retyped).length && !t.reordered && !A(t.categories).length && !A(t.missing).length && !unchecked.length) { unchanged++; return; }
+      if (t.status === 'compared' && r0 === r1 && !A(t.added).length && !A(t.removed).length && !A(t.retyped).length && !t.reordered && !A(t.categories).length && !A(t.missing).length && !A(t.shifted).length && !unchecked.length) { unchanged++; return; }
       if (t.status !== 'compared') {
         // A table of which nothing could be read is there, and was not compared.
         var said = t.status === 'new' ? 'new in this run' : (t.status === 'unexamined' ? 'not compared: ' + esc(t.why || 'it could not be read') : 'no longer produced');
@@ -1002,6 +1002,7 @@ function renderOverview() {
       if (A(t.removed).length) cols.push('removed ' + codeList(t.removed));
       A(t.retyped).forEach(function (r) { cols.push('<code>' + esc(r.column) + '</code> ' + esc(r.from) + ' → ' + esc(r.to)); });
       if (t.reordered) cols.push('reordered');
+      A(t.shifted).forEach(function (s) { cols.push('mean of <code>' + esc(s.column) + '</code> ' + fNum(s.from) + ' → ' + fNum(s.to)); });
       var cats = A(t.categories).map(function (c) { return '<code>' + esc(c.column) + '</code>' + (c.n_appeared ? ' +' + c.n_appeared : '') + (c.n_vanished ? ' −' + c.n_vanished : ''); });
       var miss = A(t.missing).map(function (m) { return '<code>' + esc(m.column) + '</code> ' + fPct(m.from) + ' → ' + fPct(m.to); });
       // What changed, then what was not compared. That no change was found is

@@ -795,7 +795,7 @@ test_that("a baseline run reveals what changed since", {
 
   # An audit without values has no categories to compare, which is said.
   bare <- pl_run("raw <- data.frame(status = c('paid', 'refunded'))", baseline = first, values = FALSE)
-  expect_match(bare$drift$remarks[[1L]], "Categories are not compared", fixed = TRUE)
+  expect_match(bare$drift$remarks[[1L]], "Categories and means are not compared", fixed = TRUE)
   expect_identical(same$drift$remarks[[1L]], paste("Categories are compared in text and factor columns with",
                                                    "up to 30 different values in both runs (by default)."))
 })

@@ -258,22 +258,32 @@ test_that("merge() of data.tables goes by the keys that are set on them", {
     "z <- data.table::data.table(id = 1:3, v = c(1, 2, 5))",
     "k <- data.table::data.table(id = 1:3, v = c(1, 2, 4), key = 'id')",
     "none <- merge(x, z)",
-    # NULL is what data.table has when nothing is given.
+    # NULL is what data.table has when nothing is given. An empty vector comes to
+    # the same, but for the keys that both have.
     "null <- merge(x, z, by = NULL)",
+    "no_keys <- character()",
+    "empty <- merge(x, z, by = no_keys)",
     "left <- merge(k, z)",
     "both <- merge(k, data.table::copy(k))",
+    "two <- data.table::data.table(id = 1:3, v = c(1, 2, 4), key = c('id', 'v'))",
+    "shared <- merge(two, k)",
+    "all_of_x <- merge(two, k, by = no_keys)",
     "given <- merge(k, z, by = c('id', 'v'))"
   ))
   expect_length(audit$notes, 0L)
   by <- function(name) pl_named(audit, name)$diag$by_x
   expect_identical(by("none"), c("id", "v"))
   expect_identical(by("null"), c("id", "v"))
+  expect_identical(by("empty"), c("id", "v"))
   expect_identical(by("left"), "id")
   expect_identical(by("both"), "id")
+  expect_identical(by("shared"), "id")
+  expect_identical(by("all_of_x"), c("id", "v"))
   expect_identical(by("given"), c("id", "v"))
   # Only where nothing says what the keys are is that something to look at.
   guessed <- Filter(function(f) identical(f$code, "join_implicit_by"), audit$flags)
-  expect_setequal(vapply(guessed, `[[`, "", "node"), c(pl_named(audit, "none")$id, pl_named(audit, "null")$id))
+  expect_setequal(vapply(guessed, `[[`, "", "node"),
+                  vapply(c("none", "null", "empty"), function(name) pl_named(audit, name)$id, ""))
   expect_false("join_row_growth" %in% pl_codes(audit))
 })
 

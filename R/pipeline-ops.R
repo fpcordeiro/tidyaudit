@@ -96,15 +96,17 @@
   if (identical(spec$fn, "merge")) {
     # Keys given as an expression cannot be read, and are not guessed.
     if (any(c("by", "by.x", "by.y") %in% unread)) return(NULL)
-    # `by = NULL` says that there are no keys. To data.table it says nothing,
-    # and what setkey() has set comes before the names the tables share.
+    # `by = NULL` says that there are no keys, and so does an empty vector. To
+    # data.table they say nothing, and what setkey() has set comes before the
+    # names the tables share: first the keys that both have, unless `by` was an
+    # empty vector.
     given <- names(dots)
     set <- NULL
     if (inherits(x, "data.table")) {
-      given <- given[!vapply(dots, is.null, logical(1L))]
       set <- attr(x, "sorted")
-      both <- intersect(set, attr(y, "sorted"))
+      both <- if (is.null(dots[["by"]])) intersect(set, attr(y, "sorted"))
       if (length(both)) set <- both
+      given <- given[!vapply(dots, function(v) is.null(v) || identical(v, character()), NA)]
     }
     or <- function(name, value) if (name %in% given) dots[[name]] else value
     by <- or("by", set %||% intersect(.pl_names(x), .pl_names(y)))
@@ -191,9 +193,12 @@
     return(diag)
   }
   if (!length(by$x)) {
-    # No keys: every row was paired with every row, as cross_join() does.
+    # No keys: every row was paired with every row, as cross_join() does. But
+    # where one table is empty the rows of the other are kept, or are not.
     if (identical(spec$fn, "merge")) diag$type <- "merge"
-    diag$crossed <- !spec$fn %in% c("semi_join", "anti_join", "nest_join")
+    pairs <- as.numeric(diag$n_x) * diag$n_y
+    diag$crossed <- !spec$fn %in% c("semi_join", "anti_join", "nest_join") &&
+      isTRUE(pairs > 0 && pairs == diag$n_out)
     return(diag)
   }
   if (!all(by$x %in% .pl_names(x)) || !all(by$y %in% .pl_names(y))) return(diag)

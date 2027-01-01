@@ -4,38 +4,6 @@
 
 #### New features
 
-- **Audited execution** — capture data-frame lineage across a whole
-  script or session without per-step taps:
-  - [`audit_source()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_source.md)
-    runs an `.R` file like
-    [`source()`](https://rdrr.io/r/base/source.html) but returns an
-    audit trail; it owns the evaluation loop, so capture works
-    interactively, under
-    [`source()`](https://rdrr.io/r/base/source.html), and under
-    `Rscript`.
-  - `audit_record({ ... })` audits an inline block.
-  - [`audit_start()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_start.md)
-    /
-    [`audit_stop()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_start.md)
-    provide interactive-session convenience via a top-level task
-    callback. (Use
-    [`audit_source()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_source.md)
-    for scripts: [`source()`](https://rdrr.io/r/base/source.html) is a
-    single top-level task.)
-- Capture granularity is top-level statement lineage. Snapshots carry
-  versioned-lineage fields (binding-stream `object_id`, `version`,
-  `event`, `source`, `srcref`, `parent_snapshot_ids`, `level`); parents
-  resolve from the pre-evaluation state and only to data.frames.
-  Lifecycle events
-  (`create`/`update`/`delete`/`retire`/`unchanged_assignment`) are
-  tracked.
-- Capture is metadata-only by default; `level` (`metadata`,
-  `sample_hash`, `column_hash`, `full_hash`) opts into per-run-salted
-  content hashing to detect value-only changes.
-- [`audit_export()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_export.md)
-  renders audited trails as a tabular report (run summary, step
-  timeline, objects & versions, warnings & errors) plus a per-object
-  lineage graph. Classic tap trails still render the linear flow.
 - `compare_tables(x, y, file = "comparison.txt")` prints and saves a
   plain UTF-8 report. Assign the result to save quietly. Use
   `print(comparison, file = "comparison.txt")` to export an existing
@@ -58,6 +26,24 @@
   and the join taps count repeated keys from the grouping itself. Tables
   with many distinct keys are checked several times faster, with the
   same results.
+
+#### Deprecated
+
+- The audit trail:
+  [`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md),
+  the `*_tap()` functions,
+  [`audit_diff()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_diff.md),
+  [`audit_report()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_report.md),
+  [`trail_to_list()`](https://fpcordeiro.github.io/tidyaudit/reference/trail_to_list.md),
+  [`trail_to_df()`](https://fpcordeiro.github.io/tidyaudit/reference/trail_to_df.md),
+  [`write_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/write_trail.md)
+  and
+  [`read_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/read_trail.md).
+  They still work and warn once per session. Please use
+  [`audit_pipeline()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_pipeline.md)
+  instead.
+  [`audit_export()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_export.md)
+  stays for its reports.
 
 #### Bug fixes
 

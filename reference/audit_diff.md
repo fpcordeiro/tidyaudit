@@ -1,8 +1,11 @@
 # Compare Two Audit Trail Snapshots
 
-Computes detailed differences between any two snapshots in an audit
-trail, including row/column/NA deltas, columns added/removed, type
-changes, per-column NA changes, and numeric distribution shifts.
+Deprecated since tidyaudit 0.3.0. Please use
+[`audit_pipeline()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_pipeline.md)
+instead.
+
+Shows what changed between two snapshots of a trail: rows, columns,
+types, missing values and the means of numeric columns.
 
 ## Usage
 
@@ -17,42 +20,40 @@ print(x, ...)
 
 - .trail:
 
-  An
-  [`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md)
-  object.
+  An audit trail made by
+  [`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md).
 
-- from:
+- from, to:
 
-  Label (character) or index (integer) of the first snapshot.
-
-- to:
-
-  Label (character) or index (integer) of the second snapshot.
+  Label or number of the two snapshots.
 
 - x:
 
-  An `audit_diff` object to print.
+  An `audit_diff` object.
 
 - ...:
 
-  Additional arguments (currently unused).
+  Not used.
 
 ## Value
 
-An `audit_diff` object (S3 list).
+An `audit_diff` object.
 
 ## See also
 
 Other audit trail:
 [`audit_report()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_report.md),
 [`audit_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_tap.md),
-[`print.audit_snap()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md),
+[`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md),
 [`tab_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/tab_tap.md)
 
 ## Examples
 
 ``` r
 trail <- audit_trail("example")
+#> Warning: Audit trails and the `*_tap()` functions were deprecated in tidyaudit 0.3.0.
+#> ℹ Please use `audit_pipeline()` instead.
+#> This warning is displayed once per session.
 mtcars |>
   audit_tap(trail, "raw") |>
   dplyr::filter(mpg > 20) |>

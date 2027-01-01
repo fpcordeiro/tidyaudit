@@ -1,9 +1,19 @@
 # Operation-Aware Filter Taps
 
-Performs a diagnostic filter AND records filter diagnostics in an audit
-trail. `filter_tap()` keeps matching rows (like
-[`dplyr::filter()`](https://dplyr.tidyverse.org/reference/filter.html)),
-`filter_out_tap()` drops matching rows (the inverse).
+Deprecated since tidyaudit 0.3.0. Please use
+[`audit_pipeline()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_pipeline.md)
+instead, or
+[`filter_keep()`](https://fpcordeiro.github.io/tidyaudit/reference/filter_keep.md)
+and
+[`filter_drop()`](https://fpcordeiro.github.io/tidyaudit/reference/filter_drop.md)
+to check a single filter.
+
+`filter_tap()` keeps the rows that meet the conditions and
+`filter_out_tap()` drops them. Both print how many rows were dropped and
+add a snapshot of the result to the trail. Without conditions, both
+return the input unchanged, while
+[`dplyr::filter_out()`](https://dplyr.tidyverse.org/reference/filter.html)
+drops every row.
 
 ## Usage
 
@@ -43,7 +53,7 @@ filter_out_tap(
 
 - .data:
 
-  A data.frame or tibble.
+  A data frame.
 
 - ...:
 
@@ -64,34 +74,27 @@ filter_out_tap(
 
 - .trail:
 
-  An
-  [`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md)
-  object, or `NULL` (the default). When `NULL`, behavior depends on
-  diagnostic arguments: if none are provided, a plain
-  [`dplyr::filter()`](https://dplyr.tidyverse.org/reference/filter.html)
-  is performed; if `.stat`, `.warn_threshold`, or `.quiet = TRUE` is
-  provided, delegates to
+  An audit trail made by
+  [`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md).
+  Without one, the rows are only filtered, by
   [`filter_keep()`](https://fpcordeiro.github.io/tidyaudit/reference/filter_keep.md)
   or
-  [`filter_drop()`](https://fpcordeiro.github.io/tidyaudit/reference/filter_drop.md).
+  [`filter_drop()`](https://fpcordeiro.github.io/tidyaudit/reference/filter_drop.md)
+  if `.stat`, `.quiet` or `.warn_threshold` is given.
 
 - .label:
 
-  Optional character label for this snapshot. If `NULL`, auto-generated
-  as `"filter_1"` etc.
+  Name of the snapshot, which must be new in the trail. Defaults to the
+  filter and the number of the snapshot, such as `"filter_2"`.
 
 - .stat:
 
-  An unquoted numeric column or expression giving each input row's
-  contribution, e.g., `amount` or `price * qty`. Evaluated once on the
-  original rows after the filter conditions, separately for each group
-  (including `.by`). Supply a numeric vector with one value per row or a
-  scalar to repeat within the group. Missing contributions are omitted.
-  A zero total gives an unavailable dropped percentage.
+  Numeric column or expression to add up over the dropped rows, as in
+  [`filter_keep()`](https://fpcordeiro.github.io/tidyaudit/reference/filter_keep.md).
 
 - .quiet:
 
-  Logical. If `TRUE`, suppress printing diagnostics (default `FALSE`).
+  If `TRUE`, print nothing.
 
 - .warn_threshold:
 
@@ -100,55 +103,16 @@ filter_out_tap(
 
 - .numeric_summary:
 
-  Logical. If `FALSE`, skip numeric summary computation in the snapshot
-  (default `TRUE`).
+  If `FALSE`, do not summarize the numeric columns.
 
-- .cols_include:
+- .cols_include, .cols_exclude:
 
-  Character vector of column names to include in the snapshot schema, or
-  `NULL` (the default) to include all columns. Mutually exclusive with
-  `.cols_exclude`.
-
-- .cols_exclude:
-
-  Character vector of column names to exclude from the snapshot schema,
-  or `NULL` (the default). Mutually exclusive with `.cols_include`.
+  Names of the columns to describe, or to leave out. Only one of the two
+  can be given. By default, every column is described.
 
 ## Value
 
-The filtered data.frame or tibble.
-
-## Details
-
-With no filter conditions, both taps return the input unchanged,
-including when an empty list of conditions is spliced into `...`. A
-supplied trail still records a snapshot. This differs from
-[`dplyr::filter_out()`](https://dplyr.tidyverse.org/reference/filter.html)
-which drops all rows when called without conditions.
-
-The snapshot's `n_na_in_filter` counts rows where the combined condition
-is missing, taking grouping and scalar recycling into account. The count
-is `NA` for conditions that cannot be observed safely, including
-top-level
-[`dplyr::if_any()`](https://dplyr.tidyverse.org/reference/across.html)
-and
-[`dplyr::if_all()`](https://dplyr.tidyverse.org/reference/across.html).
-No condition is rerun for auditing.
-
-When `.trail` is `NULL`:
-
-- No diagnostic args: plain
-  [`dplyr::filter()`](https://dplyr.tidyverse.org/reference/filter.html)
-  /
-  [`dplyr::filter_out()`](https://dplyr.tidyverse.org/reference/filter.html)
-
-- Diagnostic args provided: delegates to
-  [`filter_keep()`](https://fpcordeiro.github.io/tidyaudit/reference/filter_keep.md)
-  /
-  [`filter_drop()`](https://fpcordeiro.github.io/tidyaudit/reference/filter_drop.md)
-  (prints diagnostics but no trail recording)
-
-- `.label` provided: warns that label is ignored
+The filtered table.
 
 ## See also
 
@@ -158,54 +122,32 @@ Other operation taps:
 ## Examples
 
 ``` r
-df <- data.frame(id = 1:10, amount = 1:10 * 100, flag = rep(c(TRUE, FALSE), 5))
+orders <- data.frame(id = 1:4, amount = c(100, 200, 300, 400))
 
-# With trail
-trail <- audit_trail("filter_example")
-result <- df |>
+trail <- audit_trail("example")
+orders |>
   audit_tap(trail, "raw") |>
-  filter_tap(amount > 300, .trail = trail, .label = "big_only")
-#> ℹ filter_tap: amount > 300
-#> Dropped 3 of 10 rows (30.0%)
-print(trail)
+  filter_tap(amount > 150, .trail = trail, .label = "large", .stat = amount)
+#> ℹ filter_tap: amount > 150
+#> Dropped 1 of 4 rows (25.0%)
+#> Stat amount: dropped 100 of 1,000
+#>   id amount
+#> 1  2    200
+#> 2  3    300
+#> 3  4    400
+trail
 #> 
-#> ── Audit Trail: "filter_example" ───────────────────────────────────────────────
-#> Created: 2027-01-01 22:24:16
+#> ── Audit Trail: "example" ──────────────────────────────────────────────────────
+#> Created: 2027-01-01 22:29:05
 #> Snapshots: 2
 #> 
-#>   #  Label     Rows  Cols  NAs  Type                        
-#>   ─  ────────  ────  ────  ───  ────────────────────────────
-#>   1  raw         10     3    0  tap                         
-#>   2  big_only     7     3    0  filter (dropped 3 rows, 30%)
+#>   #  Label  Rows  Cols  NAs  Type                        
+#>   ─  ─────  ────  ────  ───  ────────────────────────────
+#>   1  raw       4     2    0  tap                         
+#>   2  large     3     2    0  filter (dropped 1 rows, 25%)
 #> 
 #> Changes:
-#>   From  To        Rows  Cols  NAs
-#>   ────  ────────  ────  ────  ───
-#>   raw   big_only    -3     =    =
-
-# Inverse: drop matching rows
-trail2 <- audit_trail("filter_out_example")
-result2 <- df |>
-  audit_tap(trail2, "raw") |>
-  filter_out_tap(flag == FALSE, .trail = trail2, .label = "flagged_only")
-#> ℹ filter_out_tap: flag == FALSE
-#> Removed 5 of 10 rows (50.0%)
-print(trail2)
-#> 
-#> ── Audit Trail: "filter_out_example" ───────────────────────────────────────────
-#> Created: 2027-01-01 22:24:16
-#> Snapshots: 2
-#> 
-#>   #  Label         Rows  Cols  NAs  Type                        
-#>   ─  ────────────  ────  ────  ───  ────────────────────────────
-#>   1  raw             10     3    0  tap                         
-#>   2  flagged_only     5     3    0  filter (removed 5 rows, 50%)
-#> 
-#> Changes:
-#>   From  To            Rows  Cols  NAs
-#>   ────  ────────────  ────  ────  ───
-#>   raw   flagged_only    -5     =    =
-
-# Without trail (plain filter)
-result3 <- filter_tap(df, amount > 300)
+#>   From  To     Rows  Cols  NAs
+#>   ────  ─────  ────  ────  ───
+#>   raw   large    -1     =    =
 ```

@@ -1,12 +1,13 @@
 # Write an Audit Trail to a File
 
-Saves an
-[`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md)
-to disk as either an RDS file (default) or a JSON file. The RDS format
-preserves all R types and can be restored perfectly with
+Deprecated since tidyaudit 0.3.0. Please use
+[`audit_pipeline()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_pipeline.md)
+instead.
+
+Saves a trail for
 [`read_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/read_trail.md).
-The JSON format produces a human-readable representation suitable for
-archiving or interoperability with other tools.
+RDS keeps everything. JSON can be read by other tools, but results of
+`.fns` may lose their R classes.
 
 ## Usage
 
@@ -18,44 +19,24 @@ write_trail(.trail, file, format = c("rds", "json"))
 
 - .trail:
 
-  An
-  [`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md)
-  object.
+  An audit trail made by
+  [`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md).
 
 - file:
 
-  Path to the output file. A `.rds` extension is conventional for
-  `format = "rds"`; `.json` for `format = "json"`.
+  Path of the file to write.
 
 - format:
 
-  One of `"rds"` (default) or `"json"`. The JSON format requires the
-  jsonlite package to be installed.
+  `"rds"` or `"json"`. JSON needs the jsonlite package.
 
 ## Value
 
 `.trail`, invisibly.
 
-## Note
-
-JSON and HTML use 17 significant digits for numeric diagnostics. Missing
-numbers are `null`, and non-finite numbers use the strings `"Inf"`,
-`"-Inf"` and `"NaN"`.
-[`tab_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/tab_tap.md)
-tables retain their labels and numeric counts. Other custom results (the
-`custom` field, populated via `.fns` in
-[`audit_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_tap.md))
-are serialised on a best-effort basis for JSON output. Complex R objects
-such as environments or functions cannot be represented in JSON and will
-cause an error.
-
 ## See also
 
-[`read_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/read_trail.md),
-[`trail_to_list()`](https://fpcordeiro.github.io/tidyaudit/reference/trail_to_list.md)
-
 Other audit export:
-[`audit_export()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_export.md),
 [`read_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/read_trail.md),
 [`trail_to_df()`](https://fpcordeiro.github.io/tidyaudit/reference/trail_to_df.md),
 [`trail_to_list()`](https://fpcordeiro.github.io/tidyaudit/reference/trail_to_list.md)
@@ -65,7 +46,15 @@ Other audit export:
 ``` r
 trail <- audit_trail("example")
 mtcars |> audit_tap(trail, "raw")
-tmp <- tempfile(fileext = ".rds")
-write_trail(trail, tmp)
-restored <- read_trail(tmp)
+file <- tempfile(fileext = ".rds")
+write_trail(trail, file)
+read_trail(file)
+#> 
+#> ── Audit Trail: "example" ──────────────────────────────────────────────────────
+#> Created: 2027-01-01 22:29:07
+#> Snapshots: 1
+#> 
+#>   #  Label  Rows  Cols  NAs  Type
+#>   ─  ─────  ────  ────  ───  ────
+#>   1  raw      32    11    0  tap 
 ```

@@ -27,5 +27,11 @@ Other pipeline audit:
 
 ``` r
 audit_last()
-#> NULL
+#> 
+#> ── Pipeline audit: "code block" ────────────────────────────────────────────────
+#> 1 statement · 1 table · 2 steps
+#> Ran in 70 ms (audit overhead 65 ms)
+#> 
+#> Findings: 0 high · 0 medium · 1 info
+#> ℹ filter dropped 56.2% of rows (mpg > 20): 32 to 14
 ```

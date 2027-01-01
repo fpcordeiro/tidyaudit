@@ -1,55 +1,47 @@
 # Create an Audit Trail
 
-Creates an audit trail object that captures metadata snapshots at each
-step of a data pipeline. The trail uses environment-based reference
-semantics so it can be modified in place inside pipes via
-[`audit_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_tap.md).
+Deprecated since tidyaudit 0.3.0. Please use
+[`audit_pipeline()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_pipeline.md)
+instead, which audits your scripts as they are.
+
+An audit trail collects snapshots of a table along a pipeline: its size,
+columns and missing values.
+[`audit_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_tap.md)
+and the other taps add them from inside the pipe.
 
 ## Usage
 
 ``` r
-# S3 method for class 'audit_snap'
-print(x, ...)
-
 audit_trail(name = NULL)
 
 # S3 method for class 'audit_trail'
 print(x, show_custom = TRUE, ...)
+
+# S3 method for class 'audit_snap'
+print(x, ...)
 ```
 
 ## Arguments
 
-- x:
-
-  An object to print.
-
-- ...:
-
-  Additional arguments (currently unused).
-
 - name:
 
-  Optional name for the trail. If `NULL`, a timestamped name is
-  generated automatically.
+  Name of the trail. Defaults to one with the date and time.
+
+- x:
+
+  An audit trail, or one of its snapshots.
 
 - show_custom:
 
-  Logical. If `TRUE` (default), inline annotations (one indented line
-  per custom function) are printed below each snapshot that has custom
-  diagnostics. Set to `FALSE` to suppress them and display only the main
-  timeline table.
+  If `FALSE`, leave out the results of `.fns`.
+
+- ...:
+
+  Not used.
 
 ## Value
 
-An `audit_trail` object (S3 class wrapping an environment).
-
-## Details
-
-Snapshot NA counts follow
-[`diagnose_nas()`](https://fpcordeiro.github.io/tidyaudit/reference/diagnose_nas.md).
-Each column counts at most one missing observation per row, including
-for matrix columns. The snapshot total includes every column, even when
-the stored schema is filtered.
+An `audit_trail` object. The taps change it in place.
 
 ## See also
 
@@ -62,12 +54,24 @@ Other audit trail:
 ## Examples
 
 ``` r
-trail <- audit_trail("my_analysis")
-print(trail)
+trail <- audit_trail("example")
+mtcars |>
+  audit_tap(trail, "raw") |>
+  dplyr::filter(mpg > 20) |>
+  audit_tap(trail, "filtered")
+trail
 #> 
-#> ── Audit Trail: "my_analysis" ──────────────────────────────────────────────────
-#> Created: 2027-01-01 22:24:13
-#> Snapshots: 0
+#> ── Audit Trail: "example" ──────────────────────────────────────────────────────
+#> Created: 2027-01-01 22:29:03
+#> Snapshots: 2
 #> 
-#> ℹ No snapshots recorded yet. Use `audit_tap()` in a pipe to add snapshots.
+#>   #  Label     Rows  Cols  NAs  Type
+#>   ─  ────────  ────  ────  ───  ────
+#>   1  raw         32    11    0  tap 
+#>   2  filtered    14    11    0  tap 
+#> 
+#> Changes:
+#>   From  To        Rows  Cols  NAs
+#>   ────  ────────  ────  ────  ───
+#>   raw   filtered   -18     =    =
 ```

@@ -1,8 +1,10 @@
 # Record a Pipeline Snapshot
 
-Transparent pipe pass-through that captures a metadata snapshot and
-appends it to an audit trail. Returns `.data` unchanged — the function's
-only purpose is its side effect on `.trail`.
+Deprecated since tidyaudit 0.3.0. Please use
+[`audit_pipeline()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_pipeline.md)
+instead.
+
+Adds a snapshot of `.data` to the trail and returns `.data` unchanged.
 
 ## Usage
 
@@ -22,70 +24,62 @@ audit_tap(
 
 - .data:
 
-  A data.frame or tibble flowing through the pipe.
+  A data frame.
 
 - .trail:
 
-  An
-  [`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md)
-  object.
+  An audit trail made by
+  [`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md).
 
 - .label:
 
-  Optional character label for this snapshot. If `NULL`, an
-  auto-generated label like `"step_1"` is used.
+  Name of the snapshot, which must be new in the trail. Defaults to
+  `"step_1"`, `"step_2"` and so on.
 
 - .fns:
 
-  Optional named list of diagnostic functions (or formula lambdas) to
-  run on `.data`. Results are stored in the snapshot.
+  Named list of functions or formulas to run on `.data`. The snapshot
+  keeps their results.
 
 - .numeric_summary:
 
-  Logical. If `FALSE`, skip numeric summary computation in the snapshot
-  (default `TRUE`).
+  If `FALSE`, do not summarize the numeric columns.
 
-- .cols_include:
+- .cols_include, .cols_exclude:
 
-  Character vector of column names to include in the snapshot schema, or
-  `NULL` (the default) to include all columns. Mutually exclusive with
-  `.cols_exclude`.
-
-- .cols_exclude:
-
-  Character vector of column names to exclude from the snapshot schema,
-  or `NULL` (the default). Mutually exclusive with `.cols_include`.
+  Names of the columns to describe, or to leave out. Only one of the two
+  can be given. By default, every column is described.
 
 ## Value
 
-`.data`, unchanged, returned invisibly. The function is a transparent
-pass-through; its only effect is the side effect on `.trail`.
+`.data`, invisibly.
 
 ## See also
 
 Other audit trail:
 [`audit_diff()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_diff.md),
 [`audit_report()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_report.md),
-[`print.audit_snap()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md),
+[`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md),
 [`tab_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/tab_tap.md)
 
 ## Examples
 
 ``` r
 trail <- audit_trail("example")
-result <- mtcars |>
-  audit_tap(trail, "raw") |>
+mtcars |>
+  audit_tap(trail, "raw", .fns = list(cars = nrow)) |>
   dplyr::filter(mpg > 20) |>
   audit_tap(trail, "filtered")
-print(trail)
+trail
 #> 
 #> ── Audit Trail: "example" ──────────────────────────────────────────────────────
-#> Created: 2027-01-01 22:24:13
+#> Created: 2027-01-01 22:29:02
 #> Snapshots: 2
 #> 
 #>   #  Label     Rows  Cols  NAs  Type
 #>   ─  ────────  ────  ────  ───  ────
 #>   1  raw         32    11    0  tap 
+#>      ↳ cars: 32
 #>   2  filtered    14    11    0  tap 
 #> 
 #> Changes:

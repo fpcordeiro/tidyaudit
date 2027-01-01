@@ -97,6 +97,9 @@ unchanged — three taps, three snapshots, one timeline.</p>
 <span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">trail</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/audit_trail.html">audit_trail</a></span><span class="op">(</span><span class="st">"order_pipeline"</span><span class="op">)</span></span>
+<span><span class="co">#&gt; Warning: Audit trails and the `*_tap()` functions were deprecated in tidyaudit 0.3.0.</span></span>
+<span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> Please use `audit_pipeline()` instead.</span></span>
+<span><span class="co">#&gt; <span style="color: #555555;">This warning is displayed once per session.</span></span></span>
 <span></span>
 <span><span class="va">result</span> <span class="op">&lt;-</span> <span class="va">orders</span> <span class="op">|&gt;</span></span>
 <span>  <span class="fu"><a href="../reference/audit_tap.html">audit_tap</a></span><span class="op">(</span><span class="va">trail</span>, <span class="st">"raw"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
@@ -109,7 +112,7 @@ unchanged — three taps, three snapshots, one timeline.</p>
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">trail</span><span class="op">)</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Audit Trail: </span><span style="color: #0000BB; font-weight: bold;">"order_pipeline"</span> <span style="color: #00BBBB;">───────────────────────────────────────────────</span></span></span>
-<span><span class="co">#&gt; Created: 2027-01-01 22:24:24</span></span>
+<span><span class="co">#&gt; Created: 2027-01-01 22:29:12</span></span>
 <span><span class="co">#&gt; Snapshots: 3</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt;   #  Label          Rows  Cols  NAs  Type</span></span>
@@ -159,7 +162,7 @@ and duplicate key information automatically:</p>
 <span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">trail2</span><span class="op">)</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Audit Trail: </span><span style="color: #0000BB; font-weight: bold;">"join_pipeline"</span> <span style="color: #00BBBB;">────────────────────────────────────────────────</span></span></span>
-<span><span class="co">#&gt; Created: 2027-01-01 22:24:24</span></span>
+<span><span class="co">#&gt; Created: 2027-01-01 22:29:12</span></span>
 <span><span class="co">#&gt; Snapshots: 2</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt;   #  Label        Rows  Cols  NAs  Type                                </span></span>
@@ -204,7 +207,7 @@ dropped:</p>
 <span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">trail3</span><span class="op">)</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Audit Trail: </span><span style="color: #0000BB; font-weight: bold;">"filter_pipeline"</span> <span style="color: #00BBBB;">──────────────────────────────────────────────</span></span></span>
-<span><span class="co">#&gt; Created: 2027-01-01 22:24:24</span></span>
+<span><span class="co">#&gt; Created: 2027-01-01 22:29:12</span></span>
 <span><span class="co">#&gt; Snapshots: 3</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt;   #  Label          Rows  Cols  NAs  Type                          </span></span>
@@ -263,11 +266,11 @@ did:</p>
 <div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/audit_report.html">audit_report</a></span><span class="op">(</span><span class="va">trail3</span><span class="op">)</span></span>
 <span><span class="co">#&gt; ── Audit Report: <span style="color: #0000BB;">"filter_pipeline"</span> ─────────────────────────────────────────────</span></span>
-<span><span class="co">#&gt; Created: 2027-01-01 22:24:24</span></span>
+<span><span class="co">#&gt; Created: 2027-01-01 22:29:12</span></span>
 <span><span class="co">#&gt; Total snapshots: 3</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Audit Trail: </span><span style="color: #0000BB; font-weight: bold;">"filter_pipeline"</span> <span style="color: #00BBBB;">──────────────────────────────────────────────</span></span></span>
-<span><span class="co">#&gt; Created: 2027-01-01 22:24:24</span></span>
+<span><span class="co">#&gt; Created: 2027-01-01 22:29:12</span></span>
 <span><span class="co">#&gt; Snapshots: 3</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt;   #  Label          Rows  Cols  NAs  Type                          </span></span>
@@ -361,7 +364,7 @@ snapshot row:</p>
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">trail4</span><span class="op">)</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Audit Trail: </span><span style="color: #0000BB; font-weight: bold;">"custom_example"</span> <span style="color: #00BBBB;">───────────────────────────────────────────────</span></span></span>
-<span><span class="co">#&gt; Created: 2027-01-01 22:24:25</span></span>
+<span><span class="co">#&gt; Created: 2027-01-01 22:29:12</span></span>
 <span><span class="co">#&gt; Snapshots: 2</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt;   #  Label          Rows  Cols  NAs  Type</span></span>
@@ -396,7 +399,7 @@ list): <code>fn_name: [complex -- see audit_report()]</code>
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">trail4</span>, show_custom <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Audit Trail: </span><span style="color: #0000BB; font-weight: bold;">"custom_example"</span> <span style="color: #00BBBB;">───────────────────────────────────────────────</span></span></span>
-<span><span class="co">#&gt; Created: 2027-01-01 22:24:25</span></span>
+<span><span class="co">#&gt; Created: 2027-01-01 22:29:12</span></span>
 <span><span class="co">#&gt; Snapshots: 2</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt;   #  Label          Rows  Cols  NAs  Type</span></span>
@@ -444,7 +447,7 @@ settings.</p>
 <span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">trail_ctrl</span><span class="op">)</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Audit Trail: </span><span style="color: #0000BB; font-weight: bold;">"snapshot_controls"</span> <span style="color: #00BBBB;">────────────────────────────────────────────</span></span></span>
-<span><span class="co">#&gt; Created: 2027-01-01 22:24:25</span></span>
+<span><span class="co">#&gt; Created: 2027-01-01 22:29:13</span></span>
 <span><span class="co">#&gt; Snapshots: 2</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt;   #  Label          Rows  Cols  NAs  Type</span></span>
@@ -507,7 +510,7 @@ steps:</p>
 <span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">trail_tab</span><span class="op">)</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Audit Trail: </span><span style="color: #0000BB; font-weight: bold;">"tab_pipeline"</span> <span style="color: #00BBBB;">─────────────────────────────────────────────────</span></span></span>
-<span><span class="co">#&gt; Created: 2027-01-01 22:24:25</span></span>
+<span><span class="co">#&gt; Created: 2027-01-01 22:29:13</span></span>
 <span><span class="co">#&gt; Snapshots: 2</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt;   #  Label          Rows  Cols  NAs  Type</span></span>
@@ -565,36 +568,30 @@ formats.</p>
 <code class="sourceCode R"><span><span class="co"># As a plain R list (suitable for jsonlite::toJSON())</span></span>
 <span><span class="va">trail_list</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/trail_to_list.html">trail_to_list</a></span><span class="op">(</span><span class="va">trail3</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/utils/str.html" class="external-link">str</a></span><span class="op">(</span><span class="va">trail_list</span>, max.level <span class="op">=</span> <span class="fl">2</span><span class="op">)</span></span>
-<span><span class="co">#&gt; List of 6</span></span>
+<span><span class="co">#&gt; List of 4</span></span>
 <span><span class="co">#&gt;  $ name       : chr "filter_pipeline"</span></span>
-<span><span class="co">#&gt;  $ created_at : chr "2027-01-01T22:24:24Z"</span></span>
+<span><span class="co">#&gt;  $ created_at : chr "2027-01-01T22:29:12Z"</span></span>
 <span><span class="co">#&gt;  $ n_snapshots: int 3</span></span>
 <span><span class="co">#&gt;  $ snapshots  :List of 3</span></span>
-<span><span class="co">#&gt;   ..$ raw          :List of 26</span></span>
-<span><span class="co">#&gt;   ..$ complete_only:List of 26</span></span>
-<span><span class="co">#&gt;   ..$ high_value   :List of 26</span></span>
-<span><span class="co">#&gt;  $ events     : NULL</span></span>
-<span><span class="co">#&gt;  $ keys       : NULL</span></span>
+<span><span class="co">#&gt;   ..$ raw          :List of 15</span></span>
+<span><span class="co">#&gt;   ..$ complete_only:List of 15</span></span>
+<span><span class="co">#&gt;   ..$ high_value   :List of 15</span></span>
 <span></span>
 <span><span class="co"># As a data.frame (one row per snapshot)</span></span>
 <span><span class="va">trail_df</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/trail_to_df.html">trail_to_df</a></span><span class="op">(</span><span class="va">trail3</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">trail_df</span><span class="op">)</span></span>
 <span><span class="co">#&gt;   index         label   type           timestamp nrow ncol total_nas</span></span>
-<span><span class="co">#&gt; 1     1           raw    tap 2027-01-01 22:24:24   20    4         0</span></span>
-<span><span class="co">#&gt; 2     2 complete_only filter 2027-01-01 22:24:24   12    4         0</span></span>
-<span><span class="co">#&gt; 3     3    high_value filter 2027-01-01 22:24:24    4    4         0</span></span>
+<span><span class="co">#&gt; 1     1           raw    tap 2027-01-01 22:29:12   20    4         0</span></span>
+<span><span class="co">#&gt; 2     2 complete_only filter 2027-01-01 22:29:12   12    4         0</span></span>
+<span><span class="co">#&gt; 3     3    high_value filter 2027-01-01 22:29:12    4    4         0</span></span>
 <span><span class="co">#&gt;    all_columns       schema numeric_summary      changes  diagnostics custom</span></span>
 <span><span class="co">#&gt; 1 id, cust.... c("id", ....    c("id", ....                                 </span></span>
 <span><span class="co">#&gt; 2 id, cust.... c("id", ....    c("id", .... -8, 0, 0.... keep, st....       </span></span>
 <span><span class="co">#&gt; 3 id, cust.... c("id", ....    c("id", .... -8, 0, 0.... keep, am....       </span></span>
-<span><span class="co">#&gt;       pipeline controls snapshot_id object_id object_name version step_id event</span></span>
-<span><span class="co">#&gt; 1       orders                                                                 </span></span>
-<span><span class="co">#&gt; 2 orders, ....                                                                 </span></span>
-<span><span class="co">#&gt; 3 orders, ....                                                                 </span></span>
-<span><span class="co">#&gt;   source srcref parent_snapshot_ids level evidence</span></span>
-<span><span class="co">#&gt; 1                                                 </span></span>
-<span><span class="co">#&gt; 2                                                 </span></span>
-<span><span class="co">#&gt; 3</span></span></code></pre></div>
+<span><span class="co">#&gt;       pipeline controls</span></span>
+<span><span class="co">#&gt; 1       orders         </span></span>
+<span><span class="co">#&gt; 2 orders, ....         </span></span>
+<span><span class="co">#&gt; 3 orders, ....</span></span></code></pre></div>
 </div>
 <div class="section level3">
 <h3 id="saving-and-loading-trails">Saving and loading trails<a class="anchor" aria-label="anchor" href="#saving-and-loading-trails"></a>
@@ -607,7 +604,7 @@ formats.</p>
 <span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">restored</span><span class="op">)</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Audit Trail: </span><span style="color: #0000BB; font-weight: bold;">"filter_pipeline"</span> <span style="color: #00BBBB;">──────────────────────────────────────────────</span></span></span>
-<span><span class="co">#&gt; Created: 2027-01-01 22:24:24</span></span>
+<span><span class="co">#&gt; Created: 2027-01-01 22:29:12</span></span>
 <span><span class="co">#&gt; Snapshots: 3</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt;   #  Label          Rows  Cols  NAs  Type                          </span></span>

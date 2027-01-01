@@ -4,9 +4,9 @@
 
 Create and inspect pipeline audit trails
 
-- [`print(`*`<audit_snap>`*`)`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md)
-  [`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md)
+- [`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md)
   [`print(`*`<audit_trail>`*`)`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md)
+  [`print(`*`<audit_snap>`*`)`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md)
   : Create an Audit Trail
 - [`audit_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_tap.md)
   : Record a Pipeline Snapshot
@@ -15,18 +15,6 @@ Create and inspect pipeline audit trails
   : Compare Two Audit Trail Snapshots
 - [`audit_report()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_report.md)
   : Generate an Audit Report
-
-## Audited Execution
-
-Capture data-frame lineage without per-step taps
-
-- [`audit_source()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_source.md)
-  : Audit a Script File End to End
-- [`audit_record()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_record.md)
-  : Record Data-Frame Lineage for a Block of Code
-- [`audit_start()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_start.md)
-  [`audit_stop()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_start.md)
-  : Audit an Interactive Session
 
 ## Pipeline Audit
 
@@ -63,7 +51,7 @@ Pipeline taps with enriched diagnostics
 Save, load, and visualize trails
 
 - [`audit_export()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_export.md)
-  : Export an Audit Trail as a Self-Contained HTML File
+  : Export an Audit as an HTML File
 - [`trail_to_list()`](https://fpcordeiro.github.io/tidyaudit/reference/trail_to_list.md)
   : Convert an Audit Trail to a Plain List
 - [`trail_to_df()`](https://fpcordeiro.github.io/tidyaudit/reference/trail_to_df.md)

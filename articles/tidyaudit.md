@@ -42,6 +42,9 @@ orders <- data.frame(
 )
 
 trail <- audit_trail("order_pipeline")
+#> Warning: Audit trails and the `*_tap()` functions were deprecated in tidyaudit 0.3.0.
+#> ℹ Please use `audit_pipeline()` instead.
+#> This warning is displayed once per session.
 
 result <- orders |>
   audit_tap(trail, "raw") |>
@@ -58,7 +61,7 @@ Print the trail to see the full timeline:
 print(trail)
 #> 
 #> ── Audit Trail: "order_pipeline" ───────────────────────────────────────────────
-#> Created: 2027-01-01 22:24:24
+#> Created: 2027-01-01 22:29:12
 #> Snapshots: 3
 #> 
 #>   #  Label          Rows  Cols  NAs  Type
@@ -114,7 +117,7 @@ result2 <- orders |>
 print(trail2)
 #> 
 #> ── Audit Trail: "join_pipeline" ────────────────────────────────────────────────
-#> Created: 2027-01-01 22:24:24
+#> Created: 2027-01-01 22:29:12
 #> Snapshots: 2
 #> 
 #>   #  Label        Rows  Cols  NAs  Type                                
@@ -166,7 +169,7 @@ result3 <- orders |>
 print(trail3)
 #> 
 #> ── Audit Trail: "filter_pipeline" ──────────────────────────────────────────────
-#> Created: 2027-01-01 22:24:24
+#> Created: 2027-01-01 22:29:12
 #> Snapshots: 3
 #> 
 #>   #  Label          Rows  Cols  NAs  Type                          
@@ -231,11 +234,11 @@ prints the complete trail summary plus all consecutive diffs in one call
 
 audit_report(trail3)
 #> ── Audit Report: "filter_pipeline" ─────────────────────────────────────────────
-#> Created: 2027-01-01 22:24:24
+#> Created: 2027-01-01 22:29:12
 #> Total snapshots: 3
 #> 
 #> ── Audit Trail: "filter_pipeline" ──────────────────────────────────────────────
-#> Created: 2027-01-01 22:24:24
+#> Created: 2027-01-01 22:29:12
 #> Snapshots: 3
 #> 
 #>   #  Label          Rows  Cols  NAs  Type                          
@@ -336,7 +339,7 @@ row:
 print(trail4)
 #> 
 #> ── Audit Trail: "custom_example" ───────────────────────────────────────────────
-#> Created: 2027-01-01 22:24:25
+#> Created: 2027-01-01 22:29:12
 #> Snapshots: 2
 #> 
 #>   #  Label          Rows  Cols  NAs  Type
@@ -369,7 +372,7 @@ To suppress annotations and display only the main table:
 print(trail4, show_custom = FALSE)
 #> 
 #> ── Audit Trail: "custom_example" ───────────────────────────────────────────────
-#> Created: 2027-01-01 22:24:25
+#> Created: 2027-01-01 22:29:12
 #> Snapshots: 2
 #> 
 #>   #  Label          Rows  Cols  NAs  Type
@@ -412,7 +415,7 @@ wide_data |>
 print(trail_ctrl)
 #> 
 #> ── Audit Trail: "snapshot_controls" ────────────────────────────────────────────
-#> Created: 2027-01-01 22:24:25
+#> Created: 2027-01-01 22:29:13
 #> Snapshots: 2
 #> 
 #>   #  Label          Rows  Cols  NAs  Type
@@ -484,7 +487,7 @@ result_tab <- orders |>
 print(trail_tab)
 #> 
 #> ── Audit Trail: "tab_pipeline" ─────────────────────────────────────────────────
-#> Created: 2027-01-01 22:24:25
+#> Created: 2027-01-01 22:29:13
 #> Snapshots: 2
 #> 
 #>   #  Label          Rows  Cols  NAs  Type
@@ -540,36 +543,30 @@ formats.
 # As a plain R list (suitable for jsonlite::toJSON())
 trail_list <- trail_to_list(trail3)
 str(trail_list, max.level = 2)
-#> List of 6
+#> List of 4
 #>  $ name       : chr "filter_pipeline"
-#>  $ created_at : chr "2027-01-01T22:24:24Z"
+#>  $ created_at : chr "2027-01-01T22:29:12Z"
 #>  $ n_snapshots: int 3
 #>  $ snapshots  :List of 3
-#>   ..$ raw          :List of 26
-#>   ..$ complete_only:List of 26
-#>   ..$ high_value   :List of 26
-#>  $ events     : NULL
-#>  $ keys       : NULL
+#>   ..$ raw          :List of 15
+#>   ..$ complete_only:List of 15
+#>   ..$ high_value   :List of 15
 
 # As a data.frame (one row per snapshot)
 trail_df <- trail_to_df(trail3)
 print(trail_df)
 #>   index         label   type           timestamp nrow ncol total_nas
-#> 1     1           raw    tap 2027-01-01 22:24:24   20    4         0
-#> 2     2 complete_only filter 2027-01-01 22:24:24   12    4         0
-#> 3     3    high_value filter 2027-01-01 22:24:24    4    4         0
+#> 1     1           raw    tap 2027-01-01 22:29:12   20    4         0
+#> 2     2 complete_only filter 2027-01-01 22:29:12   12    4         0
+#> 3     3    high_value filter 2027-01-01 22:29:12    4    4         0
 #>    all_columns       schema numeric_summary      changes  diagnostics custom
 #> 1 id, cust.... c("id", ....    c("id", ....                                 
 #> 2 id, cust.... c("id", ....    c("id", .... -8, 0, 0.... keep, st....       
 #> 3 id, cust.... c("id", ....    c("id", .... -8, 0, 0.... keep, am....       
-#>       pipeline controls snapshot_id object_id object_name version step_id event
-#> 1       orders                                                                 
-#> 2 orders, ....                                                                 
-#> 3 orders, ....                                                                 
-#>   source srcref parent_snapshot_ids level evidence
-#> 1                                                 
-#> 2                                                 
-#> 3
+#>       pipeline controls
+#> 1       orders         
+#> 2 orders, ....         
+#> 3 orders, ....
 ```
 
 ### Saving and loading trails
@@ -584,7 +581,7 @@ restored <- read_trail(tmp_rds)
 print(restored)
 #> 
 #> ── Audit Trail: "filter_pipeline" ──────────────────────────────────────────────
-#> Created: 2027-01-01 22:24:24
+#> Created: 2027-01-01 22:29:12
 #> Snapshots: 3
 #> 
 #>   #  Label          Rows  Cols  NAs  Type                          

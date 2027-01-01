@@ -1,8 +1,11 @@
 # Generate an Audit Report
 
-Prints a full audit report for a trail, including the trail summary, all
-diffs between consecutive snapshots, custom diagnostic results, and a
-final data profile.
+Deprecated since tidyaudit 0.3.0. Please use
+[`audit_pipeline()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_pipeline.md)
+instead.
+
+Prints a trail, the changes from each snapshot to the next, the results
+of `.fns` and a profile of the last table.
 
 ## Usage
 
@@ -14,13 +17,12 @@ audit_report(.trail, format = "console")
 
 - .trail:
 
-  An
-  [`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md)
-  object.
+  An audit trail made by
+  [`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md).
 
 - format:
 
-  Report format. Currently only `"console"` is supported.
+  Only `"console"` is supported.
 
 ## Value
 
@@ -31,7 +33,7 @@ audit_report(.trail, format = "console")
 Other audit trail:
 [`audit_diff()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_diff.md),
 [`audit_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_tap.md),
-[`print.audit_snap()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md),
+[`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md),
 [`tab_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/tab_tap.md)
 
 ## Examples
@@ -44,12 +46,12 @@ mtcars |>
   audit_tap(trail, "filtered")
 audit_report(trail)
 #> ── Audit Report: "example" ─────────────────────────────────────────────────────
-#> Created: 2027-01-01 22:24:12
+#> Created: 2027-01-01 22:29:02
 #> Total snapshots: 2
 #> 
 #> 
 #> ── Audit Trail: "example" ──────────────────────────────────────────────────────
-#> Created: 2027-01-01 22:24:12
+#> Created: 2027-01-01 22:29:02
 #> Snapshots: 2
 #> 
 #>   #  Label     Rows  Cols  NAs  Type

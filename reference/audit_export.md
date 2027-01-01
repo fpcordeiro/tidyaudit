@@ -1,9 +1,15 @@
-# Export an Audit Trail as a Self-Contained HTML File
+# Export an Audit as an HTML File
 
-Produces a standalone HTML file that visualises the audit trail as an
-interactive pipeline flow diagram. The file is completely self-contained
-— no server, internet connection, or R installation is required to view
-it. Open it in any browser.
+Writes the report of a pipeline audit: one HTML file that opens in any
+browser, also without an internet connection.
+[`audit_pipeline()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_pipeline.md)
+and
+[`audit_on()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_on.md)
+write it themselves when they are given a `report`. Needs the jsonlite
+package.
+
+Exporting an audit trail is deprecated since tidyaudit 0.3.0. It still
+writes the snapshots as a diagram.
 
 ## Usage
 
@@ -15,65 +21,33 @@ audit_export(.trail, file = NULL)
 
 - .trail:
 
-  An
-  [`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md)
-  object, or the `pipeline_audit` returned by
+  The audit returned by
   [`audit_pipeline()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_pipeline.md),
-  which is written as a pipeline report instead.
+  [`audit_off()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_on.md)
+  or
+  [`audit_last()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_last.md),
+  or an audit trail made by
+  [`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md).
 
 - file:
 
-  Path to the output `.html` file. If `NULL` (the default), writes to a
-  temporary file and opens it in the default browser via
-  [`utils::browseURL()`](https://rdrr.io/r/utils/browseURL.html). The
-  report of a pipeline audit is not written over one of the scripts that
-  ran or over a file the pipeline read or wrote, and replaces a file
-  that is already there only if that file is empty or is an earlier
-  audit report.
+  Path of the HTML file. By default, a temporary file that opens in the
+  browser. A file that already exists is replaced only if it is empty or
+  an earlier report. The diagram of a trail replaces any file.
 
 ## Value
 
-The file path (character), invisibly.
-
-## Details
-
-The trail is serialised via
-[`trail_to_list()`](https://fpcordeiro.github.io/tidyaudit/reference/trail_to_list.md)
-and embedded as JSON inside an HTML template with inline CSS and vanilla
-JavaScript. The visualisation features:
-
-- Horizontal pipeline flow diagram with colour-coded nodes per operation
-  type (snapshot, join, filter).
-
-- Edges annotated with key deltas (match rate, drop \\ added).
-
-- Clickable nodes expanding to show column schema, operation
-  diagnostics, and custom `.fns` results.
-
-- Clickable edges showing the full diff between adjacent snapshots.
-
-- Light / dark theme toggle.
-
-- Collapsible JSON export panel.
+The path of the file, invisibly.
 
 ## See also
 
-[`trail_to_list()`](https://fpcordeiro.github.io/tidyaudit/reference/trail_to_list.md),
-[`write_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/write_trail.md)
-
-Other audit export:
-[`read_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/read_trail.md),
-[`trail_to_df()`](https://fpcordeiro.github.io/tidyaudit/reference/trail_to_df.md),
-[`trail_to_list()`](https://fpcordeiro.github.io/tidyaudit/reference/trail_to_list.md),
-[`write_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/write_trail.md)
+[`audit_pipeline()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_pipeline.md)
 
 ## Examples
 
 ``` r
-# \donttest{
-trail <- audit_trail("demo")
-mtcars |> audit_tap(trail, "raw")
-dplyr::filter(mtcars, mpg > 20) |> audit_tap(trail, "filtered")
-audit_export(trail, tempfile(fileext = ".html"))
-# }
+audit <- audit_pipeline({
+  cars <- dplyr::filter(mtcars, mpg > 20)
+}, quiet = TRUE, open = FALSE)
+audit_export(audit, tempfile(fileext = ".html"))
 ```

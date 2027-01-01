@@ -1,12 +1,12 @@
 # Read an Audit Trail from a File
 
-Restores an
-[`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md)
-previously saved with
-[`write_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/write_trail.md).
-The file format is detected automatically from the file extension
-(`.rds` for RDS, `.json` for JSON), or can be specified explicitly via
-`format`.
+Deprecated since tidyaudit 0.3.0. Please use
+[`audit_pipeline()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_pipeline.md)
+instead.
+
+Reads a trail that
+[`write_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/write_trail.md)
+saved, also with an earlier version of tidyaudit.
 
 ## Usage
 
@@ -18,28 +18,19 @@ read_trail(file, format = NULL)
 
 - file:
 
-  Path to an RDS or JSON file created by
-  [`write_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/write_trail.md).
+  Path of the file.
 
 - format:
 
-  One of `"rds"`, `"json"`, or `NULL` (default). When `NULL`, the format
-  is inferred from the file extension.
+  `"rds"` or `"json"`. By default, the extension of the file decides.
 
 ## Value
 
-A reconstructed
-[`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md)
-object. JSON restores built-in snapshots and tabulations, including
-older files with missing numbers encoded as strings. Use RDS for exact R
-classes in custom diagnostics.
+An `audit_trail` object.
 
 ## See also
 
-[`write_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/write_trail.md)
-
 Other audit export:
-[`audit_export()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_export.md),
 [`trail_to_df()`](https://fpcordeiro.github.io/tidyaudit/reference/trail_to_df.md),
 [`trail_to_list()`](https://fpcordeiro.github.io/tidyaudit/reference/trail_to_list.md),
 [`write_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/write_trail.md)
@@ -49,13 +40,12 @@ Other audit export:
 ``` r
 trail <- audit_trail("example")
 mtcars |> audit_tap(trail, "raw")
-tmp <- tempfile(fileext = ".rds")
-write_trail(trail, tmp)
-restored <- read_trail(tmp)
-print(restored)
+file <- tempfile(fileext = ".rds")
+write_trail(trail, file)
+read_trail(file)
 #> 
 #> ── Audit Trail: "example" ──────────────────────────────────────────────────────
-#> Created: 2027-01-01 22:24:16
+#> Created: 2027-01-01 22:29:06
 #> Snapshots: 1
 #> 
 #>   #  Label  Rows  Cols  NAs  Type

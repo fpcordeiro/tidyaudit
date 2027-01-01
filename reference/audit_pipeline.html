@@ -231,16 +231,16 @@ gone or changed may only be something it did not get to.</p>
 <span class="r-in"><span><span class="op">)</span>, <span class="va">script</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">audit</span> <span class="op">&lt;-</span> <span class="fu">audit_pipeline</span><span class="op">(</span><span class="va">script</span>, open <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> </span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Pipeline audit: </span><span style="color: #0000BB; font-weight: bold;">"file188d7c3ef9df.R"</span> <span style="color: #00BBBB;">────────────────────────────────────────</span></span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Pipeline audit: </span><span style="color: #0000BB; font-weight: bold;">"file18952390c4e6.R"</span> <span style="color: #00BBBB;">────────────────────────────────────────</span></span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> 4 statements · 4 tables · 4 steps</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> Ran in 43 ms (audit overhead 37 ms)</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> Ran in 32 ms (audit overhead 26 ms)</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="font-weight: bold;">Findings:</span> 1 high · 2 medium · 0 info</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BB0000;">✖</span> <span style="font-style: italic;">file188d7c3ef9df.R:5 </span>left_join added 1 row through repeated matches on</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BB0000;">✖</span> <span style="font-style: italic;">file18952390c4e6.R:5 </span>left_join added 1 row through repeated matches on</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> `customer` (3 in, 4 out)</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">file188d7c3ef9df.R:4 </span>filter dropped 1 row because the condition was NA</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">file18952390c4e6.R:4 </span>filter dropped 1 row because the condition was NA</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> (amount &gt; 15)</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">file188d7c3ef9df.R:5 </span>left_join: 2 of 3 rows (66.7%) found no match</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">file18952390c4e6.R:5 </span>left_join: 2 of 3 rows (66.7%) found no match</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co"># A block of code, with the column that should identify each row</span></span></span>
 <span class="r-in"><span><span class="fu">audit_pipeline</span><span class="op">(</span><span class="op">{</span></span></span>
@@ -250,7 +250,7 @@ gone or changed may only be something it did not get to.</p>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Pipeline audit: </span><span style="color: #0000BB; font-weight: bold;">"code block"</span> <span style="color: #00BBBB;">────────────────────────────────────────────────</span></span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> 2 statements · 2 tables · 2 steps</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> Ran in 12 ms (audit overhead 7 ms)</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> Ran in 13 ms (audit overhead 8 ms)</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="font-weight: bold;">Findings:</span> 1 high · 0 medium · 0 info</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BB0000;">✖</span> `sku` does not identify the rows of `items`</span>

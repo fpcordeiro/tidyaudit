@@ -189,16 +189,16 @@ writeLines(c(
 ), script)
 audit <- audit_pipeline(script, open = FALSE)
 #> 
-#> ── Pipeline audit: "file188d7c3ef9df.R" ────────────────────────────────────────
+#> ── Pipeline audit: "file18952390c4e6.R" ────────────────────────────────────────
 #> 4 statements · 4 tables · 4 steps
-#> Ran in 43 ms (audit overhead 37 ms)
+#> Ran in 32 ms (audit overhead 26 ms)
 #> 
 #> Findings: 1 high · 2 medium · 0 info
-#> ✖ file188d7c3ef9df.R:5 left_join added 1 row through repeated matches on
+#> ✖ file18952390c4e6.R:5 left_join added 1 row through repeated matches on
 #> `customer` (3 in, 4 out)
-#> ! file188d7c3ef9df.R:4 filter dropped 1 row because the condition was NA
+#> ! file18952390c4e6.R:4 filter dropped 1 row because the condition was NA
 #> (amount > 15)
-#> ! file188d7c3ef9df.R:5 left_join: 2 of 3 rows (66.7%) found no match
+#> ! file18952390c4e6.R:5 left_join: 2 of 3 rows (66.7%) found no match
 
 # A block of code, with the column that should identify each row
 audit_pipeline({
@@ -208,7 +208,7 @@ audit_pipeline({
 #> 
 #> ── Pipeline audit: "code block" ────────────────────────────────────────────────
 #> 2 statements · 2 tables · 2 steps
-#> Ran in 12 ms (audit overhead 7 ms)
+#> Ran in 13 ms (audit overhead 8 ms)
 #> 
 #> Findings: 1 high · 0 medium · 0 info
 #> ✖ `sku` does not identify the rows of `items`

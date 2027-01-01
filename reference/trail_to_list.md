@@ -1,13 +1,11 @@
 # Convert an Audit Trail to a Plain List
 
-Converts an
-[`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md)
-object to a plain R list suitable for serialisation with
-[`jsonlite::toJSON()`](https://rdrr.io/pkg/jsonlite/man/fromJSON.html).
-All POSIXct timestamps are converted to ISO 8601 character strings and
-data.frames are converted to lists of named rows for JSON compatibility.
-Built-in tabulations include a type marker and, for crosstabs, row and
-column labels alongside the numeric counts.
+Deprecated since tidyaudit 0.3.0. Please use
+[`audit_pipeline()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_pipeline.md)
+instead.
+
+Turns a trail into a list that can be written as JSON. Times become text
+and data frames become lists of rows.
 
 ## Usage
 
@@ -19,19 +17,16 @@ trail_to_list(.trail)
 
 - .trail:
 
-  An
-  [`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md)
-  object.
+  An audit trail made by
+  [`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md).
 
 ## Value
 
-A named list with elements `name`, `created_at` (ISO 8601 string),
-`n_snapshots`, and `snapshots` (a named list keyed by snapshot label).
+A list with `name`, `created_at`, `n_snapshots` and `snapshots`.
 
 ## See also
 
 Other audit export:
-[`audit_export()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_export.md),
 [`read_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/read_trail.md),
 [`trail_to_df()`](https://fpcordeiro.github.io/tidyaudit/reference/trail_to_df.md),
 [`write_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/write_trail.md)
@@ -41,14 +36,11 @@ Other audit export:
 ``` r
 trail <- audit_trail("example")
 mtcars |> audit_tap(trail, "raw")
-lst <- trail_to_list(trail)
-str(lst, max.level = 2)
-#> List of 6
+str(trail_to_list(trail), max.level = 2)
+#> List of 4
 #>  $ name       : chr "example"
-#>  $ created_at : chr "2027-01-01T22:24:17Z"
+#>  $ created_at : chr "2027-01-01T22:29:06Z"
 #>  $ n_snapshots: int 1
 #>  $ snapshots  :List of 1
-#>   ..$ raw:List of 26
-#>  $ events     : NULL
-#>  $ keys       : NULL
+#>   ..$ raw:List of 15
 ```

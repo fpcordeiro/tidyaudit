@@ -124,12 +124,12 @@ examined even then.
 
 Save an audit with \code{\link[=saveRDS]{saveRDS()}} and pass it as \code{baseline} the next time.
 Tables are compared by name: columns, types, row counts, missing values
-(changes of 5 percentage points or more) and the categories of text and
-factor columns (up to 30 different values). Findings are compared step by
-step and marked as new, as not checked before, or as no longer there. If an
-error kept one of the two runs from getting through all of its code,
-something listed as new, gone or changed may only be something it did not
-get to.
+(changes of 5 percentage points or more), the means of numeric columns
+(changes of 25\% or more) and the categories of text and factor columns (up
+to 30 different values). Findings are compared step by step and marked as
+new, as not checked before, or as no longer there. If an error kept one of
+the two runs from getting through all of its code, something listed as new,
+gone or changed may only be something it did not get to.
 }
 
 \examples{

@@ -74,8 +74,9 @@ file or the \code{Rscript} session. At the console, call it to finish. With
 A script that stops with an error, or quits with a status other than 0,
 leaves an audit marked as failed. To see such errors under \code{Rscript},
 \code{audit_on()} registers a handler for the session (see
-\code{\link[=globalCallingHandlers]{globalCallingHandlers()}}). \code{audit_off()} removes it when it is a statement
-of its own. Otherwise, as in \code{try(audit_off())}, it stays and does nothing.
+\code{\link[=globalCallingHandlers]{globalCallingHandlers()}}). \code{audit_off()} removes it, unless it is called
+from inside another function, as in \code{try(audit_off())}. The handler then
+stays, and does nothing.
 }
 \examples{
 script <- tempfile(fileext = ".R")

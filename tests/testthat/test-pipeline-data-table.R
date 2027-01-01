@@ -276,3 +276,16 @@ test_that("merge() of data.tables goes by the keys that are set on them", {
   expect_setequal(vapply(guessed, `[[`, "", "node"), c(pl_named(audit, "none")$id, pl_named(audit, "null")$id))
   expect_false("join_row_growth" %in% pl_codes(audit))
 })
+
+test_that("a file is linked to the table that fwrite() got, whatever its variable holds by then", {
+  skip_if_not_installed("data.table")
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  audit <- pl_in_dir(dir, pl_run(c(
+    "d <- data.frame(id = 1:3, v = 1:3)",
+    "data.table::fwrite(d, { d <- dplyr::mutate(d, v = v * 2); 'd.csv' })",
+    "k <- utils::read.csv('d.csv')"
+  )))
+  expect_length(audit$notes, 0L)
+  expect_identical(audit$nodes[[audit$io[[1L]]$node]]$op, "data.frame")
+})

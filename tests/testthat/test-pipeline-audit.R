@@ -169,6 +169,7 @@ test_that("an edit that takes its values from a package is an edit", {
 
 test_that("a table that comes with a package is made from no table of the script", {
   audit <- pl_run(c(
+    "band_members <- data.frame(name = 'John')",
     "j <- dplyr::left_join(dplyr::band_members, dplyr::filter(dplyr::band_instruments, plays == 'guitar'), by = 'name')",
     "d <- data.frame(id = 1:10)",
     "d <- dplyr::band_members"
@@ -183,6 +184,31 @@ test_that("a table that comes with a package is made from no table of the script
   # What is made from them is, as ever.
   made_from <- vapply(pl_named(audit, "j")$parents, function(id) audit$nodes[[id]]$op, "", USE.NAMES = FALSE)
   expect_identical(made_from, c("dplyr::band_members", "filter"))
+  # Whichever of its names it is known by.
+  for (code in c("a <- b <- dplyr::band_members", "b <- a <- dplyr::band_members")) {
+    audit <- pl_run(c("a <- data.frame(id = 1:10)", code))
+    expect_identical(audit$nodes[[2L]]$label, "dplyr::band_members", label = code)
+    expect_length(audit$nodes[[2L]]$parents, 0L)
+  }
+})
+
+test_that("a step that is no verb is described by the code that gave the table its value", {
+  # The code, and what is said of the table `e`.
+  labels <- c(
+    "e <- d[d$v > 1, , drop = FALSE]" = "d[d$v > 1, , drop = FALSE]",
+    "e <- head(d, 2)" = "head()",
+    "x <- e <- head(d, 2)" = "head()",
+    "e <- (d |> head(2))" = "head()",
+    "e <- { n <- sum(d$v); d[d$v > 1, , drop = FALSE] }" = "d[d$v > 1, , drop = FALSE]",
+    # Nor by any code if it can be about something else.
+    "{ n <- nrow(d); e <- as.data.frame(matrix(1:4, 2)) }" = "created outside tracked functions",
+    "e <- { y <- head(d, 2); y$z <- 1; y }" = "changed outside tracked functions"
+  )
+  for (code in names(labels)) {
+    audit <- pl_run(c("d <- data.frame(v = 1:3)", code))
+    expect_length(audit$notes, 0L)
+    expect_identical(pl_named(audit, "e")$label, labels[[code]], label = code)
+  }
 })
 
 test_that("rows dropped by NA conditions and failed conversions are flagged", {
@@ -292,7 +318,9 @@ test_that("a file is written from the table that its writer was given", {
   )
   # What is written, and the step that made it.
   given <- c("d" = "data.frame", "l$d" = "data.frame", "l[[k]]" = "data.frame",
-             "dplyr::filter(d, id > 1)" = "filter", "(d |> dplyr::filter(id > 1))" = "filter")
+             "e$l$d" = "data.frame", "get('d')" = "data.frame",
+             "dplyr::filter(d, id > 1)" = "filter", "(d |> dplyr::filter(id > 1))" = "filter",
+             "d %>% dplyr::filter(id > 1)" = "filter", "f <- dplyr::filter(d, id > 1)" = "filter")
   for (writer in writers) {
     for (table in names(given)) {
       code <- sprintf(writer, table)
@@ -300,6 +328,9 @@ test_that("a file is written from the table that its writer was given", {
         "d <- data.frame(id = 1:3, day = as.Date('2026-01-01') + 0:2, kind = factor(c('a', 'b', 'a')))",
         "l <- list(d = d)",
         "k <- 1",
+        "e <- new.env()",
+        "e$l <- l",
+        "`%>%` <- dplyr::`%>%`",
         code
       )))
       expect_length(audit$notes, 0L)
@@ -310,17 +341,170 @@ test_that("a file is written from the table that its writer was given", {
       expect_false("untracked" %in% vapply(audit$coverage, `[[`, "", "kind"), label = code)
     }
   }
-  # Through a function of the script's own, and one that changes the table first.
+  # Through functions of the script's own and of R's, and changed on the way.
   audit <- pl_in_dir(dir, pl_run(c(
-    "keep <- function(tbl, file) write.csv(tbl, file)",
-    "d <- data.frame(id = 1:3, v = c(1.5, 2, 4))",
-    "keep(d, 'whole.csv')",
+    "d <- data.frame(id = 1:3, day = as.Date('2026-01-01') + 0:2)",
+    "keep <- function(tbl, ...) write.table(tbl, ...)",
+    "keep(d, 'one.txt')",
+    "pass <- function(...) write.csv(..., row.names = FALSE)",
+    "pass(d, 'two.csv')",
+    "do.call(write.csv, list(d, 'three.csv'))",
+    "invisible(lapply(list(d), write.table, 'four.txt'))",
     "write.csv(d[d$id > 1, ], 'part.csv')"
   )))
-  from <- lapply(audit$io, function(io) audit$nodes[[io$node]])
-  expect_identical(from[[1L]]$id, pl_named(audit, "d")$id)
-  expect_identical(from[[2L]]$class, "untracked")
-  expect_identical(from[[2L]]$parents, pl_named(audit, "d")$id)
+  expect_length(audit$notes, 0L)
+  expect_length(audit$nodes, 2L)
+  d <- pl_named(audit, "d")$id
+  expect_identical(vapply(audit$io[1:4], `[[`, "", "node", USE.NAMES = FALSE), rep(d, 4L))
+  part <- audit$nodes[[audit$io[[5L]]$node]]
+  expect_identical(part$class, "untracked")
+  expect_identical(part$parents, d)
+  # A table of a package is the one that other steps had from there.
+  audit <- pl_in_dir(dir, pl_run(c("n <- dplyr::count(datasets::iris, Species)",
+                                   "write.csv(datasets::iris, 'x.csv')")))
+  expect_identical(audit$io[[1L]]$node, pl_named(audit, "n")$parents)
+  # A table of the same size need not be the one: not every get() is R's, a class can give
+  # anything for `$`, and a function of the script's own can have the name of a verb.
+  for (code in c("get <- function(name) z; write.csv(get('d'), 'x.csv')",
+                 "b <- structure(list(d = d, z = z), class = 'box'); write.csv(b$d, 'x.csv')",
+                 "filter <- function(x) { n <- dplyr::filter(x, id > 0); z }; write.csv(filter(d), 'x.csv')")) {
+    audit <- pl_in_dir(dir, pl_run(c(
+      "d <- data.frame(id = 1:3)", "z <- data.frame(id = 4:6)",
+      "`$.box` <- function(x, name) unclass(x)$z", code
+    )))
+    from <- audit$nodes[[audit$io[[1L]]$node]]
+    expect_identical(from$parents[1L], pl_named(audit, "z")$id, label = code)
+  }
+  # The variable was given another table since.
+  audit <- pl_in_dir(dir, pl_run(c(
+    "d <- data.frame(id = 1:9, day = as.Date('2026-01-01') + 0:8)",
+    "write.csv(d, { d <- data.frame(z = 1:3); 'x.csv' })"
+  )))
+  expect_identical(audit$nodes[[audit$io[[1L]]$node]]$nrow, 9L)
+  # Two results that nothing has taken yet: one is what was written.
+  audit <- pl_in_dir(dir, pl_run(c(
+    "d <- data.frame(id = 1:6, day = as.Date('2026-01-01') + 0:5)",
+    "z <- data.frame(id = 1:4)",
+    "write.csv(dplyr::filter(d, id > 1), { n <- nrow(dplyr::filter(z, id > 1)); 'two.csv' })"
+  )))
+  expect_length(audit$notes, 0L)
+  expect_identical(audit$nodes[[audit$io[[1L]]$node]]$nrow, 5L)
+  # What the writer itself still holds comes before what the name stands for.
+  skip_if_not_installed("readr")
+  audit <- pl_in_dir(dir, pl_run(c(
+    "d <- data.frame(id = 1:9)",
+    "readr::write_csv(d, { d <- data.frame(z = 1:3); 'x.csv' })"
+  )))
+  expect_identical(audit$nodes[[audit$io[[1L]]$node]]$nrow, 9L)
+})
+
+test_that("a table known only as it was written is not judged by the types it was written in", {
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  audit <- pl_in_dir(dir, pl_run(c(
+    "made <- function() data.frame(day = as.Date('2026-01-01') + 0:4, n = c(1.5, 2, 2, 3, 4))",
+    "write.csv(made(), 'made.csv')",
+    "d <- made()",
+    "write.csv(d[d$n > 1.5, ], 'part.csv')"
+  )))
+  expect_length(audit$notes, 0L)
+  # write.csv() makes text of the dates. The script did not.
+  expect_false("text_date" %in% pl_codes(audit))
+  part <- audit$nodes[[audit$io[[2L]]$node]]
+  expect_identical(part$parents, pl_named(audit, "d")$id)
+  expect_length(part$changes$types, 0L)
+  # Dates that the script itself holds as text are another matter, and saveRDS() writes
+  # a table as it is.
+  for (code in c("d <- made(); write.csv(d, 'text.csv')", "saveRDS(made(), 'text.rds')")) {
+    audit <- pl_in_dir(dir, pl_run(c(
+      "made <- function() data.frame(day = as.character(as.Date('2026-01-01') + 0:4))", code
+    )))
+    expect_true("text_date" %in% pl_codes(audit), label = code)
+  }
+})
+
+test_that("a table that was only written out is not what a later one is made from", {
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  audit <- pl_in_dir(dir, pl_run(c(
+    "d <- data.frame(id = 1:9, v = 9:1 / 7)",
+    "e <- { write.csv(dplyr::filter(d, id > 1), 'a.csv'); as.data.frame(lapply(d, rev)) }"
+  )))
+  e <- pl_named(audit, "e")
+  expect_identical(e$parents, pl_named(audit, "d")$id)
+  # A block gives the value of its last line.
+  expect_identical(e$label, "as.data.frame()")
+})
+
+test_that("a table that a function cut and wrote comes from what the function was given", {
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  run <- function(code, also = "", ...) {
+    audit <- pl_in_dir(dir, pl_run(c(
+      "orders <- data.frame(id = 1:6, g = c('a', 'b', 'a', 'b', 'a', 'b'), amount = c(5, 20, 30, 1, 2, 50))",
+      "keep_large <- function(all) {",
+      "  t <- all[all$amount > 10, ]; t$g[1] <- NA", also, "  write.csv(t, 'x.csv')", "  t",
+      "}",
+      code
+    ), ...))
+    expect_length(audit$notes, 0L)
+    audit
+  }
+  expect_from_orders <- function(audit, node, label = "keep_large()") {
+    expect_identical(node$parents, pl_named(audit, "orders", 1L)$id)
+    expect_identical(node$label, label)
+  }
+  # Whatever else the function does with it.
+  for (also in c("", "write.csv(t, 'y.csv')", "low <- dplyr::filter(all, amount < 3)",
+                 "write.csv(t, 'y.csv'); n <- dplyr::count(identity(t), g)")) {
+    audit <- run(also = also, c(
+      # Another table had that name before.
+      "large <- data.frame(id = 9L, g = 'z', amount = 1)",
+      "large <- keep_large(orders)",
+      "more <- orders |> dplyr::filter(id > 1) |> keep_large() |> dplyr::mutate(twice = amount * 2)",
+      "orders <- keep_large(orders)"
+    ))
+    expect_from_orders(audit, pl_named(audit, "large", 2L))
+    expect_from_orders(audit, pl_named(audit, "orders", 2L))
+    expect_from_orders(audit, audit$nodes[[pl_named(audit, "more")$parents]])
+    expect_identical(pl_flag(audit, "missing_rose")$title, "keep_large: missing values appeared in `g` (+1)")
+  }
+  # It may get its name on the way to a step.
+  audit <- run(c("(a <- keep_large(orders)) |> dplyr::count(g)", "assign('b', keep_large(orders)) |> dplyr::count(g)",
+                 "{ dplyr::count(c <- keep_large(orders), g); dplyr::count(c, g) }"))
+  expect_from_orders(audit, pl_named(audit, "a"))
+  expect_from_orders(audit, pl_named(audit, "b"), "assign()")
+  expect_from_orders(audit, pl_named(audit, "c"))
+
+  # Nothing of the kind is said of one that a step made, or that was made without a table,
+  # in another statement or before the audit.
+  env <- pl_env()
+  env$old <- data.frame(id = 1:3)
+  audit <- run(env = env, c(
+    "one <- (function(all) { t <- dplyr::filter(all, amount > 10); write.csv(t, 'x.csv'); t })(orders)",
+    "two <- (function(n) { t <- data.frame(id = seq_len(n)); write.csv(t, 'x.csv'); t })(3)",
+    "parts <- list(keep_large(orders))",
+    "three <- (function(parts, other) parts[[1]])(parts, one)",
+    "four <- { write.csv(old, 'x.csv'); identity(old) }"
+  ))
+  expect_identical(pl_named(audit, "one")$op, "filter")
+  for (name in c("two", "three", "old")) expect_length(pl_named(audit, name)$parents, 0L)
+  expect_identical(pl_named(audit, "old")$label, "created outside tracked functions")
+
+  # Rows that are alike once a column is dropped did not come in that way.
+  audit <- run(c("groups_of <- function(all) { t <- all['g']; write.csv(t, 'x.csv'); t }", "groups <- groups_of(orders[1:6, ])"))
+  expect_false("duplicate_rows" %in% pl_codes(audit))
+})
+
+test_that("in a loop that writes one part after the other, no part is made from the one before", {
+  dir <- pl_dir()
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  audit <- pl_in_dir(dir, pl_run(c(
+    "d <- data.frame(id = 1:6, g = c('a', 'b'))",
+    "for (g in c('a', 'b')) { part <- d[d$g == g, ]; write.csv(part, paste0(g, '.csv')) }"
+  )))
+  expect_length(audit$notes, 0L)
+  expect_false(pl_named(audit, "part", 1L)$id %in% pl_named(audit, "part", 2L)$parents)
 })
 
 test_that("a failing script still yields an audit and the error surfaces", {
@@ -3659,7 +3843,7 @@ test_that("source() works out where a script is to run only once", {
 
 test_that("an argument with a class of its own is asked nothing", {
   dir <- pl_dir()
-  methods <- c("is.na.schema", "is.na.place", "length.place")
+  methods <- c("is.na.schema", "is.na.place", "is.numeric.place", "length.place")
   on.exit({
     unlink(dir, recursive = TRUE)
     suppressWarnings(rm(list = methods, envir = globalenv()))
@@ -3690,10 +3874,20 @@ test_that("an argument with a class of its own is asked nothing", {
   expect_true(pl_named(env$audit, "d")$diag$types_declared)
   expect_true(pl_named(env$audit, "e")$diag$types_declared)
 
+  # Nor is what picks the table that is written.
+  lines <- c(lines[1L], "method('is.numeric.place', TRUE)", "method('length.place', 1L)",
+             "l <- list(a = data.frame(id = 1:2))",
+             "i <- structure(1, class = 'place')",
+             sprintf("write.csv(l[[i]], '%s')", file.path(dir, "picked.csv")))
+  plain <- pl_counted(lines, audited = FALSE)
+  env <- pl_counted(lines)
+  expect_length(env$audit$notes, 0L)
+  expect_equal(env$n, plain$n)
+  lines <- c(lines[1L], "method('is.na.place', FALSE)", "method('length.place', 1L)")
+
   # source() asks the length of what it is given. The audit runs the script
   # itself, and asks nothing.
-  lines <- c(lines[1:4],
-             sprintf("source(structure('%s', class = 'place'))", file.path(dir, "child.R")))
+  lines <- c(lines, sprintf("source(structure('%s', class = 'place'))", file.path(dir, "child.R")))
   plain <- pl_counted(lines, audited = FALSE)
   env <- pl_counted(lines)
   expect_lte(env$n, plain$n)

@@ -55,7 +55,7 @@ restored <- read_trail(tmp)
 print(restored)
 #> 
 #> ── Audit Trail: "example" ──────────────────────────────────────────────────────
-#> Created: 2026-12-31 18:31:30
+#> Created: 2027-01-01 21:05:32
 #> Snapshots: 1
 #> 
 #>   #  Label  Rows  Cols  NAs  Type

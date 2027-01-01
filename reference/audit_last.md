@@ -21,7 +21,7 @@ session.
 
 Other pipeline audit:
 [`audit_on()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_on.md),
-[`print.pipeline_audit()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_pipeline.md)
+[`audit_pipeline()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_pipeline.md)
 
 ## Examples
 

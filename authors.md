@@ -9,14 +9,14 @@
 Source:
 [`DESCRIPTION`](https://github.com/fpcordeiro/tidyaudit/blob/main/DESCRIPTION)
 
-Cordeiro F (2026). *tidyaudit: Pipeline Audit Trails and Data
+Cordeiro F (2027). *tidyaudit: Pipeline Audit Trails and Data
 Diagnostics for 'tidyverse' Workflows*. R package version 0.3.0,
 <https://fpcordeiro.github.io/tidyaudit/>.
 
     @Manual{,
       title = {tidyaudit: Pipeline Audit Trails and Data Diagnostics for 'tidyverse' Workflows},
       author = {Fernando Cordeiro},
-      year = {2026},
+      year = {2027},
       note = {R package version 0.3.0},
       url = {https://fpcordeiro.github.io/tidyaudit/},
     }

@@ -1,73 +1,35 @@
 #' Operation-Aware Filter Taps
 #'
-#' Performs a diagnostic filter AND records filter diagnostics in an audit trail.
-#' `filter_tap()` keeps matching rows (like [dplyr::filter()]),
-#' `filter_out_tap()` drops matching rows (the inverse).
+#' @description
+#' Deprecated since tidyaudit 0.3.0. Please use [audit_pipeline()] instead, or
+#' [filter_keep()] and [filter_drop()] to check a single filter.
 #'
-#' @param .data A data.frame or tibble.
-#' @param ... Filter conditions, evaluated in the context of `.data` using
-#'   tidy evaluation (same as [dplyr::filter()]).
+#' `filter_tap()` keeps the rows that meet the conditions and `filter_out_tap()`
+#' drops them. Both print how many rows were dropped and add a snapshot of the
+#' result to the trail. Without conditions, both return the input unchanged,
+#' while [dplyr::filter_out()] drops every row.
+#'
+#' @inheritParams audit_tap
 #' @inheritParams filter_keep
-#' @param .trail An [audit_trail()] object, or `NULL` (the default). When
-#'   `NULL`, behavior depends on diagnostic arguments: if none are provided,
-#'   a plain `dplyr::filter()` is performed; if `.stat`, `.warn_threshold`, or
-#'   `.quiet = TRUE` is provided, delegates to [filter_keep()] or
-#'   [filter_drop()].
-#' @param .label Optional character label for this snapshot. If `NULL`,
-#'   auto-generated as `"filter_1"` etc.
-#' @param .quiet Logical. If `TRUE`, suppress printing diagnostics (default
-#'   `FALSE`).
-#' @param .warn_threshold Numeric between 0 and 1. If set and the proportion of
-#'   dropped rows exceeds this threshold, a warning is issued.
-#' @param .numeric_summary Logical. If `FALSE`, skip numeric summary
-#'   computation in the snapshot (default `TRUE`).
-#' @param .cols_include Character vector of column names to include in the
-#'   snapshot schema, or `NULL` (the default) to include all columns. Mutually
-#'   exclusive with `.cols_exclude`.
-#' @param .cols_exclude Character vector of column names to exclude from the
-#'   snapshot schema, or `NULL` (the default). Mutually exclusive with
-#'   `.cols_include`.
+#' @param .trail An audit trail made by [audit_trail()]. Without one, the rows
+#'   are only filtered, by [filter_keep()] or [filter_drop()] if `.stat`,
+#'   `.quiet` or `.warn_threshold` is given.
+#' @param .label Name of the snapshot, which must be new in the trail. Defaults
+#'   to the filter and the number of the snapshot, such as `"filter_2"`.
+#' @param .stat Numeric column or expression to add up over the dropped rows, as
+#'   in [filter_keep()].
+#' @param .quiet If `TRUE`, print nothing.
 #'
-#' @details
-#' With no filter conditions, both taps return the input unchanged, including
-#' when an empty list of conditions is spliced into `...`. A supplied trail
-#' still records a snapshot. This differs from [dplyr::filter_out()] which
-#' drops all rows when called without conditions.
-#'
-#' The snapshot's `n_na_in_filter` counts rows where the combined condition
-#' is missing, taking grouping and scalar recycling into account. The count
-#' is `NA` for conditions that cannot be observed safely, including top-level
-#' [dplyr::if_any()] and [dplyr::if_all()]. No condition is rerun for auditing.
-#'
-#' When `.trail` is `NULL`:
-#' \itemize{
-#'   \item No diagnostic args: plain `dplyr::filter()` / `dplyr::filter_out()`
-#'   \item Diagnostic args provided: delegates to [filter_keep()] /
-#'     [filter_drop()] (prints diagnostics but no trail recording)
-#'   \item `.label` provided: warns that label is ignored
-#' }
-#'
-#' @returns The filtered data.frame or tibble.
+#' @returns The filtered table.
 #'
 #' @examples
-#' df <- data.frame(id = 1:10, amount = 1:10 * 100, flag = rep(c(TRUE, FALSE), 5))
+#' orders <- data.frame(id = 1:4, amount = c(100, 200, 300, 400))
 #'
-#' # With trail
-#' trail <- audit_trail("filter_example")
-#' result <- df |>
+#' trail <- audit_trail("example")
+#' orders |>
 #'   audit_tap(trail, "raw") |>
-#'   filter_tap(amount > 300, .trail = trail, .label = "big_only")
-#' print(trail)
-#'
-#' # Inverse: drop matching rows
-#' trail2 <- audit_trail("filter_out_example")
-#' result2 <- df |>
-#'   audit_tap(trail2, "raw") |>
-#'   filter_out_tap(flag == FALSE, .trail = trail2, .label = "flagged_only")
-#' print(trail2)
-#'
-#' # Without trail (plain filter)
-#' result3 <- filter_tap(df, amount > 300)
+#'   filter_tap(amount > 150, .trail = trail, .label = "large", .stat = amount)
+#' trail
 #'
 #' @family operation taps
 #' @name filter_tap

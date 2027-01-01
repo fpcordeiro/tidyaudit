@@ -7,35 +7,30 @@
 read_trail(file, format = NULL)
 }
 \arguments{
-\item{file}{Path to an RDS or JSON file created by \code{\link[=write_trail]{write_trail()}}.}
+\item{file}{Path of the file.}
 
-\item{format}{One of \code{"rds"}, \code{"json"}, or \code{NULL} (default). When \code{NULL},
-the format is inferred from the file extension.}
+\item{format}{\code{"rds"} or \code{"json"}. By default, the extension of the file
+decides.}
 }
 \value{
-A reconstructed \code{\link[=audit_trail]{audit_trail()}} object. JSON restores built-in
-snapshots and tabulations, including older files with missing numbers
-encoded as strings. Use RDS for exact R classes in custom diagnostics.
+An \code{audit_trail} object.
 }
 \description{
-Restores an \code{\link[=audit_trail]{audit_trail()}} previously saved with \code{\link[=write_trail]{write_trail()}}. The
-file format is detected automatically from the file extension (\code{.rds} for
-RDS, \code{.json} for JSON), or can be specified explicitly via \code{format}.
+Deprecated since tidyaudit 0.3.0. Please use \code{\link[=audit_pipeline]{audit_pipeline()}} instead.
+
+Reads a trail that \code{\link[=write_trail]{write_trail()}} saved, also with an earlier version of
+tidyaudit.
 }
 \examples{
 trail <- audit_trail("example")
 mtcars |> audit_tap(trail, "raw")
-tmp <- tempfile(fileext = ".rds")
-write_trail(trail, tmp)
-restored <- read_trail(tmp)
-print(restored)
+file <- tempfile(fileext = ".rds")
+write_trail(trail, file)
+read_trail(file)
 
 }
 \seealso{
-\code{\link[=write_trail]{write_trail()}}
-
 Other audit export:
-\code{\link[=audit_export]{audit_export()}},
 \code{\link[=trail_to_df]{trail_to_df()}},
 \code{\link[=trail_to_list]{trail_to_list()}},
 \code{\link[=write_trail]{write_trail()}}

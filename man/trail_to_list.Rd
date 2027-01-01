@@ -7,30 +7,25 @@
 trail_to_list(.trail)
 }
 \arguments{
-\item{.trail}{An \code{\link[=audit_trail]{audit_trail()}} object.}
+\item{.trail}{An audit trail made by \code{\link[=audit_trail]{audit_trail()}}.}
 }
 \value{
-A named list with elements \code{name}, \code{created_at} (ISO 8601 string),
-\code{n_snapshots}, and \code{snapshots} (a named list keyed by snapshot label).
+A list with \code{name}, \code{created_at}, \code{n_snapshots} and \code{snapshots}.
 }
 \description{
-Converts an \code{\link[=audit_trail]{audit_trail()}} object to a plain R list suitable for
-serialisation with \code{\link[jsonlite:toJSON]{jsonlite::toJSON()}}. All POSIXct timestamps are
-converted to ISO 8601 character strings and data.frames are converted
-to lists of named rows for JSON compatibility. Built-in tabulations
-include a type marker and, for crosstabs, row and column labels alongside
-the numeric counts.
+Deprecated since tidyaudit 0.3.0. Please use \code{\link[=audit_pipeline]{audit_pipeline()}} instead.
+
+Turns a trail into a list that can be written as JSON. Times become text and
+data frames become lists of rows.
 }
 \examples{
 trail <- audit_trail("example")
 mtcars |> audit_tap(trail, "raw")
-lst <- trail_to_list(trail)
-str(lst, max.level = 2)
+str(trail_to_list(trail), max.level = 2)
 
 }
 \seealso{
 Other audit export:
-\code{\link[=audit_export]{audit_export()}},
 \code{\link[=read_trail]{read_trail()}},
 \code{\link[=trail_to_df]{trail_to_df()}},
 \code{\link[=write_trail]{write_trail()}}

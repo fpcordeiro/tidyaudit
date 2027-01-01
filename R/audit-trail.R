@@ -1,19 +1,27 @@
 #' Create an Audit Trail
 #'
-#' Creates an audit trail object that captures metadata snapshots at each step
-#' of a data pipeline. The trail uses environment-based reference semantics so
-#' it can be modified in place inside pipes via [audit_tap()].
+#' @description
+#' Deprecated since tidyaudit 0.3.0. Please use [audit_pipeline()] instead,
+#' which audits your scripts as they are.
 #'
-#' @param name Optional name for the trail. If `NULL`, a timestamped name is
-#'   generated automatically.
+#' An audit trail collects snapshots of a table along a pipeline: its size,
+#' columns and missing values. [audit_tap()] and the other taps add them from
+#' inside the pipe.
 #'
-#' @returns An `audit_trail` object (S3 class wrapping an environment).
+#' @param name Name of the trail. Defaults to one with the date and time.
+#'
+#' @returns An `audit_trail` object. The taps change it in place.
 #'
 #' @examples
-#' trail <- audit_trail("my_analysis")
-#' print(trail)
+#' trail <- audit_trail("example")
+#' mtcars |>
+#'   audit_tap(trail, "raw") |>
+#'   dplyr::filter(mpg > 20) |>
+#'   audit_tap(trail, "filtered")
+#' trail
 #'
 #' @family audit trail
+#' @order 1
 #' @export
 audit_trail <- function(name = NULL) {
   .deprecate_trail()
@@ -39,12 +47,10 @@ audit_trail <- function(name = NULL) {
 }
 
 #' @rdname audit_trail
-#' @param x An object to print.
-#' @param show_custom Logical. If `TRUE` (default), inline annotations (one
-#'   indented line per custom function) are printed below each snapshot that has
-#'   custom diagnostics. Set to `FALSE` to suppress them and display only the
-#'   main timeline table.
-#' @param ... Additional arguments (currently unused).
+#' @order 2
+#' @param x An audit trail, or one of its snapshots.
+#' @param show_custom If `FALSE`, leave out the results of `.fns`.
+#' @param ... Not used.
 #' @export
 print.audit_trail <- function(x, show_custom = TRUE, ...) {
   n_snaps <- length(x$snapshots)

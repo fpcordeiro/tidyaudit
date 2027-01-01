@@ -133,10 +133,6 @@
 }
 
 #' @rdname audit_trail
-#' @details Snapshot NA counts follow [diagnose_nas()]. Each column counts
-#'   at most one missing observation per row, including for matrix columns.
-#'   The snapshot total includes every column, even when the stored schema
-#'   is filtered.
 #' @export
 print.audit_snap <- function(x, ...) {
   cli::cli_h2("Snapshot: {.val {x$label}} ({format(x$nrow, big.mark = ',')} rows x {x$ncol} cols)")

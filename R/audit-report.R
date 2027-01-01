@@ -1,11 +1,13 @@
 #' Generate an Audit Report
 #'
-#' Prints a full audit report for a trail, including the trail summary, all
-#' diffs between consecutive snapshots, custom diagnostic results, and a final
-#' data profile.
+#' @description
+#' Deprecated since tidyaudit 0.3.0. Please use [audit_pipeline()] instead.
 #'
-#' @param .trail An [audit_trail()] object.
-#' @param format Report format. Currently only `"console"` is supported.
+#' Prints a trail, the changes from each snapshot to the next, the results of
+#' `.fns` and a profile of the last table.
+#'
+#' @param .trail An audit trail made by [audit_trail()].
+#' @param format Only `"console"` is supported.
 #'
 #' @returns `.trail`, invisibly.
 #'

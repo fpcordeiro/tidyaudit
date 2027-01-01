@@ -83,78 +83,47 @@ semi_join_tap(
 )
 }
 \arguments{
-\item{.data}{A data.frame or tibble (left table in the join).}
+\item{.data, y}{Data frames to join.}
 
-\item{y}{A data.frame or tibble (right table in the join).}
+\item{...}{Passed on to the dplyr join, such as \code{by}, \code{multiple} or \code{suffix}.}
 
-\item{...}{Arguments passed to the corresponding \verb{dplyr::*_join()} function,
-including \code{by}, \code{suffix}, \code{keep}, \code{multiple}, \code{unmatched}, etc. The \code{by}
-argument should be passed by name for enriched diagnostics.}
+\item{.trail}{An audit trail made by \code{\link[=audit_trail]{audit_trail()}}. Without one, only the
+join is done.}
 
-\item{.trail}{An \code{\link[=audit_trail]{audit_trail()}} object, or \code{NULL} (the default). When
-\code{NULL}, behavior depends on \code{.stat}: if \code{.stat} is also \code{NULL}, a plain
-dplyr join is performed; if \code{.stat} is provided, \code{\link[=validate_join]{validate_join()}}
-diagnostics are printed before the join.}
+\item{.label}{Name of the snapshot, which must be new in the trail. Defaults
+to the join and the number of the snapshot, such as \code{"left_join_2"}.}
 
-\item{.label}{Optional character label for this snapshot. If \code{NULL},
-auto-generated as \code{"left_join_1"} etc.}
+\item{.stat}{Unquoted name of a numeric column that both tables have. It is
+added up over the matched and the unmatched rows, as in \code{\link[=validate_join]{validate_join()}}.
+Without a trail, this prints the result of \code{\link[=validate_join]{validate_join()}}.}
 
-\item{.stat}{An unquoted column name for stat tracking, e.g., \code{amount}.
-Passed to \code{\link[=validate_join]{validate_join()}}.}
+\item{.numeric_summary}{If \code{FALSE}, do not summarize the numeric columns.}
 
-\item{.numeric_summary}{Logical. If \code{FALSE}, skip numeric summary
-computation in the snapshot (default \code{TRUE}).}
-
-\item{.cols_include}{Character vector of column names to include in the
-snapshot schema, or \code{NULL} (the default) to include all columns. Mutually
-exclusive with \code{.cols_exclude}.}
-
-\item{.cols_exclude}{Character vector of column names to exclude from the
-snapshot schema, or \code{NULL} (the default). Mutually exclusive with
-\code{.cols_include}.}
+\item{.cols_include, .cols_exclude}{Names of the columns to describe, or to
+leave out. Only one of the two can be given. By default, every column is
+described.}
 }
 \value{
-The joined data.frame or tibble (same as the corresponding
-\verb{dplyr::*_join()}).
+The joined table.
 }
 \description{
-Performs a dplyr join AND records enriched diagnostics in an audit trail.
-These functions replace the pattern of wrapping a join with two
-\code{\link[=audit_tap]{audit_tap()}} calls, capturing information that plain taps cannot:
-match rates, relationship type, duplicate keys, and unmatched row counts.
-}
-\details{
-Enriched diagnostics (match rates, relationship type, duplicate keys) require
-equality joins — \code{by} as a character vector, named character vector, or
-simple equality \code{join_by()} expression (e.g., \code{join_by(id)},
-\code{join_by(a == b)}). For non-equi \code{join_by()} expressions, the tap records
-a basic snapshot without match-rate diagnostics.
+Deprecated since tidyaudit 0.3.0. Please use \code{\link[=audit_pipeline]{audit_pipeline()}} instead, or
+\code{\link[=validate_join]{validate_join()}} to check a single join.
 
-All dplyr join features (\code{join_by}, \code{multiple}, \code{unmatched}, \code{suffix}, etc.)
-work unchanged via \code{...}. Enriched diagnostics respect \code{na_matches} and
-describe potential matches across both tables before any restriction by
-\code{multiple}. The returned join retains dplyr's grouping behavior.
-
-When \code{.trail} is \code{NULL}:
-\itemize{
-\item \code{.stat} also \code{NULL}: plain dplyr join
-\item \code{.stat} provided: prints \code{\link[=validate_join]{validate_join()}} diagnostics, then joins
-\item \code{.label} provided: warns that label is ignored
-}
+Each function does the dplyr join of the same name and adds a snapshot of the
+result to the trail. For a join on equal keys, with \code{by} given by name, the
+snapshot also has the match rates, the relationship between the tables and
+whether keys repeat.
 }
 \examples{
 orders <- data.frame(id = 1:4, amount = c(100, 200, 300, 400))
 customers <- data.frame(id = c(2, 3, 5), name = c("A", "B", "C"))
 
-# With trail
-trail <- audit_trail("join_example")
-result <- orders |>
+trail <- audit_trail("example")
+orders |>
   audit_tap(trail, "raw") |>
   left_join_tap(customers, by = "id", .trail = trail, .label = "joined")
-print(trail)
-
-# Without trail (plain join)
-result2 <- left_join_tap(orders, customers, by = "id")
+trail
 
 }
 \seealso{

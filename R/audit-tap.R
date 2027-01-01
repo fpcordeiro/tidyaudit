@@ -1,34 +1,30 @@
 #' Record a Pipeline Snapshot
 #'
-#' Transparent pipe pass-through that captures a metadata snapshot and appends
-#' it to an audit trail. Returns `.data` unchanged — the function's only purpose
-#' is its side effect on `.trail`.
+#' @description
+#' Deprecated since tidyaudit 0.3.0. Please use [audit_pipeline()] instead.
 #'
-#' @param .data A data.frame or tibble flowing through the pipe.
-#' @param .trail An [audit_trail()] object.
-#' @param .label Optional character label for this snapshot. If `NULL`, an
-#'   auto-generated label like `"step_1"` is used.
-#' @param .fns Optional named list of diagnostic functions (or formula lambdas)
-#'   to run on `.data`. Results are stored in the snapshot.
-#' @param .numeric_summary Logical. If `FALSE`, skip numeric summary
-#'   computation in the snapshot (default `TRUE`).
-#' @param .cols_include Character vector of column names to include in the
-#'   snapshot schema, or `NULL` (the default) to include all columns. Mutually
-#'   exclusive with `.cols_exclude`.
-#' @param .cols_exclude Character vector of column names to exclude from the
-#'   snapshot schema, or `NULL` (the default). Mutually exclusive with
-#'   `.cols_include`.
+#' Adds a snapshot of `.data` to the trail and returns `.data` unchanged.
 #'
-#' @returns `.data`, unchanged, returned invisibly. The function is a
-#'   transparent pass-through; its only effect is the side effect on `.trail`.
+#' @param .data A data frame.
+#' @param .trail An audit trail made by [audit_trail()].
+#' @param .label Name of the snapshot, which must be new in the trail. Defaults
+#'   to `"step_1"`, `"step_2"` and so on.
+#' @param .fns Named list of functions or formulas to run on `.data`. The
+#'   snapshot keeps their results.
+#' @param .numeric_summary If `FALSE`, do not summarize the numeric columns.
+#' @param .cols_include,.cols_exclude Names of the columns to describe, or to
+#'   leave out. Only one of the two can be given. By default, every column is
+#'   described.
+#'
+#' @returns `.data`, invisibly.
 #'
 #' @examples
 #' trail <- audit_trail("example")
-#' result <- mtcars |>
-#'   audit_tap(trail, "raw") |>
+#' mtcars |>
+#'   audit_tap(trail, "raw", .fns = list(cars = nrow)) |>
 #'   dplyr::filter(mpg > 20) |>
 #'   audit_tap(trail, "filtered")
-#' print(trail)
+#' trail
 #'
 #' @family audit trail
 #' @export

@@ -1,67 +1,36 @@
 #' Operation-Aware Join Taps
 #'
-#' Performs a dplyr join AND records enriched diagnostics in an audit trail.
-#' These functions replace the pattern of wrapping a join with two
-#' [audit_tap()] calls, capturing information that plain taps cannot:
-#' match rates, relationship type, duplicate keys, and unmatched row counts.
+#' @description
+#' Deprecated since tidyaudit 0.3.0. Please use [audit_pipeline()] instead, or
+#' [validate_join()] to check a single join.
 #'
-#' @param .data A data.frame or tibble (left table in the join).
-#' @param y A data.frame or tibble (right table in the join).
-#' @param ... Arguments passed to the corresponding `dplyr::*_join()` function,
-#'   including `by`, `suffix`, `keep`, `multiple`, `unmatched`, etc. The `by`
-#'   argument should be passed by name for enriched diagnostics.
-#' @param .trail An [audit_trail()] object, or `NULL` (the default). When
-#'   `NULL`, behavior depends on `.stat`: if `.stat` is also `NULL`, a plain
-#'   dplyr join is performed; if `.stat` is provided, [validate_join()]
-#'   diagnostics are printed before the join.
-#' @param .label Optional character label for this snapshot. If `NULL`,
-#'   auto-generated as `"left_join_1"` etc.
-#' @param .stat An unquoted column name for stat tracking, e.g., `amount`.
-#'   Passed to [validate_join()].
-#' @param .numeric_summary Logical. If `FALSE`, skip numeric summary
-#'   computation in the snapshot (default `TRUE`).
-#' @param .cols_include Character vector of column names to include in the
-#'   snapshot schema, or `NULL` (the default) to include all columns. Mutually
-#'   exclusive with `.cols_exclude`.
-#' @param .cols_exclude Character vector of column names to exclude from the
-#'   snapshot schema, or `NULL` (the default). Mutually exclusive with
-#'   `.cols_include`.
+#' Each function does the dplyr join of the same name and adds a snapshot of the
+#' result to the trail. For a join on equal keys, with `by` given by name, the
+#' snapshot also has the match rates, the relationship between the tables and
+#' whether keys repeat.
 #'
-#' @details
-#' Enriched diagnostics (match rates, relationship type, duplicate keys) require
-#' equality joins — `by` as a character vector, named character vector, or
-#' simple equality `join_by()` expression (e.g., `join_by(id)`,
-#' `join_by(a == b)`). For non-equi `join_by()` expressions, the tap records
-#' a basic snapshot without match-rate diagnostics.
+#' @inheritParams audit_tap
+#' @param .data,y Data frames to join.
+#' @param ... Passed on to the dplyr join, such as `by`, `multiple` or `suffix`.
+#' @param .trail An audit trail made by [audit_trail()]. Without one, only the
+#'   join is done.
+#' @param .label Name of the snapshot, which must be new in the trail. Defaults
+#'   to the join and the number of the snapshot, such as `"left_join_2"`.
+#' @param .stat Unquoted name of a numeric column that both tables have. It is
+#'   added up over the matched and the unmatched rows, as in [validate_join()].
+#'   Without a trail, this prints the result of [validate_join()].
 #'
-#' All dplyr join features (`join_by`, `multiple`, `unmatched`, `suffix`, etc.)
-#' work unchanged via `...`. Enriched diagnostics respect `na_matches` and
-#' describe potential matches across both tables before any restriction by
-#' `multiple`. The returned join retains dplyr's grouping behavior.
-#'
-#' When `.trail` is `NULL`:
-#' \itemize{
-#'   \item `.stat` also `NULL`: plain dplyr join
-#'   \item `.stat` provided: prints [validate_join()] diagnostics, then joins
-#'   \item `.label` provided: warns that label is ignored
-#' }
-#'
-#' @returns The joined data.frame or tibble (same as the corresponding
-#'   `dplyr::*_join()`).
+#' @returns The joined table.
 #'
 #' @examples
 #' orders <- data.frame(id = 1:4, amount = c(100, 200, 300, 400))
 #' customers <- data.frame(id = c(2, 3, 5), name = c("A", "B", "C"))
 #'
-#' # With trail
-#' trail <- audit_trail("join_example")
-#' result <- orders |>
+#' trail <- audit_trail("example")
+#' orders |>
 #'   audit_tap(trail, "raw") |>
 #'   left_join_tap(customers, by = "id", .trail = trail, .label = "joined")
-#' print(trail)
-#'
-#' # Without trail (plain join)
-#' result2 <- left_join_tap(orders, customers, by = "id")
+#' trail
 #'
 #' @family operation taps
 #' @name join_tap

@@ -7,45 +7,31 @@
 write_trail(.trail, file, format = c("rds", "json"))
 }
 \arguments{
-\item{.trail}{An \code{\link[=audit_trail]{audit_trail()}} object.}
+\item{.trail}{An audit trail made by \code{\link[=audit_trail]{audit_trail()}}.}
 
-\item{file}{Path to the output file. A \code{.rds} extension is conventional
-for \code{format = "rds"}; \code{.json} for \code{format = "json"}.}
+\item{file}{Path of the file to write.}
 
-\item{format}{One of \code{"rds"} (default) or \code{"json"}. The JSON format
-requires the \pkg{jsonlite} package to be installed.}
+\item{format}{\code{"rds"} or \code{"json"}. JSON needs the jsonlite package.}
 }
 \value{
 \code{.trail}, invisibly.
 }
 \description{
-Saves an \code{\link[=audit_trail]{audit_trail()}} to disk as either an RDS file (default) or a
-JSON file. The RDS format preserves all R types and can be restored
-perfectly with \code{\link[=read_trail]{read_trail()}}. The JSON format produces a human-readable
-representation suitable for archiving or interoperability with other tools.
-}
-\note{
-JSON and HTML use 17 significant digits for numeric diagnostics.
-Missing numbers are \code{null}, and non-finite numbers use the strings
-\code{"Inf"}, \code{"-Inf"} and \code{"NaN"}. \code{\link[=tab_tap]{tab_tap()}} tables retain their labels
-and numeric counts. Other custom results (the \code{custom} field, populated via \code{.fns}
-in \code{\link[=audit_tap]{audit_tap()}}) are serialised on a best-effort basis for JSON output.
-Complex R objects such as environments or functions cannot be represented
-in JSON and will cause an error.
+Deprecated since tidyaudit 0.3.0. Please use \code{\link[=audit_pipeline]{audit_pipeline()}} instead.
+
+Saves a trail for \code{\link[=read_trail]{read_trail()}}. RDS keeps everything. JSON can be read by
+other tools, but results of \code{.fns} may lose their R classes.
 }
 \examples{
 trail <- audit_trail("example")
 mtcars |> audit_tap(trail, "raw")
-tmp <- tempfile(fileext = ".rds")
-write_trail(trail, tmp)
-restored <- read_trail(tmp)
+file <- tempfile(fileext = ".rds")
+write_trail(trail, file)
+read_trail(file)
 
 }
 \seealso{
-\code{\link[=read_trail]{read_trail()}}, \code{\link[=trail_to_list]{trail_to_list()}}
-
 Other audit export:
-\code{\link[=audit_export]{audit_export()}},
 \code{\link[=read_trail]{read_trail()}},
 \code{\link[=trail_to_df]{trail_to_df()}},
 \code{\link[=trail_to_list]{trail_to_list()}}

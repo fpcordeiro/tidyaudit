@@ -15,50 +15,44 @@ audit_tap(
 )
 }
 \arguments{
-\item{.data}{A data.frame or tibble flowing through the pipe.}
+\item{.data}{A data frame.}
 
-\item{.trail}{An \code{\link[=audit_trail]{audit_trail()}} object.}
+\item{.trail}{An audit trail made by \code{\link[=audit_trail]{audit_trail()}}.}
 
-\item{.label}{Optional character label for this snapshot. If \code{NULL}, an
-auto-generated label like \code{"step_1"} is used.}
+\item{.label}{Name of the snapshot, which must be new in the trail. Defaults
+to \code{"step_1"}, \code{"step_2"} and so on.}
 
-\item{.fns}{Optional named list of diagnostic functions (or formula lambdas)
-to run on \code{.data}. Results are stored in the snapshot.}
+\item{.fns}{Named list of functions or formulas to run on \code{.data}. The
+snapshot keeps their results.}
 
-\item{.numeric_summary}{Logical. If \code{FALSE}, skip numeric summary
-computation in the snapshot (default \code{TRUE}).}
+\item{.numeric_summary}{If \code{FALSE}, do not summarize the numeric columns.}
 
-\item{.cols_include}{Character vector of column names to include in the
-snapshot schema, or \code{NULL} (the default) to include all columns. Mutually
-exclusive with \code{.cols_exclude}.}
-
-\item{.cols_exclude}{Character vector of column names to exclude from the
-snapshot schema, or \code{NULL} (the default). Mutually exclusive with
-\code{.cols_include}.}
+\item{.cols_include, .cols_exclude}{Names of the columns to describe, or to
+leave out. Only one of the two can be given. By default, every column is
+described.}
 }
 \value{
-\code{.data}, unchanged, returned invisibly. The function is a
-transparent pass-through; its only effect is the side effect on \code{.trail}.
+\code{.data}, invisibly.
 }
 \description{
-Transparent pipe pass-through that captures a metadata snapshot and appends
-it to an audit trail. Returns \code{.data} unchanged — the function's only purpose
-is its side effect on \code{.trail}.
+Deprecated since tidyaudit 0.3.0. Please use \code{\link[=audit_pipeline]{audit_pipeline()}} instead.
+
+Adds a snapshot of \code{.data} to the trail and returns \code{.data} unchanged.
 }
 \examples{
 trail <- audit_trail("example")
-result <- mtcars |>
-  audit_tap(trail, "raw") |>
+mtcars |>
+  audit_tap(trail, "raw", .fns = list(cars = nrow)) |>
   dplyr::filter(mpg > 20) |>
   audit_tap(trail, "filtered")
-print(trail)
+trail
 
 }
 \seealso{
 Other audit trail:
 \code{\link[=audit_diff]{audit_diff()}},
 \code{\link[=audit_report]{audit_report()}},
-\code{\link[=print.audit_snap]{print.audit_snap()}},
+\code{\link[=audit_trail]{audit_trail()}},
 \code{\link[=tab_tap]{tab_tap()}}
 }
 \concept{audit trail}

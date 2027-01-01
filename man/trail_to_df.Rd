@@ -7,33 +7,26 @@
 trail_to_df(.trail)
 }
 \arguments{
-\item{.trail}{An \code{\link[=audit_trail]{audit_trail()}} object.}
+\item{.trail}{An audit trail made by \code{\link[=audit_trail]{audit_trail()}}.}
 }
 \value{
-A \code{data.frame} with columns \code{index}, \code{label}, \code{type}, \code{timestamp},
-\code{nrow}, \code{ncol}, \code{total_nas}, \code{all_columns}, \code{schema}, \code{numeric_summary},
-\code{changes}, \code{diagnostics}, \code{custom}, \code{pipeline}, and \code{controls}. Trail
-\code{name} and \code{created_at} are stored as attributes \code{"trail_name"} and
-\code{"created_at"}.
+A data frame. Its attributes \code{trail_name} and \code{created_at} hold the
+name of the trail and the time it was made.
 }
 \description{
-Returns a plain \code{data.frame} with one row per snapshot. Nested and
-optional fields (\code{all_columns}, \code{schema}, \code{numeric_summary}, \code{changes},
-\code{diagnostics}, \code{custom}, \code{pipeline}, and \code{controls}) become list-columns.
-Trail metadata is stored as attributes on the result.
+Deprecated since tidyaudit 0.3.0. Please use \code{\link[=audit_pipeline]{audit_pipeline()}} instead.
+
+Turns a trail into a data frame with one row for each snapshot. Details such
+as the schema are list columns.
 }
 \examples{
 trail <- audit_trail("example")
 mtcars |> audit_tap(trail, "raw")
-dplyr::filter(mtcars, mpg > 20) |> audit_tap(trail, "filtered")
-df <- trail_to_df(trail)
-print(df)
-attr(df, "trail_name")
+trail_to_df(trail)[c("label", "type", "nrow", "ncol", "total_nas")]
 
 }
 \seealso{
 Other audit export:
-\code{\link[=audit_export]{audit_export()}},
 \code{\link[=read_trail]{read_trail()}},
 \code{\link[=trail_to_list]{trail_to_list()}},
 \code{\link[=write_trail]{write_trail()}}

@@ -7,17 +7,18 @@
 audit_report(.trail, format = "console")
 }
 \arguments{
-\item{.trail}{An \code{\link[=audit_trail]{audit_trail()}} object.}
+\item{.trail}{An audit trail made by \code{\link[=audit_trail]{audit_trail()}}.}
 
-\item{format}{Report format. Currently only \code{"console"} is supported.}
+\item{format}{Only \code{"console"} is supported.}
 }
 \value{
 \code{.trail}, invisibly.
 }
 \description{
-Prints a full audit report for a trail, including the trail summary, all
-diffs between consecutive snapshots, custom diagnostic results, and a final
-data profile.
+Deprecated since tidyaudit 0.3.0. Please use \code{\link[=audit_pipeline]{audit_pipeline()}} instead.
+
+Prints a trail, the changes from each snapshot to the next, the results of
+\code{.fns} and a profile of the last table.
 }
 \examples{
 trail <- audit_trail("example")
@@ -32,7 +33,7 @@ audit_report(trail)
 Other audit trail:
 \code{\link[=audit_diff]{audit_diff()}},
 \code{\link[=audit_tap]{audit_tap()}},
-\code{\link[=print.audit_snap]{print.audit_snap()}},
+\code{\link[=audit_trail]{audit_trail()}},
 \code{\link[=tab_tap]{tab_tap()}}
 }
 \concept{audit trail}

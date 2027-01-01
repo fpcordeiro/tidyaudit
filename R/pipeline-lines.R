@@ -225,6 +225,7 @@
 # What a line sets, and what it names.
 #   part     it changes a part of what the variable holds: `d$v <- 1`
 #   deep     it changes a part of what is in a list: `tables$north$v <- 1`
+#   place    where in a list or an environment it changes something: `tables$north`
 #   borrows  a step that ran in it gave it no more than a column, or helped to choose rows:
 #            `b[b$id %in% dplyr::filter(a, ok)$id, ]`
 #   names    the variables that are given to it as tables, of all that it mentions
@@ -241,6 +242,7 @@
 #            `tryCatch({ d <- f(x) }, error = function(e) d <<- old)`
 #   own      what the variable held before can have gone in
 #   says     every name in it
+#   each     every name in each argument of `list()`, if that is what it calls
 #
 # `far` is what functions written in the same statement set outside of themselves.
 .pl_read_line <- function(code, far = .pl_far_sets(code)) {
@@ -311,12 +313,20 @@
                      mentions)
   holders <- vapply(picks, function(code) as.character(code[[2L]]), character(1L))
   vars <- unique(c(setdiff(mentions, names(picks)), holders))
-  into <- if (part) code[[2L]]
+  into <- place <- if (part) code[[2L]]
+  while (length(place) > 1L && !.pl_is_pick(place)) place <- place[[2L]]
+  # `setNames(list(x, y), names)` is a list as well.
+  named <- rlang::is_call(tg$value, "setNames", n = 2L) && is.call(tg$value[[2L]])
+  made <- if (named) tg$value[[2L]] else tg$value
+  each <- if (!part && rlang::is_call(made, c("list", "lst"))) {
+    lapply(seq_along(made)[-1L], function(i) all.names(made[i], unique = TRUE))
+  }
   list(sets = tg$targets, part = part, deep = is.call(into) && is.call(into[[2L]]),
        borrows = part || is.symbol(root), names = names, mentions = unique(mentions),
        vars = vars, picks = picks, holders = holders, some = some,
        calls = unique(c(calls, texts)), inside = inside, open = open,
-       own = part || far || any(tg$targets %in% vars), says = all.names(value, unique = TRUE))
+       own = part || far || any(tg$targets %in% vars), says = all.names(value, unique = TRUE),
+       place = if (.pl_is_pick(place)) place, each = each)
 }
 
 # Functions that leave out some of a list.
@@ -421,6 +431,7 @@
       line$loop <- loop
       line$held <- .pl_held(s, unique(c(line$sets, line$vars)))
       line$picked <- .pl_picked(s, line)
+      line$at <- if (!is.null(line$place)) .pl_pick_at(s, line$place)
       line$seq0 <- s$node_seq
       notes$now <- line
       if (!line$part) for (nm in line$sets) .pl_keep_item(s, nm, line$held[[nm]])
@@ -554,12 +565,25 @@
       # One that is known: `for (part in parts)`.
       fp <- .pl_known_by(get0(nm, envir = s$env, inherits = FALSE))
       told <- .pl_item_from(s, fp) %||% told
-    } else if (identical(kind, "tables")) {
+    } else if (identical(kind, "tables") || line$part && length(s$made[[nm]]$places)) {
       places <- .pl_places(get0(nm, envir = s$env, inherits = FALSE))
-      .pl_note_items(s, nm, places, line, known(from))
-      # A table that is no longer in the list counts no more. If nobody can tell which that
-      # is, none of those before does.
-      if (line$part && .pl_some_gone(s, nm, places, line)) told <- known(c(.pl_one_of(before), from))
+      # The lists that some of these tables were in before: `Filter(nrow, parts)`. Another one
+      # is then made from some of what they had: `fix(tables, "north")`.
+      lists <- if (line$part) nm else Filter(function(other) {
+        any(setdiff(places, "") %in% .pl_places_before(s, other, line))
+      }, line$vars)
+      mixed <- !line$part && length(lists)
+      .pl_note_items(s, nm, places, line, if (mixed) .pl_one_of(known(from)) else known(from))
+      # A table that is no longer in the list counts no more.
+      told <- c(before, from)
+      for (other in lists) {
+        old <- .pl_places_before(s, other, line)
+        if (all(setdiff(old, "") %in% places) || .pl_some_gone(s, old, places, line)) {
+          had <- .pl_made_of(s, other, line$held)
+          told <- c(.pl_still_from(s, had, old, places), told[!told %in% had])
+        }
+      }
+      told <- known(told)
     }
     s$made[[nm]] <- if (!is.null(kind)) {
       list(from = told, at = now[[i]], kind = kind, places = places, own = line$own,
@@ -652,17 +676,20 @@
 }
 
 # The tables in a list or an environment that were not in it before the line. One can be that
-# of a variable that the line names. If not, a single one is made from all that the line
-# names, and of several each from some of it. One that was changed where it is was made from
-# what it was made from before, too.
+# of a variable that the line names, or of a step. If not, a single one is made from all that
+# the line names. Of several, each argument of `list()` has made one, and otherwise each is
+# made from some of it. One that was changed where it is was made from what it was made from
+# before, too.
 .pl_note_items <- function(s, name, places, line, from) {
   old <- .pl_places_before(s, name, line)
   new <- which(!places %in% c("", old))
-  if (length(new) > 1L) from <- .pl_one_of(from)
+  # In an environment it has set one by its name. Any other that is new is not from this line.
+  at <- if (is.environment(get0(name, envir = s$env, inherits = FALSE))) line$at
+  several <- length(new) > 1L && is.null(at)
+  each <- if (length(line$each) == length(places)) .pl_by_argument(s, line, from)
+  if (several) from <- .pl_one_of(from)
   # Nobody knows which of them it has put there.
-  if (line$part && anyNA(old)) {
-    from <- c(if (length(new) > 1L) .pl_by_way(from, "some") else from, x = NA)
-  }
+  if (line$part && anyNA(old)) from <- c(if (several) .pl_by_way(from, "some") else from, x = NA)
   # R can change one where it is: `names(tables$north)[1] <- "id"`.
   if (line$deep && !length(new)) new <- which(nzchar(places))
   keys <- .pl_keys(get0(name, envir = s$env, inherits = FALSE))
@@ -675,9 +702,37 @@
     nm <- names(held)[held %in% fp$addr]
     told <- if (length(nm)) .pl_made_of(s, nm[[1L]], held) else .pl_item_from(s, fp)
     before <- if (line$deep) s$items[[there[[i]]]]$from %||% c(x = NA_character_)
-    s$items[[fp$addr]] <- c(list(from = .pl_once(c(before, told %||% from))),
+    if (is.null(told)) {
+      other <- !is.null(at) && !identical(at, keys[[i]])
+      told <- if (other) c(x = NA) else if (is.null(each)) from else each[[i]]
+    }
+    s$items[[fp$addr]] <- c(list(from = .pl_once(c(before, told))),
                             fp[c("nrow", "col_addr", "col_guard")])
   }
+}
+
+# What each argument of `list()` was made from, of all that went into the line. It goes by the
+# names in it: of variables, and of the functions whose steps these are.
+.pl_by_argument <- function(s, line, from) {
+  unknown <- if (anyNA(from)) c(x = NA)
+  of_vars <- lapply(line$each, function(says) {
+    unlist(lapply(intersect(line$vars, says), function(nm) {
+      .pl_made_of(s, nm, line$held, nm %in% c(line$some, line$holders))
+    }))
+  })
+  ops <- vapply(from, function(id) {
+    step <- s$nodes[[id]]
+    if (isTRUE(step$seq > line$seq0)) step$op %||% NA_character_ else NA_character_
+  }, "")
+  can <- lapply(line$each, function(says) {
+    # A function of the script's can have used all that no variable stands for.
+    own <- any(intersect(says, line$calls) %in% .pl_env_names(s$env))
+    ops %in% says | own & !from %in% unlist(of_vars)
+  })
+  several <- Reduce(`+`, can, 0L) > 1L
+  Map(function(vars, can) {
+    c(vars[vars %in% from], from[can & !several], .pl_by_way(from[can & several], "some"), unknown)
+  }, of_vars, can)
 }
 
 # Where the tables were that a list had before the line. NA if it was not looked at then, which
@@ -700,15 +755,22 @@
 }
 
 # Whether a list has lost a table in this line: one is gone, or gave way to one that was not
-# made from it.
-.pl_some_gone <- function(s, name, places, line) {
+# made from it. `old` is where its tables were before.
+.pl_some_gone <- function(s, old, places, line) {
   from <- function(places) unlist(lapply(places, function(at) s$items[[at]]$from))
-  old <- .pl_places_before(s, name, line)
   now <- from(setdiff(places, old))
   # It can have gone in by a step: `tables$a <- dplyr::filter(tables$a, ok)`.
   used <- .pl_went_into(s, now, line$seq0)
   lost <- Filter(function(at) !any(s$addr[[at]] %in% used), setdiff(old, c("", places)))
   !all(from(lost) %in% now)
+}
+
+# What a list is made from that had the tables at `old` and has those at `places`. `from` is
+# what it was made from before. Once one of them is gone, only those count that are in it.
+.pl_still_from <- function(s, from, old, places) {
+  if (all(setdiff(old, "") %in% places)) return(from)
+  each <- lapply(unname(places[nzchar(places)]), function(at) s$items[[at]]$from)
+  c(unlist(each), if (length(places) >= .pl_max_turns) c(x = NA))
 }
 
 # What is in a list goes by number, and what is in an environment by name. Of many, the first.
@@ -804,10 +866,15 @@
     from <- made$from
     if (identical(made$kind, "tables")) from <- .pl_from_items(s, made$places) %||% from
     if (identical(made$kind, "other")) from <- .pl_by_way(from, "col")
+    if (is.environment(value)) {
+      # A function that is given an environment can put tables in it, or remove some.
+      now <- .pl_places(value)
+      fewer <- sum(nzchar(now)) < sum(nzchar(made$places))
+      if (fewer) from <- .pl_still_from(s, from, made$places, now)
+      if (!all(now %in% c("", made$places))) from <- c(from, unknown)
+    }
     if (pick && (identical(made$kind, "tables") || .pl_is_list(value))) from <- .pl_one_of(from)
-    # A function that is given an environment can put tables in it.
-    as_it_was <- !is.environment(value) || setequal(c(.pl_places(value), ""), c(made$places, ""))
-    return(if (as_it_was) from else c(from, unknown))
+    return(from)
   }
   if (is.null(value)) return(NULL)
   if (is.function(value)) return(.pl_used_by(s, name))

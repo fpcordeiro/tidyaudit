@@ -104,10 +104,12 @@ test_that("in a loop each turn has its own tables", {
   # A loop goes through the parts of a table.
   audit <- pl_run(c(two, "for (part in split(a, a$g)) n <- dplyr::count(part, g)"))
   expect_identical(links(audit, "part"), rep("(a)", 3L))
-  # Each of these is one of two, and the code does not say which.
-  for (code in c("for (d in list(a[1:3, ], b[1:3, ]))", "both <- list(a[1:3, ], b[1:3, ]); for (d in both)")) {
+  # Each of these is one of two, and only where the list has a name does the code say which.
+  given <- list("for (d in list(a[1:3, ], b[1:3, ]))" = c("", ""),
+                "both <- list(a[1:3, ], b[1:3, ]); for (d in both)" = c("(a)", "(b)"))
+  for (code in names(given)) {
     audit <- pl_run(c(two, paste(code, "{ t <- d[1:2, ]; n <- dplyr::count(t, g) }")))
-    expect_identical(links(audit, "t"), c("", ""), label = code)
+    expect_identical(links(audit, "t"), given[[code]], label = code)
   }
   # A helper is another one in the next turn.
   audit <- pl_run(c(two, "for (k in 1:2) { if (k == 1) pick <- function(i) a[i, ] else pick <- function(i) b[i, ]",
@@ -223,10 +225,15 @@ test_that("a table that is no longer in a list counts no more", {
     "parts$a <- b[1, ]" = "(b)",
     "parts[c('a', 'b')] <- list(a[1, ], a[2, ])" = "(a)",
     "parts$a <- data.frame(id = 1, g = 'p', v = 2)" = "(b)",
-    "parts$a <- get('a')[1, ]" = "",
+    "parts$a <- get('a')[1, ]" = "(b)",
     "parts <- c(parts['a'], list(a[1, ]))" = "(a)",
     "parts <- list(a[1, ])" = "(a)",
+    "parts <- Filter(nrow, parts)" = "(a), (b)",
+    "parts <- within(parts, rm(b))" = "(a)",
     "e <- list2env(parts); rm('b', envir = e); e$a <- a[1, ]; parts <- as.list(e)" = "(a)",
+    "e <- list2env(parts); rm('b', envir = e); parts <- as.list(e)" = "(a)",
+    "e <- list2env(parts); rm('b', envir = e); cut_in(e, 'a'); parts <- as.list(e)" = "",
+    "e <- list2env(parts); cut_in(e, 'a'); parts <- as.list(e)" = "(a), (b)",
     # In one line nobody can tell which one it leaves out.
     "parts <- lapply(head(parts, 1), cut_it)" = "",
     "parts <- lapply(Filter(function(d) d$v[1] < 1, parts), cut_it)" = "",
@@ -235,6 +242,7 @@ test_that("a table that is no longer in a list counts no more", {
   )
   for (code in names(given)) {
     audit <- pl_run(c(two, "cut_it <- function(d) d[1:3, ]", "first <- function(x) lapply(x[1], cut_it)",
+                      "cut_in <- function(e, n) e[[n]] <- e[[n]][1:3, ]",
                       "parts <- list(a = a, b = b)", code,
                       "t <- do.call(rbind, parts)"))
     expect_identical(links(audit, "t"), given[[code]], label = code)
@@ -250,6 +258,8 @@ test_that("a table that is no longer in a list counts no more", {
     "parts[[1]] <- dplyr::filter(parts[[1]], v > 0)" = "filter, (a), (b)",
     "parts[[1]] <- NULL" = "",
     "parts <- parts[1]" = "",
+    "parts <- Filter(nrow, parts)" = "(a), (b)",
+    "parts <- within(parts, rm(y))" = "",
     "parts[[1]] <- data.frame(id = 1, g = 'p', v = 2)" = "",
     "parts[[1]] <- dplyr::filter(a, id > 2)" = "filter",
     # What is not a table counts, and so does what is not looked at any more.
@@ -259,6 +269,78 @@ test_that("a table that is no longer in a list counts no more", {
   for (code in names(given)) {
     audit <- pl_run(c(two, "ids <- function(d) d['id']", "parts <- lapply(list(x = a, y = b), function(d) d[1:3, ])",
                       code, "t <- do.call(rbind, lapply(parts, ids))"))
+    expect_identical(links(audit, "t"), given[[code]], label = code)
+  }
+})
+
+test_that("the table in a list with a label gives way to another one", {
+  given <- c(
+    "st$data <- b[1:4, ]" = "(b)",
+    "st$label <- 'y'; st$data <- b[1:4, ]" = "(b)",
+    "st$data <- NULL; st$data <- b[1:4, ]" = "(b)",
+    "st$data <- st$data[1:4, ]" = "(a)",
+    "for (d in list(a[1:3, ], b)) st$data <- d" = "(b)",
+    "st <- list2env(st); st$data <- b[1:4, ]" = "(b)"
+  )
+  for (code in names(given)) {
+    audit <- pl_run(c(two, "run <- function(st) { d <- st$data[1:3, ]; d$label <- st$label; d }",
+                      "st <- list(label = 'x', data = a[1:5, ])", code, "t <- run(st)"))
+    expect_identical(links(audit, "t"), given[[code]], label = code)
+  }
+})
+
+test_that("of several tables in one `list()` each comes from what its argument names", {
+  given <- c(
+    "l <- list(x = dplyr::filter(a, id > 2), y = data.frame(id = 1:3)); t <- rbind(b['id'], l$y)" = "(b)",
+    "l <- list(x = cut_it(a), y = data.frame(id = 1:3)); t <- rbind(b['id'], l$y)" = "(b)",
+    "l <- list(x = cut_it(a), y = data.frame(id = 1:3)); t <- l$x[1:2, ]" = "(a)",
+    "l <- list(x = a, y = a[a$id > 2, ], z = b); t <- l$y[1:2, ]" = "(a)",
+    "l <- list(x = a, y = a[a$id > 2, ], z = b); t <- l$z[1:2, ]" = "(b)",
+    "l <- list(x = head(dplyr::filter(a, id > 2), 3), y = head(dplyr::select(b, id), 3)); t <- l$y[1:2, , drop = FALSE]" =
+      "select",
+    # A helper that uses a table without being given it, or has steps of its own.
+    "l <- list(x = of_b(1:3), y = a[1:3, ]); t <- l$x[1:2, ]" = "(b)",
+    "l <- list(x = of_b(1:3), y = a[1:3, ]); t <- l$y[1:2, ]" = "(a)",
+    "l <- list(x = low(a), y = b[1:3, ]); t <- l$x[1:2, ]" = "filter",
+    # A list with the table and a part of it.
+    "both <- function(d) list(x = d, y = d[1:3, ]); l <- both(dplyr::filter(a, id > 2)); t <- l$y[1:2, ]" = "filter",
+    "l <- dplyr::lst(x = cut_it(a), y = data.frame(id = 1:3)); t <- rbind(b['id'], l$y)" = "(b)",
+    "l <- setNames(list(cut_it(a), data.frame(id = 1:3)), c('x', 'y')); t <- rbind(b['id'], l$y)" = "(b)",
+    # Here it can be one or the other.
+    "l[c('b', 'a')] <- list(a[1:3, ], b[1:3, ]); t <- l$a[1:2, ]" = "",
+    "l <- list(x = a, y = Find(nrow, l)[1:3, ]); t <- l$y[1:2, ]" = "",
+    "l <- fix(l, 'b'); t <- l$b[1:2, ]" = "",
+    "l <- fix(l, 'b'); t <- l$a[1:2, ]" = "(a)",
+    "l <- list(x = low(a), y = low(b)); t <- l$y[1:2, ]" = "",
+    "l <- list(x = a, y = l$b[1:3, ]); t <- l$y[1:2, ]" = "",
+    "l <- list(x = get('a')[1:3, ], y = data.frame(id = 1:3)); t <- rbind(b['id'], l$y)" = "(b)"
+  )
+  for (code in names(given)) {
+    audit <- pl_run(c(two, "cut_it <- function(d) d[1:3, ]", "of_b <- function(i) b[i, ]",
+                      "low <- function(d) { d <- dplyr::filter(d, id > 2); d[1:3, ] }",
+                      "fix <- function(l, n) { l[[n]] <- l[[n]][1:4, ]; l }",
+                      "l <- list(a = a[1:5, ], b = b[1:5, ])", code))
+    expect_identical(links(audit, "t"), given[[code]], label = code)
+  }
+  # Three dots can be any number of them.
+  several <- function(...) pl_run(c("l <- list(...)", "t <- l[[2]][1:2, ]"), env = environment())
+  expect_identical(links(several(mtcars, iris), "t"), "")
+})
+
+test_that("what a function does to an environment is not put down to the next line", {
+  given <- c(
+    "t <- e$y[1:2, ]" = "(b)",
+    "t <- e$x[1:2, ]" = "",
+    "e$z <- b[1:4, ]; t <- e$z[1:2, ]" = "(b)",
+    "e$z <- b[1:4, ]; t <- e$x[1:2, ]" = "",
+    "e$z <- dplyr::filter(b, id > 2); t <- e$x[1:2, ]" = "",
+    "e$z <- rbind(a[1, ], b[1, ]); t <- e$z[1:2, ]" = "(a), (b)",
+    "e$y$w <- b$v[1:5]; t <- e$x[1:2, ]" = "",
+    "for (n in c('p', 'q')) e[[n]] <- b[b$g == n, ]; t <- e$q[1:2, ]" = "(b)"
+  )
+  for (code in names(given)) {
+    audit <- pl_run(c(two, "cut_in <- function(e, n) e[[n]] <- e[[n]][1:3, ]",
+                      "e <- new.env()", "e$x <- a[1:5, ]", "e$y <- b[1:5, ]", "cut_in(e, 'x')", code))
     expect_identical(links(audit, "t"), given[[code]], label = code)
   }
 })
@@ -493,9 +575,12 @@ test_that("the table that the variable held before counts as long as the code le
     "{ t <- rbind(none, b[1:3, ]); k <- 2 }" = "(b)",
     "{ v <- b$v[1:3] * 2; t <- data.frame(v = v, w = ids); k <- 2 }" = "(b)",
     "{ t <- b[b$id %in% ids, ]; k <- 2 }" = "(b)",
+    "l <- list(x = get('b')[1:3, ], y = a); t <- l$x[1:2, ]" = "t",
+    # No more than 200 tables are looked at.
+    "l <- lapply(1:201, function(i) b[i %% 12 + 1, ]); l[[1]] <- NULL; t <- do.call(rbind, l)" = "t, (b)",
     # An environment holds what was put there, until something else changes it.
     "e <- list2env(list(x = a, y = b)); t <- do.call(rbind, as.list(e))" = "(a), (b)",
-    "e <- list2env(list(x = a, y = b)); (function(e) e$y <- NULL)(e); t <- do.call(rbind, as.list(e))" = "t, (a), (b)",
+    "e <- list2env(list(x = a, y = b)); (function(e) e$y <- NULL)(e); t <- do.call(rbind, as.list(e))" = "(a)",
     "e <- list2env(list(x = a, y = b)); (function(e) e$n <- 5)(e); t <- do.call(rbind, as.list(e)[c('x', 'y')])" = "(a), (b)"
   )
   for (code in names(given)) {

@@ -1,30 +1,23 @@
 #' Record a Tabulation Snapshot in a Pipeline
 #'
-#' Transparent pipe pass-through that runs [tab()] on the data and stores the
-#' result as a custom diagnostic annotation in the audit trail snapshot.
-#' Returns `.data` unchanged.
+#' @description
+#' Deprecated since tidyaudit 0.3.0. Please use [audit_pipeline()] instead, or
+#' [tab()] for a single table.
 #'
-#' @inheritParams tab
-#' @param .trail An [audit_trail()] object.
-#' @param .label Character label for this snapshot.
-#' @param .numeric_summary Logical. If `FALSE`, skip numeric summary
-#'   computation in the snapshot (default `TRUE`).
-#' @param .cols_include Character vector of column names to include in the
-#'   snapshot schema, or `NULL` (the default) to include all columns. Mutually
-#'   exclusive with `.cols_exclude`.
-#' @param .cols_exclude Character vector of column names to exclude from the
-#'   snapshot schema, or `NULL` (the default). Mutually exclusive with
-#'   `.cols_include`.
+#' Works like [audit_tap()], and the snapshot also keeps the result of [tab()].
 #'
-#' @returns `.data`, unchanged, returned invisibly.
+#' @inheritParams audit_tap
+#' @param ...,.wt,.sort,.cutoff,.na,.display Passed on to [tab()].
+#'
+#' @returns `.data`, invisibly.
 #'
 #' @examples
 #' trail <- audit_trail("example")
-#' result <- mtcars |>
-#'   tab_tap(cyl, .trail = trail, .label = "by_cyl") |>
+#' mtcars |>
+#'   tab_tap(cyl, .trail = trail, .label = "raw") |>
 #'   dplyr::filter(mpg > 20) |>
-#'   tab_tap(cyl, .trail = trail, .label = "by_cyl_filtered")
-#' print(trail)
+#'   tab_tap(cyl, .trail = trail, .label = "filtered")
+#' audit_report(trail)
 #'
 #' @family audit trail
 #' @export

@@ -20,66 +20,37 @@ tab_tap(
 )
 }
 \arguments{
-\item{.data}{A data.frame or tibble.}
+\item{.data}{A data frame.}
 
-\item{...}{Additional arguments (currently unused).}
+\item{..., .wt, .sort, .cutoff, .na, .display}{Passed on to \code{\link[=tab]{tab()}}.}
 
-\item{.trail}{An \code{\link[=audit_trail]{audit_trail()}} object.}
+\item{.trail}{An audit trail made by \code{\link[=audit_trail]{audit_trail()}}.}
 
-\item{.label}{Character label for this snapshot.}
+\item{.label}{Name of the snapshot, which must be new in the trail. Defaults
+to \code{"step_1"}, \code{"step_2"} and so on.}
 
-\item{.wt}{Optional unquoted column to use as frequency weights.
-When supplied, frequencies are weighted sums instead of row counts.}
+\item{.numeric_summary}{If \code{FALSE}, do not summarize the numeric columns.}
 
-\item{.sort}{How to order the rows (and columns in two-way tables).
-\code{"value_asc"} (default) sorts alphabetically (or by factor levels),
-\code{"value_desc"} sorts in reverse, \code{"freq_desc"} sorts by frequency
-descending, \code{"freq_asc"} sorts by frequency ascending.}
-
-\item{.cutoff}{Controls how many values to display.
-An integer >= 1 keeps the top-N values by frequency.
-A number in (0, 1) keeps values that cumulatively account for that
-proportion of the total. Remaining values are grouped under \code{"(Other)"}.
-For two-way tables, the cutoff applies to the row variable only.
-More than 50 column categories trigger a warning with the number of
-cells in the crosstab, even when a row cutoff is supplied.}
-
-\item{.na}{How to handle \code{NA} values. \code{"include"} (default) treats \code{NA} as a
-category, \code{"exclude"} drops \code{NA} rows before tabulation, \code{"only"} shows
-only \code{NA} rows. For two-way tables either variable can be missing.
-Rows with a missing column category contribute to the row cutoff.
-A missing row category stays separate from the cutoff.}
-
-\item{.display}{Cell contents for two-way crosstabulations. One of
-\code{"count"} (default), \code{"row_pct"}, \code{"col_pct"}, or \code{"total_pct"}.
-Ignored for one-way tables.}
-
-\item{.numeric_summary}{Logical. If \code{FALSE}, skip numeric summary
-computation in the snapshot (default \code{TRUE}).}
-
-\item{.cols_include}{Character vector of column names to include in the
-snapshot schema, or \code{NULL} (the default) to include all columns. Mutually
-exclusive with \code{.cols_exclude}.}
-
-\item{.cols_exclude}{Character vector of column names to exclude from the
-snapshot schema, or \code{NULL} (the default). Mutually exclusive with
-\code{.cols_include}.}
+\item{.cols_include, .cols_exclude}{Names of the columns to describe, or to
+leave out. Only one of the two can be given. By default, every column is
+described.}
 }
 \value{
-\code{.data}, unchanged, returned invisibly.
+\code{.data}, invisibly.
 }
 \description{
-Transparent pipe pass-through that runs \code{\link[=tab]{tab()}} on the data and stores the
-result as a custom diagnostic annotation in the audit trail snapshot.
-Returns \code{.data} unchanged.
+Deprecated since tidyaudit 0.3.0. Please use \code{\link[=audit_pipeline]{audit_pipeline()}} instead, or
+\code{\link[=tab]{tab()}} for a single table.
+
+Works like \code{\link[=audit_tap]{audit_tap()}}, and the snapshot also keeps the result of \code{\link[=tab]{tab()}}.
 }
 \examples{
 trail <- audit_trail("example")
-result <- mtcars |>
-  tab_tap(cyl, .trail = trail, .label = "by_cyl") |>
+mtcars |>
+  tab_tap(cyl, .trail = trail, .label = "raw") |>
   dplyr::filter(mpg > 20) |>
-  tab_tap(cyl, .trail = trail, .label = "by_cyl_filtered")
-print(trail)
+  tab_tap(cyl, .trail = trail, .label = "filtered")
+audit_report(trail)
 
 }
 \seealso{
@@ -87,6 +58,6 @@ Other audit trail:
 \code{\link[=audit_diff]{audit_diff()}},
 \code{\link[=audit_report]{audit_report()}},
 \code{\link[=audit_tap]{audit_tap()}},
-\code{\link[=print.audit_snap]{print.audit_snap()}}
+\code{\link[=audit_trail]{audit_trail()}}
 }
 \concept{audit trail}

@@ -10,23 +10,22 @@ audit_diff(.trail, from, to)
 \method{print}{audit_diff}(x, ...)
 }
 \arguments{
-\item{.trail}{An \code{\link[=audit_trail]{audit_trail()}} object.}
+\item{.trail}{An audit trail made by \code{\link[=audit_trail]{audit_trail()}}.}
 
-\item{from}{Label (character) or index (integer) of the first snapshot.}
+\item{from, to}{Label or number of the two snapshots.}
 
-\item{to}{Label (character) or index (integer) of the second snapshot.}
+\item{x}{An \code{audit_diff} object.}
 
-\item{x}{An \code{audit_diff} object to print.}
-
-\item{...}{Additional arguments (currently unused).}
+\item{...}{Not used.}
 }
 \value{
-An \code{audit_diff} object (S3 list).
+An \code{audit_diff} object.
 }
 \description{
-Computes detailed differences between any two snapshots in an audit trail,
-including row/column/NA deltas, columns added/removed, type changes,
-per-column NA changes, and numeric distribution shifts.
+Deprecated since tidyaudit 0.3.0. Please use \code{\link[=audit_pipeline]{audit_pipeline()}} instead.
+
+Shows what changed between two snapshots of a trail: rows, columns, types,
+missing values and the means of numeric columns.
 }
 \examples{
 trail <- audit_trail("example")
@@ -41,7 +40,7 @@ audit_diff(trail, "raw", "filtered")
 Other audit trail:
 \code{\link[=audit_report]{audit_report()}},
 \code{\link[=audit_tap]{audit_tap()}},
-\code{\link[=print.audit_snap]{print.audit_snap()}},
+\code{\link[=audit_trail]{audit_trail()}},
 \code{\link[=tab_tap]{tab_tap()}}
 }
 \concept{audit trail}

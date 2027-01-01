@@ -1,14 +1,15 @@
 #' Compare Two Audit Trail Snapshots
 #'
-#' Computes detailed differences between any two snapshots in an audit trail,
-#' including row/column/NA deltas, columns added/removed, type changes,
-#' per-column NA changes, and numeric distribution shifts.
+#' @description
+#' Deprecated since tidyaudit 0.3.0. Please use [audit_pipeline()] instead.
 #'
-#' @param .trail An [audit_trail()] object.
-#' @param from Label (character) or index (integer) of the first snapshot.
-#' @param to Label (character) or index (integer) of the second snapshot.
+#' Shows what changed between two snapshots of a trail: rows, columns, types,
+#' missing values and the means of numeric columns.
 #'
-#' @returns An `audit_diff` object (S3 list).
+#' @param .trail An audit trail made by [audit_trail()].
+#' @param from,to Label or number of the two snapshots.
+#'
+#' @returns An `audit_diff` object.
 #'
 #' @examples
 #' trail <- audit_trail("example")
@@ -146,8 +147,8 @@ audit_diff <- function(.trail, from, to) {
 }
 
 #' @rdname audit_diff
-#' @param x An `audit_diff` object to print.
-#' @param ... Additional arguments (currently unused).
+#' @param x An `audit_diff` object.
+#' @param ... Not used.
 #' @export
 print.audit_diff <- function(x, ...) {
   cli::cli_h2("Audit Diff: {.val {x$from_label}} \u2192 {.val {x$to_label}}")

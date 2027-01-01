@@ -165,23 +165,20 @@
 
 #' Convert an Audit Trail to a Plain List
 #'
-#' Converts an [audit_trail()] object to a plain R list suitable for
-#' serialisation with [jsonlite::toJSON()]. All POSIXct timestamps are
-#' converted to ISO 8601 character strings and data.frames are converted
-#' to lists of named rows for JSON compatibility. Built-in tabulations
-#' include a type marker and, for crosstabs, row and column labels alongside
-#' the numeric counts.
+#' @description
+#' Deprecated since tidyaudit 0.3.0. Please use [audit_pipeline()] instead.
 #'
-#' @param .trail An [audit_trail()] object.
+#' Turns a trail into a list that can be written as JSON. Times become text and
+#' data frames become lists of rows.
 #'
-#' @returns A named list with elements `name`, `created_at` (ISO 8601 string),
-#'   `n_snapshots`, and `snapshots` (a named list keyed by snapshot label).
+#' @param .trail An audit trail made by [audit_trail()].
+#'
+#' @returns A list with `name`, `created_at`, `n_snapshots` and `snapshots`.
 #'
 #' @examples
 #' trail <- audit_trail("example")
 #' mtcars |> audit_tap(trail, "raw")
-#' lst <- trail_to_list(trail)
-#' str(lst, max.level = 2)
+#' str(trail_to_list(trail), max.level = 2)
 #'
 #' @family audit export
 #' @export
@@ -228,26 +225,21 @@ trail_to_list <- function(.trail) {
 
 #' Convert an Audit Trail to a Data Frame
 #'
-#' Returns a plain `data.frame` with one row per snapshot. Nested and
-#' optional fields (`all_columns`, `schema`, `numeric_summary`, `changes`,
-#' `diagnostics`, `custom`, `pipeline`, and `controls`) become list-columns.
-#' Trail metadata is stored as attributes on the result.
+#' @description
+#' Deprecated since tidyaudit 0.3.0. Please use [audit_pipeline()] instead.
 #'
-#' @param .trail An [audit_trail()] object.
+#' Turns a trail into a data frame with one row for each snapshot. Details such
+#' as the schema are list columns.
 #'
-#' @returns A `data.frame` with columns `index`, `label`, `type`, `timestamp`,
-#'   `nrow`, `ncol`, `total_nas`, `all_columns`, `schema`, `numeric_summary`,
-#'   `changes`, `diagnostics`, `custom`, `pipeline`, and `controls`. Trail
-#'   `name` and `created_at` are stored as attributes `"trail_name"` and
-#'   `"created_at"`.
+#' @param .trail An audit trail made by [audit_trail()].
+#'
+#' @returns A data frame. Its attributes `trail_name` and `created_at` hold the
+#'   name of the trail and the time it was made.
 #'
 #' @examples
 #' trail <- audit_trail("example")
 #' mtcars |> audit_tap(trail, "raw")
-#' dplyr::filter(mtcars, mpg > 20) |> audit_tap(trail, "filtered")
-#' df <- trail_to_df(trail)
-#' print(df)
-#' attr(df, "trail_name")
+#' trail_to_df(trail)[c("label", "type", "nrow", "ncol", "total_nas")]
 #'
 #' @family audit export
 #' @export
@@ -311,36 +303,26 @@ trail_to_df <- function(.trail) {
 
 #' Write an Audit Trail to a File
 #'
-#' Saves an [audit_trail()] to disk as either an RDS file (default) or a
-#' JSON file. The RDS format preserves all R types and can be restored
-#' perfectly with [read_trail()]. The JSON format produces a human-readable
-#' representation suitable for archiving or interoperability with other tools.
+#' @description
+#' Deprecated since tidyaudit 0.3.0. Please use [audit_pipeline()] instead.
 #'
-#' @param .trail An [audit_trail()] object.
-#' @param file   Path to the output file. A `.rds` extension is conventional
-#'   for `format = "rds"`; `.json` for `format = "json"`.
-#' @param format One of `"rds"` (default) or `"json"`. The JSON format
-#'   requires the \pkg{jsonlite} package to be installed.
+#' Saves a trail for [read_trail()]. RDS keeps everything. JSON can be read by
+#' other tools, but results of `.fns` may lose their R classes.
+#'
+#' @param .trail An audit trail made by [audit_trail()].
+#' @param file Path of the file to write.
+#' @param format `"rds"` or `"json"`. JSON needs the jsonlite package.
 #'
 #' @returns `.trail`, invisibly.
-#'
-#' @note JSON and HTML use 17 significant digits for numeric diagnostics.
-#'   Missing numbers are `null`, and non-finite numbers use the strings
-#'   `"Inf"`, `"-Inf"` and `"NaN"`. [tab_tap()] tables retain their labels
-#'   and numeric counts. Other custom results (the `custom` field, populated via `.fns`
-#'   in [audit_tap()]) are serialised on a best-effort basis for JSON output.
-#'   Complex R objects such as environments or functions cannot be represented
-#'   in JSON and will cause an error.
 #'
 #' @examples
 #' trail <- audit_trail("example")
 #' mtcars |> audit_tap(trail, "raw")
-#' tmp <- tempfile(fileext = ".rds")
-#' write_trail(trail, tmp)
-#' restored <- read_trail(tmp)
+#' file <- tempfile(fileext = ".rds")
+#' write_trail(trail, file)
+#' read_trail(file)
 #'
 #' @family audit export
-#' @seealso [read_trail()], [trail_to_list()]
 #' @export
 write_trail <- function(.trail, file, format = c("rds", "json")) {
   .deprecate_trail()
@@ -376,28 +358,26 @@ write_trail <- function(.trail, file, format = c("rds", "json")) {
 
 #' Read an Audit Trail from a File
 #'
-#' Restores an [audit_trail()] previously saved with [write_trail()]. The
-#' file format is detected automatically from the file extension (`.rds` for
-#' RDS, `.json` for JSON), or can be specified explicitly via `format`.
+#' @description
+#' Deprecated since tidyaudit 0.3.0. Please use [audit_pipeline()] instead.
 #'
-#' @param file   Path to an RDS or JSON file created by [write_trail()].
-#' @param format One of `"rds"`, `"json"`, or `NULL` (default). When `NULL`,
-#'   the format is inferred from the file extension.
+#' Reads a trail that [write_trail()] saved, also with an earlier version of
+#' tidyaudit.
 #'
-#' @returns A reconstructed [audit_trail()] object. JSON restores built-in
-#'   snapshots and tabulations, including older files with missing numbers
-#'   encoded as strings. Use RDS for exact R classes in custom diagnostics.
+#' @param file Path of the file.
+#' @param format `"rds"` or `"json"`. By default, the extension of the file
+#'   decides.
+#'
+#' @returns An `audit_trail` object.
 #'
 #' @examples
 #' trail <- audit_trail("example")
 #' mtcars |> audit_tap(trail, "raw")
-#' tmp <- tempfile(fileext = ".rds")
-#' write_trail(trail, tmp)
-#' restored <- read_trail(tmp)
-#' print(restored)
+#' file <- tempfile(fileext = ".rds")
+#' write_trail(trail, file)
+#' read_trail(file)
 #'
 #' @family audit export
-#' @seealso [write_trail()]
 #' @export
 read_trail <- function(file, format = NULL) {
   .deprecate_trail()
@@ -435,49 +415,32 @@ read_trail <- function(file, format = NULL) {
 
 # ── Exported: audit_export ──────────────────────────────────────────────────
 
-#' Export an Audit Trail as a Self-Contained HTML File
+#' Export an Audit as an HTML File
 #'
-#' Produces a standalone HTML file that visualises the audit trail as an
-#' interactive pipeline flow diagram. The file is completely self-contained
-#' — no server, internet connection, or R installation is required to view
-#' it. Open it in any browser.
+#' @description
+#' Writes the report of a pipeline audit: one HTML file that opens in any
+#' browser, also without an internet connection. [audit_pipeline()] and
+#' [audit_on()] write it themselves when they are given a `report`. Needs the
+#' jsonlite package.
 #'
-#' The trail is serialised via [trail_to_list()] and embedded as JSON inside
-#' an HTML template with inline CSS and vanilla JavaScript. The visualisation
-#' features:
-#' \itemize{
-#'   \item Horizontal pipeline flow diagram with colour-coded nodes per
-#'         operation type (snapshot, join, filter).
-#'   \item Edges annotated with key deltas (match rate, drop \%, columns
-#'         added).
-#'   \item Clickable nodes expanding to show column schema, operation
-#'         diagnostics, and custom \code{.fns} results.
-#'   \item Clickable edges showing the full diff between adjacent snapshots.
-#'   \item Light / dark theme toggle.
-#'   \item Collapsible JSON export panel.
-#' }
+#' Exporting an audit trail is deprecated since tidyaudit 0.3.0. It still writes
+#' the snapshots as a diagram.
 #'
-#' @param .trail An [audit_trail()] object, or the `pipeline_audit` returned
-#'   by [audit_pipeline()], which is written as a pipeline report instead.
-#' @param file   Path to the output \code{.html} file. If \code{NULL}
-#'   (the default), writes to a temporary file and opens it in the default
-#'   browser via [utils::browseURL()]. The report of a pipeline audit is not
-#'   written over one of the scripts that ran or over a file the pipeline read
-#'   or wrote, and replaces a file that is already there only if that file is
-#'   empty or is an earlier audit report.
+#' @param .trail The audit returned by [audit_pipeline()], [audit_off()] or
+#'   [audit_last()], or an audit trail made by [audit_trail()].
+#' @param file Path of the HTML file. By default, a temporary file that opens in
+#'   the browser. A file that already exists is replaced only if it is empty or
+#'   an earlier report. The diagram of a trail replaces any file.
 #'
-#' @returns The file path (character), invisibly.
+#' @returns The path of the file, invisibly.
 #'
-#' @examples
-#' \donttest{
-#' trail <- audit_trail("demo")
-#' mtcars |> audit_tap(trail, "raw")
-#' dplyr::filter(mtcars, mpg > 20) |> audit_tap(trail, "filtered")
-#' audit_export(trail, tempfile(fileext = ".html"))
-#' }
+#' @examplesIf requireNamespace("jsonlite", quietly = TRUE)
+#' audit <- audit_pipeline({
+#'   cars <- dplyr::filter(mtcars, mpg > 20)
+#' }, quiet = TRUE, open = FALSE)
+#' audit_export(audit, tempfile(fileext = ".html"))
 #'
-#' @family audit export
-#' @seealso [trail_to_list()], [write_trail()]
+#' @seealso [audit_pipeline()]
 #' @export
 audit_export <- function(.trail, file = NULL) {
   # A pipeline audit has its own report; see audit_pipeline().

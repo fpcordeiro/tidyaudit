@@ -2,62 +2,38 @@
 % Please edit documentation in R/audit-export.R
 \name{audit_export}
 \alias{audit_export}
-\title{Export an Audit Trail as a Self-Contained HTML File}
+\title{Export an Audit as an HTML File}
 \usage{
 audit_export(.trail, file = NULL)
 }
 \arguments{
-\item{.trail}{An \code{\link[=audit_trail]{audit_trail()}} object, or the \code{pipeline_audit} returned
-by \code{\link[=audit_pipeline]{audit_pipeline()}}, which is written as a pipeline report instead.}
+\item{.trail}{The audit returned by \code{\link[=audit_pipeline]{audit_pipeline()}}, \code{\link[=audit_off]{audit_off()}} or
+\code{\link[=audit_last]{audit_last()}}, or an audit trail made by \code{\link[=audit_trail]{audit_trail()}}.}
 
-\item{file}{Path to the output \code{.html} file. If \code{NULL}
-(the default), writes to a temporary file and opens it in the default
-browser via \code{\link[utils:browseURL]{utils::browseURL()}}. The report of a pipeline audit is not
-written over one of the scripts that ran or over a file the pipeline read
-or wrote, and replaces a file that is already there only if that file is
-empty or is an earlier audit report.}
+\item{file}{Path of the HTML file. By default, a temporary file that opens in
+the browser. A file that already exists is replaced only if it is empty or
+an earlier report. The diagram of a trail replaces any file.}
 }
 \value{
-The file path (character), invisibly.
+The path of the file, invisibly.
 }
 \description{
-Produces a standalone HTML file that visualises the audit trail as an
-interactive pipeline flow diagram. The file is completely self-contained
-— no server, internet connection, or R installation is required to view
-it. Open it in any browser.
-}
-\details{
-The trail is serialised via \code{\link[=trail_to_list]{trail_to_list()}} and embedded as JSON inside
-an HTML template with inline CSS and vanilla JavaScript. The visualisation
-features:
-\itemize{
-\item Horizontal pipeline flow diagram with colour-coded nodes per
-operation type (snapshot, join, filter).
-\item Edges annotated with key deltas (match rate, drop \\%, columns
-added).
-\item Clickable nodes expanding to show column schema, operation
-diagnostics, and custom \code{.fns} results.
-\item Clickable edges showing the full diff between adjacent snapshots.
-\item Light / dark theme toggle.
-\item Collapsible JSON export panel.
-}
+Writes the report of a pipeline audit: one HTML file that opens in any
+browser, also without an internet connection. \code{\link[=audit_pipeline]{audit_pipeline()}} and
+\code{\link[=audit_on]{audit_on()}} write it themselves when they are given a \code{report}. Needs the
+jsonlite package.
+
+Exporting an audit trail is deprecated since tidyaudit 0.3.0. It still writes
+the snapshots as a diagram.
 }
 \examples{
-\donttest{
-trail <- audit_trail("demo")
-mtcars |> audit_tap(trail, "raw")
-dplyr::filter(mtcars, mpg > 20) |> audit_tap(trail, "filtered")
-audit_export(trail, tempfile(fileext = ".html"))
-}
-
+\dontshow{if (requireNamespace("jsonlite", quietly = TRUE)) withAutoprint(\{ # examplesIf}
+audit <- audit_pipeline({
+  cars <- dplyr::filter(mtcars, mpg > 20)
+}, quiet = TRUE, open = FALSE)
+audit_export(audit, tempfile(fileext = ".html"))
+\dontshow{\}) # examplesIf}
 }
 \seealso{
-\code{\link[=trail_to_list]{trail_to_list()}}, \code{\link[=write_trail]{write_trail()}}
-
-Other audit export:
-\code{\link[=read_trail]{read_trail()}},
-\code{\link[=trail_to_df]{trail_to_df()}},
-\code{\link[=trail_to_list]{trail_to_list()}},
-\code{\link[=write_trail]{write_trail()}}
+\code{\link[=audit_pipeline]{audit_pipeline()}}
 }
-\concept{audit export}

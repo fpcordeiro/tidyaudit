@@ -78,6 +78,13 @@
 
 .pl_s <- function(n) if (isTRUE(n == 1)) "" else "s"
 
+# How a sentence names a step: by its verb, with `after` behind it. One that is
+# no verb, such as `d[d$v > 1, ]` or `d$v <- 1`, goes by the table that it made.
+.pl_step_called <- function(node, after = "") {
+  if (!node$op %in% c("source", "modify", "untracked", "assign")) return(paste0(node$op, after))
+  if (is.null(node$name)) "a step" else paste0("the step that made `", node$name, "`")
+}
+
 .pl_stmt_where <- function(x, st) {
   if (is.null(st)) return("")
   sc <- x$scripts[[st$script %||% ""]]
@@ -493,7 +500,7 @@
   if (!is.null(parent) && isTRUE(parent$nrow > 0) && identical(node$nrow, 0L)) {
     # Of these two it is often what was hoped for: every row has its partner.
     add(node, if (node$op %in% c("anti_join", "setdiff")) "info" else "high", "empty_result", "rows",
-        sprintf("%s left no rows (%s went in)", node$op, .pl_n(parent$nrow)),
+        sprintf("%s left no rows (%s went in)", .pl_step_called(node), .pl_n(parent$nrow)),
         "Everything downstream of this step works on an empty table.")
   }
 
@@ -558,7 +565,8 @@
         sprintf("`%s` (+%s)", r$column, .pl_n(r$to - r$from))
       }, character(1L))
       add(node, "info", "missing_rose", "missing",
-          sprintf("%s: missing values appeared in %s%s", node$op, paste(parts, collapse = ", "),
+          sprintf("%s: missing values appeared in %s%s", .pl_step_called(node),
+                  paste(parts, collapse = ", "),
                   if (length(up) > 4L) sprintf(" and %d more", length(up) - 4L) else ""),
           NULL, columns = vapply(up, `[[`, character(1L), "column"))
     }
@@ -606,15 +614,15 @@
             columns = m$column)
       } else {
         add(node, "medium", "na_introduced", "missing",
-            sprintf("%s set %s value%s of `%s` to NA", node$op, .pl_n(m$na_new),
+            sprintf("%s set %s value%s of `%s` to NA", .pl_step_called(node), .pl_n(m$na_new),
                     .pl_s(m$na_new), m$column),
             if (nzchar(lost)) trimws(lost) else NULL, columns = m$column)
       }
     }
     if (isTRUE(m$na_filled > 0)) {
       add(node, "info", "na_filled", "missing",
-          sprintf("%s filled %s missing value%s of `%s`", node$op, .pl_n(m$na_filled),
-                  .pl_s(m$na_filled), m$column),
+          sprintf("%s filled %s missing value%s of `%s`", .pl_step_called(node),
+                  .pl_n(m$na_filled), .pl_s(m$na_filled), m$column),
           "Make sure the replacement means what the missing value meant: unknown is not zero.",
           columns = m$column)
     }
@@ -645,7 +653,8 @@
           columns = tc$column)
     } else if (!tc$column %in% explained) {
       add(node, "info", "type_changed", "types",
-          sprintf("%s changed `%s` from %s to %s", node$op, tc$column, tc$from, tc$to),
+          sprintf("%s changed `%s` from %s to %s", .pl_step_called(node), tc$column, tc$from,
+                  tc$to),
           NULL, columns = tc$column)
     }
   }
@@ -1536,7 +1545,8 @@
       add(node, "given",
           c(names(about)[about],
             if (.pl_all_unsaid(node)) .pl_class_areas[[node$class]] %||% "values"),
-          sprintf("what %s() did, as far as that depends on %s", node$op, given),
+          sprintf("what %s did, as far as that depends on %s", .pl_step_called(node, "()"),
+                  given),
           sprintf("%s %s not in memory when the audit looked", given, why),
           unsaid = lapply(node$away, function(a) {
             if (!is.null(a$columns)) a$columns <- .pl_valid_text(a$columns)

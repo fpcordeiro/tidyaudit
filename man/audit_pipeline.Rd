@@ -151,6 +151,8 @@ audit_pipeline({
 
 }
 \seealso{
+\code{vignette("checks", package = "tidyaudit")} lists every check.
+
 Other pipeline audit:
 \code{\link[=audit_last]{audit_last()}},
 \code{\link[=audit_on]{audit_on()}}

@@ -1,8 +1,8 @@
 ---
-title: "Audit Trail Walkthrough"
+title: "Get started with tidyaudit"
 output: rmarkdown::html_vignette
 vignette: >
-  %\VignetteIndexEntry{Audit Trail Walkthrough}
+  %\VignetteIndexEntry{Get started with tidyaudit}
   %\VignetteEngine{knitr::rmarkdown}
   %\VignetteEncoding{UTF-8}
 ---
@@ -12,334 +12,186 @@ knitr::opts_chunk$set(
   collapse = TRUE,
   comment = "#>"
 )
+# Attached here, so that its messages stay out of the page.
+suppressPackageStartupMessages(library(dplyr))
+
+# The files of the example go to a folder of their own.
+folder <- tempfile("orders")
+dir.create(folder)
+knitr::opts_knit$set(root.dir = folder)
 ```
 
-```{r setup, message=FALSE}
+```{r files, include = FALSE}
+writeLines(c(
+  "order_id,customer_id,status,amount",
+  "1,C1,paid,120.50",
+  "2,C2,paid,80",
+  "3,C2,cancelled,35",
+  "4,C3,NA,60",
+  "5,C4,paid,n/a",
+  "6,C9,paid,45"
+), "orders.csv")
+
+writeLines(c(
+  "customer_id,state,zip",
+  "C1,MA,02139",
+  "C2,NY,10001",
+  "C2,NY,10003",
+  "C3,CA,94110",
+  "C4,MA,01002"
+), "customers.csv")
+
+writeLines(c(
+  'library(dplyr)',
+  '',
+  'orders <- read.csv("orders.csv")',
+  'customers <- read.csv("customers.csv")',
+  '',
+  'sales <- orders |>',
+  '  filter(status != "cancelled") |>',
+  '  left_join(customers, by = "customer_id") |>',
+  '  mutate(amount = as.numeric(amount))',
+  '',
+  'by_state <- sales |>',
+  '  group_by(state) |>',
+  '  summarise(revenue = sum(amount))',
+  '',
+  'write.csv(by_state, "revenue.csv", row.names = FALSE)'
+), "orders.R")
+```
+
+tidyaudit runs your scripts as they are and reports what happened to the data
+along the way. This page follows one small example.
+
+```{r setup}
 library(tidyaudit)
-library(dplyr)
 ```
 
-## Tracking what happens in your pipeline
+## The example
 
-Every filter, join, and transformation in a data pipeline encodes an
-assumption about the data. How many rows did that filter actually drop? Did the
-join introduce NAs or duplicates? Which records did not match?
-How much revenue was lost at each step?
+There are two files. `orders.csv` has six orders:
 
-These questions matter. Even when these answers are clear in the moment, they become hard to recall
-during code review, debugging, or when someone inherits your pipeline months
-later. An audit trail keeps that record for you.
-
-tidyaudit captures **metadata-only snapshots** at each step of a pipe — row
-counts, column counts, NA totals, numeric summaries — without storing the data
-itself. The trail is a lightweight, structured record of your pipeline's
-behavior that you can print, diff, export, and share.
-
-## Your first trail
-
-Create a trail object and insert `audit_tap()` calls into your pipeline. Each
-tap records a snapshot and passes the data through unchanged — three taps,
-three snapshots, one timeline.
-
-```{r basic-trail}
-# Sample data
-orders <- data.frame(
-  id       = 1:20,
-  customer = rep(c("Alice", "Bob", "Carol", "Dan", "Eve"), 4),
-  amount   = c(150, 200, 50, 300, 75, 120, 400, 90, 250, 60,
-               180, 210, 45, 320, 85, 130, 380, 95, 270, 55),
-  status   = rep(c("complete", "pending", "complete", "cancelled", "complete"), 4)
-)
-
-trail <- audit_trail("order_pipeline")
-
-result <- orders |>
-  audit_tap(trail, "raw") |>
-  filter(status == "complete") |>
-  audit_tap(trail, "complete_only") |>
-  mutate(tax = amount * 0.1) |>
-  audit_tap(trail, "with_tax")
+```{r, echo = FALSE, comment = ""}
+writeLines(readLines("orders.csv"))
 ```
 
-Print the trail to see the full timeline:
+`customers.csv` says where the customers live:
 
-```{r print-trail}
-print(trail)
+```{r, echo = FALSE, comment = ""}
+writeLines(readLines("customers.csv"))
 ```
 
-The timeline shows row counts, column counts, NA totals, and change summaries
-between consecutive steps. Notice how the filter reduced 20 rows to 12, and the
-mutate added a column — all captured automatically.
+The script `orders.R` joins them and adds up the revenue of each state:
 
-## Operation-aware taps
-
-Plain `audit_tap()` records what the data looks like at a given point, but it
-can't tell you *why* it changed. Operation-aware taps solve this — they
-perform the dplyr operation AND record enriched diagnostics in a single step.
-
-### Join taps
-
-Joins are where data quality problems hide. A left join can silently introduce
-NAs, inflate row counts, or produce unexpected many-to-many relationships.
-Replace `dplyr::left_join()` with `left_join_tap()` to capture match rates,
-relationship type, and duplicate key information automatically:
-
-```{r join-tap}
-customers <- data.frame(
-  customer = c("Alice", "Bob", "Carol", "Dan"),
-  region   = c("East", "West", "East", "North")
-)
-
-trail2 <- audit_trail("join_pipeline")
-
-result2 <- orders |>
-  audit_tap(trail2, "raw") |>
-  left_join_tap(customers, by = "customer",
-                .trail = trail2, .label = "with_region")
-
-print(trail2)
+```{r, echo = FALSE, comment = "", collapse = FALSE, class.output = "r"}
+writeLines(readLines("orders.R"))
 ```
 
-The `Type` column now shows the join type, relationship, and match rate — all
-without leaving the pipe. All six dplyr join types are supported:
-`left_join_tap()`, `right_join_tap()`, `inner_join_tap()`, `full_join_tap()`,
-`anti_join_tap()`, `semi_join_tap()`.
+It runs without an error. But one order is lost, one is counted twice, and the
+amount of one has become `NA`.
 
-### Filter taps
+## Audit it
 
-Filters are invisible by default — you remove rows and never know what you
-lost. `filter_tap()` keeps matching rows (like `dplyr::filter()`) while
-recording exactly how many rows were dropped:
-
-```{r filter-tap}
-trail3 <- audit_trail("filter_pipeline")
-
-result3 <- orders |>
-  audit_tap(trail3, "raw") |>
-  filter_tap(status == "complete",
-             .trail = trail3, .label = "complete_only") |>
-  filter_tap(amount > 100,
-             .trail = trail3, .label = "high_value",
-             .stat = amount)
-
-print(trail3)
+```{r first-run, warning = FALSE}
+audit <- audit_pipeline("orders.R")
 ```
 
-The `.stat` argument tracks the amount associated with the rows removed at
-each step. The expression is evaluated once on the input to that step, once
-per group for grouped data or `.by`. A scalar contributes the same amount
-to every row in its group. Missing contributions are omitted from the sum.
+The script runs as usual and writes the same `revenue.csv`. The summary then
+lists what deserves a look, with the file and the line of each step. `✖` marks a
+high finding, `!` a medium one, and `ℹ` is for information. A finding is not
+always a mistake.
 
-`filter_out_tap()` works the same way but drops matching rows (the inverse).
+Three of the findings explain what went wrong. The filter on line 7 dropped
+order 4, because its status is missing. The join on line 8 doubled order 2,
+because customer C2 is listed twice. On line 9 the amount "n/a" became `NA`, and
+with it the revenue of a whole state.
 
-## Comparing snapshots
+## The report
 
-`audit_diff()` gives you a detailed before/after comparison between any two
-snapshots in the trail — not just adjacent ones:
+In an interactive session the full report opens in your browser (this needs the
+jsonlite package). It has the evidence for each finding, a diagram of the
+pipeline, every table with its columns, and a list of things that could not be
+checked.
 
-```{r audit-diff}
-audit_diff(trail3, "raw", "high_value")
+![The diagram of the pipeline, from orders.csv and customers.csv to revenue.csv. Each step has its number of rows and a mark for its findings.](report.png){width=98%}
+
+The report is a single HTML file. To keep it, say where it should go:
+
+```{r, eval = FALSE}
+audit_pipeline("orders.R", report = "orders-audit.html")
 ```
 
-This shows row/column/NA deltas, columns added or removed, and numeric
-distribution shifts across the common columns.
+## Say what identifies a row
 
-## Full audit report
+The audit does not know that each customer should be listed once. Tell it with
+`keys`, and it checks the column whenever `customers` is assigned:
 
-`audit_report()` prints the complete trail summary plus all consecutive diffs
-in one call — the full story of what your pipeline did:
-
-```{r audit-report}
-audit_report(trail3)
+```{r keys, warning = FALSE}
+audit <- audit_pipeline("orders.R", keys = list(customers = "customer_id"), quiet = TRUE)
+print(audit, n = 2)
 ```
 
-## Domain-specific diagnostics
+## Follow the run
 
-The built-in metrics cover structure and shape (rows, columns, NAs, numeric
-summaries). But your domain has its own questions: how many valid records
-remain? What's the total revenue at this stage? Is a business rule still
-satisfied?
+With `messages = TRUE` there is a line for each join and each filter while the
+script runs, and for any other step with a high or medium finding:
 
-Pass a named list of functions via `.fns` to compute anything domain-specific
-at any tap. Each function receives the data and its return value is stored in
-the snapshot:
-
-```{r custom-fns}
-trail4 <- audit_trail("custom_example")
-
-result4 <- orders |>
-  audit_tap(trail4, "raw", .fns = list(
-    n_complete   = ~sum(.$status == "complete"),          # scalar
-    amount_stats = ~c(mean = mean(.$amount),              # named vector
-                      max  = max(.$amount))
-  )) |>
-  filter(status == "complete") |>
-  audit_tap(trail4, "complete_only", .fns = list(
-    n_complete   = ~sum(.$status == "complete"),
-    amount_stats = ~c(mean = mean(.$amount),
-                      max  = max(.$amount))
-  ))
+```{r messages, warning = FALSE}
+audit_pipeline("orders.R", messages = TRUE, quiet = TRUE)
 ```
 
-Custom results appear as inline annotations directly below each snapshot row:
+## Start from inside the script
 
-```{r print-custom}
-print(trail4)
+Instead of calling `audit_pipeline()`, you can put one line at the top of a
+script:
+
+```{r, eval = FALSE}
+tidyaudit::audit_on()
 ```
 
-The rendering rules are:
+Then run the script the way you always do, with `source()`, `Rscript` or the
+Source button of your editor. The audit ends with the script. With `Rscript`,
+write `audit_on(report = "orders-audit.html")` to get a report.
 
-- **Scalar** return value: `fn_name: value`
-- **Named vector or named list of scalars**: `fn_name: key=val, key=val`
-  (truncated at 60 characters)
-- **Complex object** (data frame, unnamed vector, nested list):
-  `fn_name: [complex -- see audit_report()]`
+At the console, `audit_on()` reports as you go, and `audit_off()` ends the audit.
 
-To suppress annotations and display only the main table:
+To audit only a part of a script, wrap it in `audit_pipeline({ ... })`.
 
-```{r show-custom-false}
-print(trail4, show_custom = FALSE)
+## Compare with an earlier run
+
+Save an audit, and you can compare the next run with it:
+
+```{r save}
+saveRDS(audit, "last-run.rds")
 ```
 
-## Snapshot controls
+Say a new `orders.csv` arrives a month later:
 
-On wide datasets, computing numeric summaries for every column is unnecessary
-and slows the pipeline down. Three parameters on all tap functions let you
-control what gets captured:
-
-- `.numeric_summary = FALSE` — skip quantile computation entirely
-- `.cols_include` — character vector of column names to include in the
-  snapshot's schema (mutually exclusive with `.cols_exclude`)
-- `.cols_exclude` — character vector of column names to exclude
-
-Core invariants — `nrow`, `ncol`, and `total_nas` — are always recorded
-regardless of these settings.
-
-```{r snapshot-controls}
-wide_data <- cbind(orders, matrix(rnorm(20 * 50), nrow = 20))
-
-trail_ctrl <- audit_trail("snapshot_controls")
-
-wide_data |>
-  audit_tap(trail_ctrl, "full_snapshot") |>
-  audit_tap(trail_ctrl, "minimal",
-            .numeric_summary = FALSE,
-            .cols_include = c("id", "amount", "status"))
-
-print(trail_ctrl)
+```{r new-file, echo = FALSE, comment = ""}
+writeLines(c(
+  "order_id,customer_id,status,amount",
+  "7,C1,paid,75",
+  "8,C2,paid,30",
+  "9,C4,returned,90"
+), "orders.csv")
+writeLines(readLines("orders.csv"))
 ```
 
-The "minimal" snapshot still knows the data has `r ncol(wide_data)` columns and
-20 rows, but its schema only describes the three columns you asked for and
-contains no numeric summaries.
-
-## Tabulation in pipelines
-
-`tab()` produces one-way frequency tables or two-way crosstabulations:
-
-```{r tab-standalone}
-tab(orders, status)
-tab(orders, status, customer)
+```{r compare}
+audit <- audit_pipeline("orders.R", baseline = "last-run.rds", quiet = TRUE)
+print(audit, n = 5)
 ```
 
-`tab_tap()` embeds a tabulation inside a pipeline as a custom diagnostic
-annotation. It runs `tab()` on the data, stores the result in the snapshot, and
-returns the data unchanged — useful for tracking how categorical distributions
-shift across pipeline steps:
+The new file has a status that the script does not expect, so the returned order
+is counted as revenue.
 
-```{r tab-tap}
-trail_tab <- audit_trail("tab_pipeline")
+## Good to know
 
-result_tab <- orders |>
-  tab_tap(status, .trail = trail_tab, .label = "status_dist") |>
-  filter(status == "complete") |>
-  tab_tap(customer, .trail = trail_tab, .label = "customer_dist",
-          .sort = "freq_desc")
-
-print(trail_tab)
-```
-
-Use `audit_report(trail_tab)` to print the stored tables. Click a step in
-the HTML report to inspect its tabulation and the upstream pipeline.
-
-## Standalone mode
-
-Join and filter taps support standalone use with `.trail = NULL`.
-
-- **No diagnostic args**: behaves like the plain dplyr function
-- **With `.stat` or `.warn_threshold`**: runs diagnostics and prints results
-  without recording to a trail
-
-This makes it easy to add quick diagnostics to any pipeline without setting up a
-full trail:
-
-```{r null-trail}
-# Plain filter -- no diagnostics
-orders |> filter_tap(amount > 100) |> nrow()
-
-# Diagnostics without a trail
-orders |> filter_tap(amount > 100, .stat = amount) |> invisible()
-```
-
-## Exporting and sharing trails
-
-Trails live in-memory as environment-based S3 objects. To share them with
-colleagues, CI systems, or documentation, convert them to portable formats.
-
-### Converting to R objects
-
-```{r trail-to-objects}
-# As a plain R list (suitable for jsonlite::toJSON())
-trail_list <- trail_to_list(trail3)
-str(trail_list, max.level = 2)
-
-# As a data.frame (one row per snapshot)
-trail_df <- trail_to_df(trail3)
-print(trail_df)
-```
-
-### Saving and loading trails
-
-RDS format preserves all R types and round-trips perfectly:
-
-```{r trail-rds}
-tmp_rds <- tempfile(fileext = ".rds")
-write_trail(trail3, tmp_rds)
-restored <- read_trail(tmp_rds)
-print(restored)
-```
-
-Use JSON to exchange data with other tools. The JSON file and the HTML
-report use the same numeric precision. Missing numbers are written as
-`null`. Infinite values and NaN are written as `"Inf"`, `"-Inf"` and
-`"NaN"` so `read_trail()` can restore them. The jsonlite package is required.
-
-```{r trail-json}
-tmp_json <- tempfile(fileext = ".json")
-write_trail(trail3, tmp_json, format = "json")
-restored_json <- read_trail(tmp_json)
-```
-
-JSON also preserves the counts and labels needed to work with a saved
-tabulation. Use RDS for custom functions that return other R classes.
-
-```{r trail-tab-json}
-tab_file <- tempfile(fileext = ".json")
-write_trail(trail_tab, tab_file, format = "json")
-saved_tabs <- read_trail(tab_file)
-as.data.frame(saved_tabs$snapshots[[1]]$custom[["tab(status)"]])
-```
-
-### HTML visualization
-
-`audit_export()` produces a self-contained HTML file — one file you can email,
-embed in documentation, or drop into a compliance folder:
-
-```{r trail-html}
-audit_export(trail3, tempfile(fileext = ".html"))
-```
-
-The HTML page renders an interactive pipeline flow diagram with light/dark theme
-toggle. Nodes are clickable and expand to show column schema and diagnostics.
-Edges show the full diff between adjacent snapshots. No server or internet
-connection required.
+- The report quotes values from your data. Use `values = FALSE` to leave them
+  out.
+- If a script stops with an error, `audit_last()` returns the audit up to that
+  point.
+- [What the pipeline audit checks](checks.html) lists every check, and what the
+  audit cannot see.
+- The [guide to the diagnostic functions](diagnostics.html) shows how to check
+  joins, keys, filters and columns yourself.

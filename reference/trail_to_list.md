@@ -45,7 +45,7 @@ lst <- trail_to_list(trail)
 str(lst, max.level = 2)
 #> List of 6
 #>  $ name       : chr "example"
-#>  $ created_at : chr "2027-01-01T21:05:33Z"
+#>  $ created_at : chr "2027-01-01T22:24:17Z"
 #>  $ n_snapshots: int 1
 #>  $ snapshots  :List of 1
 #>   ..$ raw:List of 26

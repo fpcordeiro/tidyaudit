@@ -120,12 +120,12 @@ writeLines(c(
 ), script)
 source(script)
 #> 
-#> ── Pipeline audit: "file19664f4337a9.R" ────────────────────────────────────────
+#> ── Pipeline audit: "file188d7da19f0f.R" ────────────────────────────────────────
 #> 3 statements · 2 tables · 2 steps
-#> Ran in 59 ms (audit overhead 49 ms)
+#> Ran in 40 ms (audit overhead 33 ms)
 #> 
 #> Findings: 0 high · 1 medium · 1 info
-#> ! file19664f4337a9.R:3 filter dropped 1 row because the condition was NA
+#> ! file188d7da19f0f.R:3 filter dropped 1 row because the condition was NA
 #> (amount > 15)
-#> ℹ file19664f4337a9.R:3 filter dropped 50.0% of rows (amount > 15): 4 to 2
+#> ℹ file188d7da19f0f.R:3 filter dropped 50.0% of rows (amount > 15): 4 to 2
 ```

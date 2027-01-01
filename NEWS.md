@@ -1,62 +1,62 @@
 # tidyaudit 0.3.0
 
-### New features
+### Pipeline audit
 
-* `compare_tables(x, y, file = "comparison.txt")` prints and saves a
-  plain UTF-8 report. Assign the result to save quietly. Use
-  `print(comparison, file = "comparison.txt")` to export an existing result.
-  Both calls accept `append = TRUE` and `show_n = Inf`.
-* `compare_tables()` accepts `max_pairs` to stop before expanding a large
-  set of matches. It defaults to `Inf`. Comparisons now process one column
-  at a time and build details only for changes retained by `top_n`.
-* Two-way `tab()` formats cells in batches. It reports the cell count in
-  size warnings and warns about more than 50 columns even with a row cutoff.
-* `validate_join()` accepts `na_matches`. Join taps honor that setting
-  when computing match rates and statistics.
-* Filter diagnostics and taps support `.by` and `.preserve`.
-* `validate_join()`, `validate_primary_keys()`, `compare_tables()` and the
-  join taps count repeated keys from the grouping itself. Tables with many
-  distinct keys are checked several times faster, with the same results.
+tidyaudit can now audit a whole pipeline, without changes to your scripts.
+
+* `audit_pipeline()` runs your scripts as usual and records what happens to
+  every data frame. It reports problems such as joins that add rows, rows
+  dropped because of missing values, and values lost when a column changes type.
+  The full report is an HTML file with a diagram of the pipeline.
+* `audit_on()` starts the same audit from inside a script or at the console, and
+  `audit_off()` ends it. `audit_last()` returns the last audit.
+* `baseline` compares a run with an earlier one. `keys` says which columns
+  should identify the rows of a table. `values = FALSE` keeps the values of your
+  data out of the report.
+* `vignette("checks")` lists every check, and what the audit cannot see.
 
 ### Deprecated
 
 * The audit trail: `audit_trail()`, the `*_tap()` functions, `audit_diff()`,
   `audit_report()`, `trail_to_list()`, `trail_to_df()`, `write_trail()` and
   `read_trail()`. They still work and warn once per session. Please use
-  `audit_pipeline()` instead. `audit_export()` stays for its reports.
+  `audit_pipeline()` instead. `audit_export()` stays, and also writes the report
+  of a pipeline audit.
+
+### Changes to other functions
+
+* `compare_tables()` can save its report as a text file (`file`, `append`),
+  print more or fewer rows (`show_n`), and stop before a comparison gets too
+  large (`max_pairs`).
+* `compare_tables()` now also warns when keys are missing, or repeated in only
+  one of the tables. With `on_non_unique = "stop"` it stops instead. It always
+  stops when a key column has different types in the two tables, such as integer
+  and double.
+* `audit_transform()` stops when the result has another type than the input, as
+  with `as.numeric()` on text.
+* `validate_join()` has an argument `na_matches`, as the joins of dplyr do.
+* `filter_keep()` and `filter_drop()` have `.by` and `.preserve`, as
+  `dplyr::filter()` does.
+* Two-way `tab()` now warns about more than 50 columns even with a `.cutoff`,
+  which limits only the rows.
+* Checks of keys and joins are many times faster on tables with many different
+  keys.
 
 ### Bug fixes
 
-* Two-way `tab()` results retain counts and weights when either variable
-  is missing, including after a cutoff. Literal categories that collide
-  with generated labels remain distinct in printed and extracted tables.
-  Scientific notation for cell indices no longer causes lost weights.
-* Key and relationship checks cover the entire input regardless of grouping.
-  Keys named `n`, `N` or like a suffixed count column retain their values.
-  Relationship checks accept ordered factors.
-* `compare_tables()` aligns the right values even with existing `.x` and
-  `.y` column names. It compares timestamps by instant and preserves typed
-  keys in empty results. Reports display missing, factor and date keys
-  correctly and identify storage limits.
-* `compare_tables()` and `audit_transform()` handle integer differences
-  larger than the signed integer range.
-* Filter taps evaluate conditions once and account for grouping and scalar
-  recycling in missing counts. All filter helpers keep the input unchanged
-  when called without conditions.
-* Filter statistics now use contributions from the original input rows.
-  Filter and join diagnostics sum dropped and unmatched values directly,
-  preserving small amounts alongside large totals.
-* `tab_tap()` retains the upstream pipeline. `audit_report()` and the HTML
-  viewer display the stored tables. JSON restores their counts and labels.
-* JSON and HTML preserve small numeric shifts, missing rates and non-finite
-  diagnostics. `read_trail()` also handles earlier JSON encodings.
-* `audit_transform()` validates vector types, dimensions and tolerance.
-  Factor diagnostics distinguish missing codes from explicit NA levels.
-* Summaries and snapshots count missing observations by row for structured
-  columns. Empty summaries keep their schema. `compare_tables()` rejects
-  unsupported dimensions before matching values.
-* Column and string labels such as `deparse.level` no longer interfere with
-  summaries or case-variant grouping.
+* Two-way `tab()` could leave out rows in which one of the two variables was
+  missing.
+* `compare_tables()` compared the wrong columns when a table had names that end
+  in `.x` or `.y`. It reported differences between equal times in different time
+  zones, and missed very large differences between integers.
+* Checks of keys and joins gave wrong results for grouped tables, and for keys
+  named `n`.
+* `.stat` in `filter_keep()` and `filter_drop()` is now computed on the rows as
+  they were before the filter.
+* `validate_var_relationship()` accepts ordered factors.
+* `summarize_column()` and `get_summary_table()` handle list columns, matrix
+  columns and empty tables.
+* Several fixes to the audit trail and the files it writes.
 
 # tidyaudit 0.2.1
 

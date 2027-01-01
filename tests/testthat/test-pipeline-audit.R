@@ -2014,9 +2014,14 @@ test_that("a join without keys is one of every row with every row", {
                      paste(joins[[join]], "paired every row with every row: 3 x 2 = 6 rows"), label = join)
     expect_false("join" %in% vapply(audit$coverage, `[[`, "", "kind"), label = join)
   }
-  # One that only picks rows, or puts them in a column, pairs none.
-  for (join in c("dplyr::semi_join(x, z, by = none)", "dplyr::nest_join(x, z, by = none)")) {
-    expect_false("join_cartesian" %in% pl_codes(run(join)), label = join)
+  # One that only picks rows, or puts them in a column, pairs none. Nor is there
+  # anything to pair with where a table is empty.
+  for (join in c("dplyr::semi_join(x, z[1, ], by = none)", "dplyr::nest_join(x, z[1, ], by = none)",
+                 "dplyr::left_join(x, z[0, ], by = none)", "dplyr::full_join(x[0, ], z, by = none)",
+                 "merge(x, z[0, ], by = NULL)")) {
+    audit <- run(join)
+    expect_length(audit$notes, 0L)
+    expect_false("join_cartesian" %in% pl_codes(audit), label = join)
   }
 })
 

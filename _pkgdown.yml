@@ -12,13 +12,6 @@ reference:
       - audit_diff
       - audit_report
 
-  - title: "Audited Execution"
-    desc: "Capture data-frame lineage without per-step taps"
-    contents:
-      - audit_source
-      - audit_record
-      - audit_start
-
   - title: "Pipeline Audit"
     desc: "Audit scripts without changing them"
     contents:
@@ -72,5 +65,4 @@ articles:
   - title: "Getting Started"
     contents:
       - tidyaudit
-      - audited-execution
       - diagnostics

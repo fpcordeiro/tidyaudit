@@ -3,7 +3,7 @@
 .trail_json <- function(trail, pretty = FALSE) {
   payload <- trail_to_list(trail)
   payload$snapshots <- lapply(payload$snapshots, function(s) {
-    for (key in c("all_columns", "pipeline", "parent_snapshot_ids")) {
+    for (key in c("all_columns", "pipeline")) {
       if (!is.null(s[[key]])) s[[key]] <- I(s[[key]])
     }
     if (!is.null(s$changes)) {

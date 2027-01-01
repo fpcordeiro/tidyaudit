@@ -103,19 +103,19 @@ test_that("small shifts and exceptional values survive JSON and HTML", {
   expect_null(payload$snapshots[[1]]$numeric_summary[[3]]$mean)
 })
 
-test_that("empty labels and unavailable terminal counts round-trip", {
+test_that("empty labels and a total that is not known round-trip", {
   skip_if_not_installed("jsonlite")
   trail <- audit_trail()
   audit_tap(mtcars, trail, "")
-  end <- .audit_terminal_snap("end", 2L, list(), list())
-  end$changes <- .detect_changes(trail$snapshots[[1]], end)
-  trail$snapshots[[2]] <- end
-  trail$labels <- c("", "end")
+  audit_tap(mtcars, trail, "end")
+  # The missing values of a very large table can be too many for an integer.
+  trail$snapshots[[2]]$total_nas <- NA_integer_
+  trail$snapshots[[2]]$changes$na_delta <- NA_integer_
   path <- tempfile(fileext = ".json")
   write_trail(trail, path, "json")
   expect_no_warning(restored <- read_trail(path))
   expect_identical(restored$labels, trail$labels)
-  expect_identical(restored$snapshots[[2]]$nrow, NA_integer_)
+  expect_identical(restored$snapshots[[2]]$total_nas, NA_integer_)
   expect_identical(restored$snapshots[[2]]$changes$na_delta, NA_integer_)
   expect_no_error(capture.output(print(restored), type = "message"))
 })

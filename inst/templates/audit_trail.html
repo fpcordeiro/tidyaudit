@@ -16,14 +16,12 @@
     --border: #e9eef4;
     --border-strong: #cbd5e1;
     --accent: #4f46e5;
-    --accent-soft: rgba(79,70,229,0.10);
     --snap: #3b82f6;
     --join: #22c55e;
     --filter: #f97316;
     --mutate: #a855f7;
     --summarize: #14b8a6;
     --violation: #ef4444;
-    --violation-bg: #fef2f2;
     --violation-border: #fecaca;
     --warning-bg: #fffbeb;
     --warning-border: #fde68a;
@@ -33,7 +31,6 @@
     --shadow: 0 1px 2px rgba(15,23,42,0.06), 0 1px 3px rgba(15,23,42,0.05);
     --shadow-lg: 0 8px 24px rgba(15,23,42,0.10), 0 2px 6px rgba(15,23,42,0.06);
     --radius: 10px;
-    --radius-lg: 14px;
     --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
     --mono: 'SF Mono', 'Fira Code', 'Consolas', monospace;
     --theme: light;
@@ -53,14 +50,12 @@
     --border: #233148;
     --border-strong: #344155;
     --accent: #818cf8;
-    --accent-soft: rgba(129,140,248,0.14);
     --snap: #60a5fa;
     --join: #4ade80;
     --filter: #fb923c;
     --mutate: #c084fc;
     --summarize: #2dd4bf;
     --violation: #f87171;
-    --violation-bg: #1c1117;
     --violation-border: #7f1d1d;
     --warning-bg: #1c1a0e;
     --warning-border: #78350f;
@@ -84,14 +79,12 @@
       --border: #233148;
       --border-strong: #344155;
       --accent: #818cf8;
-      --accent-soft: rgba(129,140,248,0.14);
       --snap: #60a5fa;
       --join: #4ade80;
       --filter: #fb923c;
       --mutate: #c084fc;
       --summarize: #2dd4bf;
       --violation: #f87171;
-      --violation-bg: #1c1117;
       --violation-border: #7f1d1d;
       --warning-bg: #1c1a0e;
       --warning-border: #78350f;
@@ -167,32 +160,6 @@
     margin-bottom: 10px;
   }
 
-  /* Page navigation */
-  .nav-item {
-    display: block;
-    width: 100%;
-    text-align: left;
-    font-family: var(--font);
-    font-size: 13.5px;
-    font-weight: 500;
-    color: var(--text-secondary);
-    background: transparent;
-    border: none;
-    border-left: 2px solid transparent;
-    border-radius: 7px;
-    padding: 8px 12px;
-    margin-bottom: 2px;
-    cursor: pointer;
-    transition: all 0.12s;
-  }
-  .nav-item:hover { background: var(--bg-tertiary); color: var(--text); }
-  .nav-item.active {
-    background: var(--accent-soft);
-    color: var(--accent);
-    border-left-color: var(--accent);
-    font-weight: 600;
-  }
-
   .control-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
   .control-row label { font-size: 13px; color: var(--text-secondary); }
 
@@ -214,14 +181,9 @@
 
   .hint { color: var(--text-muted); font-size: 12.5px; line-height: 1.4; }
 
-  /* ── Main area / views ──────────────────────────────────────── */
+  /* ── Graph: full-height pan/zoom viewport ───────────────────── */
   .main-area { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
-  .view { flex: 1; min-height: 0; }
-  .view:not(.active) { display: none; }
-  .view.scroll { overflow: auto; padding: 22px 26px; }
-
-  /* Graph page: full-height pan/zoom viewport */
-  .graph-view { position: relative; }
+  .graph-view { flex: 1; min-height: 0; position: relative; }
   .graph-viewport { position: absolute; inset: 0; overflow: hidden; cursor: grab; }
   .graph-viewport.panning { cursor: grabbing; }
   .graph-stage { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; }
@@ -303,50 +265,6 @@
   .node-card { cursor: pointer; transition: filter 0.15s; }
   .node-card:hover { filter: brightness(1.04); }
   .edge-hit { cursor: pointer; stroke: transparent; stroke-width: 22; fill: none; }
-
-  /* ── Report / Tables sections ───────────────────────────────── */
-  .report-section { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 18px 20px; margin-bottom: 16px; box-shadow: var(--shadow); }
-  .report-section:last-child { margin-bottom: 0; }
-  .report-section h2 { font-size: 14px; font-weight: 650; margin: 0 0 14px; color: var(--text); letter-spacing: -0.2px; }
-  .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
-  .summary-cell { background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; }
-  .summary-cell .k { display: block; font-size: 10.5px; color: var(--text-muted); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 3px; }
-  .summary-cell .v { display: block; font-size: 19px; font-weight: 650; color: var(--text); font-family: var(--mono); }
-  table.report-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  table.report-table th, table.report-table td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
-  table.report-table th { color: var(--text-secondary); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .03em; }
-  table.report-table tr:last-child td { border-bottom: none; }
-  table.report-table tbody tr.click { cursor: pointer; transition: background 0.12s; }
-  table.report-table tbody tr.click:hover { background: var(--accent-soft); }
-  table.report-table td.num { text-align: right; font-family: var(--mono); }
-  table.report-table code, .report-section code { font-family: var(--mono); font-size: 12px; background: var(--bg-tertiary); padding: 1px 5px; border-radius: 4px; }
-  .ev { display: inline-block; font-size: 10.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; }
-  .ev-create { background: rgba(59,130,246,.15); color: var(--snap); }
-  .ev-update { background: rgba(168,85,247,.15); color: var(--mutate); }
-  .ev-delete, .ev-retire { background: var(--violation-bg); color: var(--violation); }
-  .ev-unchanged_assignment { background: var(--bg-tertiary); color: var(--text-muted); }
-  .delta-pos { color: var(--join); } .delta-neg { color: var(--filter); }
-  .row-err td { background: var(--violation-bg); }
-  .pill-warn { color: var(--warning-text); font-size: 11px; }
-  .pill-err { color: var(--violation); font-size: 11px; font-weight: 600; }
-
-  /* Tables page version disclosure */
-  details.tbl-ver { border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 8px; overflow: hidden; }
-  details.tbl-ver:last-child { margin-bottom: 0; }
-  details.tbl-ver > summary {
-    display: flex; align-items: center; gap: 10px; cursor: pointer;
-    padding: 9px 14px; list-style: none; background: var(--bg-secondary);
-    font-size: 13px; user-select: none;
-  }
-  details.tbl-ver > summary::-webkit-details-marker { display: none; }
-  details.tbl-ver > summary::before { content: '\25B8'; color: var(--text-muted); font-size: 10px; transition: transform 0.15s; }
-  details.tbl-ver[open] > summary::before { transform: rotate(90deg); }
-  .ver-tag { font-family: var(--mono); font-weight: 700; color: var(--accent); }
-  .ver-meta { font-family: var(--mono); font-size: 12px; color: var(--text-secondary); margin-left: auto; }
-  .mini-btn { font-family: var(--font); font-size: 11px; padding: 3px 9px; border: 1px solid var(--border); background: var(--bg); color: var(--text-secondary); border-radius: 6px; cursor: pointer; }
-  .mini-btn:hover { border-color: var(--accent); color: var(--accent); }
-  .tbl-body { padding: 12px 14px; }
-  .tc-h { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); margin: 14px 0 6px; }
 </style>
 </head>
 <body>
@@ -358,8 +276,6 @@
 
 <div class="layout">
   <div class="controls">
-    <div class="control-group" id="nav-group"></div>
-
     <div class="control-group">
       <h3>Display</h3>
       <div class="control-row">
@@ -378,14 +294,12 @@
     </div>
 
     <div style="margin-top:auto">
-      <p class="hint">Click nodes or edges in the graph — or rows in the report — to inspect.</p>
+      <p class="hint">Click a node or an edge to inspect it.</p>
     </div>
   </div>
 
   <div class="main-area">
-    <div class="view scroll" id="report-view"></div>
-
-    <div class="view graph-view" id="graph-view">
+    <div class="graph-view">
       <div class="graph-toolbar">
         <button class="tool-btn" onclick="zoomAt(0.83)" title="Zoom out">&minus;</button>
         <button class="tool-btn" onclick="fitGraph(true)" title="Fit to view">Fit</button>
@@ -395,8 +309,6 @@
         <div class="graph-stage" id="graph-stage"></div>
       </div>
     </div>
-
-    <div class="view scroll" id="tables-view"></div>
 
     <div class="detail-panel hidden" id="detail-panel">
       <div class="detail-header">
@@ -427,13 +339,10 @@ const TRAIL_DATA = JSON.parse(document.getElementById('trail-data').textContent)
 const state = {
   numeric: true,
   trail: null,
-  selected: null,      // { type:'node', index } | { type:'edge', index } | { type:'diff', prevIdx, nextIdx, title }
-  page: 'report',
+  selected: null,      // { type:'node', index } | { type:'edge', index }
   view: null,          // { scale, tx, ty } pan/zoom transform of the graph stage
   graphSize: null,     // { w, h } natural SVG size
-  needFit: false,
-  byId: {},
-  idxById: {}
+  needFit: false
 };
 
 // ── Helpers ────────────────────────────────────────────────────
@@ -470,17 +379,11 @@ function loadTrail() {
     ? TRAIL_DATA.snapshots : Object.values(TRAIL_DATA.snapshots);
   if (snapshots.length === 0) return null;
   snapshots.sort(function(a, b) { return a.index - b.index; });
-  const audited = snapshots.some(function(s) { return s && s.object_name != null; });
-  let events = TRAIL_DATA.events;
-  if (events && !Array.isArray(events)) events = Object.values(events);
   return {
     name: TRAIL_DATA.name,
     created_at: TRAIL_DATA.created_at,
     n_snapshots: TRAIL_DATA.n_snapshots,
-    snapshots: snapshots,
-    events: events || [],
-    keys: TRAIL_DATA.keys || null,
-    audited: audited
+    snapshots: snapshots
   };
 }
 
@@ -501,40 +404,7 @@ function opColorHex(type, dark) {
   if (type === 'summarize' || type === 'tabulation') return dark ? '#2dd4bf' : '#14b8a6';
   return dark ? '#60a5fa' : '#3b82f6';
 }
-function eventColorHex(ev, dark) {
-  ev = scalar(ev);
-  if (ev === 'update') return dark ? '#c084fc' : '#a855f7';
-  if (ev === 'delete' || ev === 'retire') return dark ? '#f87171' : '#ef4444';
-  if (ev === 'unchanged_assignment') return dark ? '#64748b' : '#94a3b8';
-  return dark ? '#60a5fa' : '#3b82f6';
-}
-function eventBadge(ev) {
-  ev = scalar(ev) || 'create';
-  return '<span class="ev ev-' + escHtml(ev) + '">' + escHtml(ev) + '</span>';
-}
-function deltaCell(d) {
-  if (d == null || d === 0) return '<td class="num">=</td>';
-  const cls = d > 0 ? 'delta-pos' : 'delta-neg';
-  return '<td class="num ' + cls + '">' + (d > 0 ? '+' : '') + d + '</td>';
-}
-function nodeTitle(i) {
-  const s = state.trail.snapshots[i];
-  if (s.object_name != null) return scalar(s.object_name) + ' v' + scalar(s.version);
-  return scalar(s.label);
-}
-// Index of the parent version (same object) for an audited snapshot, else null.
-function parentIndexOf(s) {
-  const ps = asArray(s.parent_snapshot_ids);
-  for (const pid of ps) {
-    const i = state.idxById[scalar(pid)];
-    if (i != null && scalar(state.trail.snapshots[i].object_id) === scalar(s.object_id)) return i;
-  }
-  for (const pid of ps) {
-    const i = state.idxById[scalar(pid)];
-    if (i != null) return i;
-  }
-  return null;
-}
+function nodeTitle(i) { return scalar(state.trail.snapshots[i].label); }
 
 // ── Pan / zoom for the graph stage ─────────────────────────────
 function applyView() {
@@ -592,7 +462,7 @@ function paintGraph(svg, totalW, totalH) {
   if (state.view) applyView(); else fitGraph();
 }
 
-// ── Classic pipeline (tap trails) ──────────────────────────────
+// ── Pipeline ───────────────────────────────────────────────────
 function renderPipeline() {
   const trail = state.trail;
   if (!trail) return;
@@ -661,89 +531,17 @@ function renderPipeline() {
   paintGraph(svg, totalW, totalH);
 }
 
-// ── Lineage graph (audited trails) ─────────────────────────────
-function renderLineageGraph() {
-  const trail = state.trail;
-  const snaps = trail.snapshots;
-  const dark = isDark();
-
-  const lanes = [], laneOf = {};
-  snaps.forEach(function(s) {
-    const oid = scalar(s.object_id);
-    if (laneOf[oid] == null) { laneOf[oid] = lanes.length; lanes.push(oid); }
-  });
-
-  const nodeW = 156, nodeH = 62, colGap = 50, rowGap = 34, padX = 118, padY = 34;
-  const colW = nodeW + colGap, rowH = nodeH + rowGap, pos = {};
-  snaps.forEach(function(s, i) {
-    const lane = laneOf[scalar(s.object_id)];
-    const x = padX + i * colW, y = padY + lane * rowH;
-    pos[scalar(s.snapshot_id)] = { x: x, y: y, cx: x + nodeW/2, cy: y + nodeH/2, i: i };
-  });
-  const totalW = padX + snaps.length * colW + 40;
-  const totalH = padY * 2 + lanes.length * rowH;
-
-  const monoFamily = getComputedStyle(document.body).getPropertyValue('--mono').trim();
-  const fontFamily = getComputedStyle(document.body).getPropertyValue('--font').split(',')[0].trim();
-  const labelColor = dark ? '#94a3b8' : '#64748b';
-  const edgeColor = dark ? '#3a4a63' : '#cbd5e1';
-
-  let svg = '<svg class="pipeline-svg" width="' + totalW + '" height="' + totalH + '" viewBox="0 0 ' + totalW + ' ' + totalH + '" xmlns="http://www.w3.org/2000/svg">';
-  svg += '<defs><marker id="lin-arrow" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="' + edgeColor + '" /></marker><filter id="lshadow" x="-12%" y="-12%" width="124%" height="140%"><feDropShadow dx="0" dy="1.5" stdDeviation="2.5" flood-opacity="0.12"/></filter></defs>';
-
-  lanes.forEach(function(oid, li) {
-    const first = snaps.find(function(s){ return scalar(s.object_id) === oid; });
-    const y = padY + li * rowH + nodeH/2;
-    svg += '<text x="10" y="' + (y + 4) + '" font-size="12" font-weight="600" fill="' + labelColor + '" font-family="' + monoFamily + '">' + escHtml(scalar(first.object_name)) + '</text>';
-  });
-
-  snaps.forEach(function(s, ci) {
-    const to = pos[scalar(s.snapshot_id)];
-    asArray(s.parent_snapshot_ids).forEach(function(pid) {
-      const from = pos[scalar(pid)];
-      if (!from) return;
-      const x1 = from.x + nodeW, y1 = from.cy, x2 = to.x, y2 = to.cy, mx = (x1 + x2) / 2;
-      const dPath = 'M ' + x1 + ' ' + y1 + ' C ' + mx + ' ' + y1 + ', ' + mx + ' ' + y2 + ', ' + x2 + ' ' + y2;
-      svg += '<path d="' + dPath + '" fill="none" stroke="' + edgeColor + '" stroke-width="1.8" marker-end="url(#lin-arrow)" />';
-      const pIdx = state.idxById[scalar(pid)];
-      if (pIdx != null) svg += '<path class="edge-hit" d="' + dPath + '" onclick="selectLineageEdge(' + ci + ',' + pIdx + ')" />';
-    });
-  });
-
-  snaps.forEach(function(s, i) {
-    const p = pos[scalar(s.snapshot_id)];
-    const color = eventColorHex(s.event, dark);
-    const bg = dark ? '#131c2e' : '#ffffff';
-    const sel = state.selected && state.selected.type === 'node' && state.selected.index === i;
-    const term = scalar(s.event) === 'delete' || scalar(s.event) === 'retire';
-    svg += '<g class="node-card" onclick="selectNode(' + i + ')" transform="translate(' + p.x + ',' + p.y + ')">';
-    svg += '<rect width="' + nodeW + '" height="' + nodeH + '" rx="9" fill="' + bg + '" stroke="' + color + '" stroke-width="' + (sel ? 3 : 1.5) + '"' + (term ? ' stroke-dasharray="4 3"' : '') + ' filter="url(#lshadow)" />';
-    svg += '<rect width="5" height="' + nodeH + '" rx="2.5" fill="' + color + '" />';
-    svg += '<text x="14" y="23" font-size="12.5" font-weight="600" fill="' + (dark ? '#e8eef7' : '#1e293b') + '" font-family="' + fontFamily + '">' + escHtml(scalar(s.object_name)) + ' <tspan fill="' + color + '">v' + scalar(s.version) + '</tspan></text>';
-    svg += '<text x="14" y="39" font-size="10" fill="' + color + '" font-family="' + monoFamily + '">' + escHtml(scalar(s.event)) + '</text>';
-    svg += '<text x="14" y="53" font-size="10.5" fill="' + labelColor + '" font-family="' + monoFamily + '">' + fmtN(s.nrow) + ' × ' + scalar(s.ncol) + (scalar(s.total_nas) > 0 ? '  · ' + fmtN(s.total_nas) + ' NA' : '') + '</text>';
-    svg += '</g>';
-  });
-
-  svg += '</svg>';
-  paintGraph(svg, totalW, totalH);
-}
-
 // ── Selection ──────────────────────────────────────────────────
 function selectNode(i) {
   state.selected = { type: 'node', index: i };
   renderDetail();
-  if (state.trail.audited) renderLineageGraph(); else renderPipeline();
+  renderPipeline();
 }
 function selectEdge(i) { state.selected = { type: 'edge', index: i }; renderDetail(); }
-function selectLineageEdge(childIdx, parentIdx) {
-  state.selected = { type: 'diff', prevIdx: parentIdx, nextIdx: childIdx, title: 'Diff: ' + nodeTitle(parentIdx) + ' → ' + nodeTitle(childIdx) };
-  renderDetail();
-}
 function closeDetail() {
   state.selected = null;
   document.getElementById('detail-panel').classList.add('hidden');
-  if (state.trail.audited) renderLineageGraph(); else renderPipeline();
+  renderPipeline();
 }
 
 // ── Detail panel ───────────────────────────────────────────────
@@ -752,8 +550,7 @@ function renderDetail() {
   if (!sel) return;
   document.getElementById('detail-panel').classList.remove('hidden');
   if (sel.type === 'node') renderNodeDetail();
-  else if (sel.type === 'edge') renderDiff(sel.index, sel.index + 1, 'Diff: ' + nodeTitle(sel.index) + ' → ' + nodeTitle(sel.index + 1));
-  else if (sel.type === 'diff') renderDiff(sel.prevIdx, sel.nextIdx, sel.title);
+  else renderDiff(sel.index, sel.index + 1, 'Diff: ' + nodeTitle(sel.index) + ' → ' + nodeTitle(sel.index + 1));
 }
 
 // Use the stored order, including numeric-looking labels that JavaScript
@@ -776,7 +573,7 @@ function tabulationHtml(tab) {
   return html + '</tbody></table>';
 }
 
-// Shared schema/missingness/summary table — used by detail panel & Tables page.
+// Schema, missingness and summaries of one snapshot.
 function schemaTableHtml(snap) {
   const schema = snap.schema || [];
   if (!schema.length) return '<p class="muted-note">No schema captured for this snapshot.</p>';
@@ -814,7 +611,7 @@ function typeChanges(prev, next) {
 function renderNodeDetail() {
   const snap = state.trail.snapshots[state.selected.index];
   const d = snap.diagnostics || {};
-  document.getElementById('detail-title').textContent = (snap.object_name != null ? nodeTitle(state.selected.index) : scalar(snap.label)) + ' — ' + (snap.object_name != null ? scalar(snap.event) : typeLabel(snap));
+  document.getElementById('detail-title').textContent = nodeTitle(state.selected.index) + ' — ' + typeLabel(snap);
 
   let html = '<div class="detail-section" style="min-width:100%"><div class="card-row">';
   html += statCard('Rows', scalar(snap.nrow) == null ? '-' : scalar(snap.nrow).toLocaleString());
@@ -841,24 +638,6 @@ function renderNodeDetail() {
   }
   html += '</div></div>';
 
-  // Lineage (audited execution)
-  if (snap.object_name != null) {
-    const parents = asArray(snap.parent_snapshot_ids).map(function(pid) {
-      const p = state.byId[scalar(pid)];
-      return p ? (scalar(p.object_name) + ' v' + scalar(p.version)) : pid;
-    });
-    html += '<div class="detail-section" style="min-width:100%"><h4>Lineage</h4><div class="card-row">';
-    html += statCard('Object', scalar(snap.object_name));
-    html += statCard('Version', scalar(snap.version));
-    html += statCard('Event', scalar(snap.event));
-    html += statCard('Derived from', parents.length ? parents.join(', ') : '—');
-    html += '</div>';
-    if (snap.source && scalar(snap.source) !== '<pre-existing>') {
-      html += '<pre class="code-block">' + escHtml(scalar(snap.source)) + '</pre>';
-    }
-    html += '</div>';
-  }
-
   // Custom diagnostics (.fns)
   if (snap.custom && typeof snap.custom === 'object' && Object.keys(snap.custom).length > 0) {
     html += '<div class="detail-section" style="min-width:100%"><h4>Custom Diagnostics (.fns)</h4>';
@@ -878,14 +657,6 @@ function renderNodeDetail() {
     html += '<div class="detail-section" style="min-width:100%"><h4>Column Schema</h4>' + schemaTableHtml(snap) + '</div>';
   }
 
-  // Changes from previous version (audited)
-  const parentIdx = snap.object_name != null ? parentIndexOf(snap) : null;
-  if (parentIdx != null) {
-    const parent = state.trail.snapshots[parentIdx];
-    html += '<div class="detail-section" style="min-width:100%"><h4>Changes from ' + escHtml(nodeTitle(parentIdx)) + '</h4></div>';
-    html += diffBodyHtml(parent, snap);
-  }
-
   // Pipeline capture
   const pipelineArr = asArray(snap.pipeline);
   if (pipelineArr.length > 0) {
@@ -903,7 +674,7 @@ function diffStat(label, a, b, cls) {
     ' <span class="' + cmap[cls] + '">(' + fmtDelta(delta) + ')</span></span></div>';
 }
 
-// Computes a diff purely from two snapshots' metadata (works for pipeline edges and lineage parents).
+// Computes a diff purely from two snapshots' metadata.
 function diffBodyHtml(prev, next) {
   const pn = scalar(prev.nrow), nn = scalar(next.nrow);
   const pc = scalar(prev.ncol), nc = scalar(next.ncol);
@@ -970,151 +741,19 @@ function renderDiff(prevIdx, nextIdx, titleText) {
   document.getElementById('detail-body').innerHTML = diffBodyHtml(prev, next);
 }
 
-// ── Report page ────────────────────────────────────────────────
-function renderReport() {
-  const trail = state.trail;
-  const c = document.getElementById('report-view');
-  if (!trail.audited) { c.innerHTML = ''; return; }
-  const snaps = trail.snapshots;
-
-  const order = [], byObj = {};
-  snaps.forEach(function(s) {
-    const oid = scalar(s.object_id);
-    if (!byObj[oid]) { byObj[oid] = []; order.push(oid); }
-    byObj[oid].push(s);
-  });
-  const nSteps = trail.events.length || new Set(snaps.map(function(s){ return scalar(s.step_id); })).size;
-  const nErr = trail.events.filter(function(e){ return scalar(e.error) != null; }).length;
-  const level = snaps.length ? (scalar(snaps[0].level) || 'metadata') : 'metadata';
-
-  let html = '<div class="report-section"><h2>Run summary</h2><div class="summary-grid">';
-  html += '<div class="summary-cell"><span class="k">Trail</span><span class="v" style="font-size:14px">' + escHtml(trail.name || '') + '</span></div>';
-  html += '<div class="summary-cell"><span class="k">Objects</span><span class="v">' + order.length + '</span></div>';
-  html += '<div class="summary-cell"><span class="k">Steps</span><span class="v">' + nSteps + '</span></div>';
-  html += '<div class="summary-cell"><span class="k">Snapshots</span><span class="v">' + snaps.length + '</span></div>';
-  html += '<div class="summary-cell"><span class="k">Level</span><span class="v" style="font-size:14px">' + escHtml(level) + '</span></div>';
-  html += '<div class="summary-cell"><span class="k">Errors</span><span class="v"' + (nErr ? ' style="color:var(--violation)"' : '') + '>' + nErr + '</span></div>';
-  html += '</div></div>';
-
-  if (trail.events.length) {
-    html += '<div class="report-section"><h2>Step timeline</h2><table class="report-table"><thead><tr><th>Step</th><th>Code</th><th>Objects changed</th><th></th></tr></thead><tbody>';
-    trail.events.forEach(function(e) {
-      const err = scalar(e.error), warns = asArray(e.warnings);
-      const objs = asArray(e.snapshots).map(escHtml).join(', ');
-      const src = scalar(e.source) || '';
-      let flag = '';
-      if (err != null) flag = '<span class="pill-err">error</span>';
-      else if (warns.length) flag = '<span class="pill-warn">' + warns.length + ' warning' + (warns.length > 1 ? 's' : '') + '</span>';
-      html += '<tr' + (err != null ? ' class="row-err"' : '') + '><td>' + escHtml(scalar(e.step_id) || '') + '</td><td><code>' + escHtml(src) + '</code></td><td>' + objs + '</td><td>' + flag + '</td></tr>';
-    });
-    html += '</tbody></table></div>';
-  }
-
-  html += '<div class="report-section"><h2>Objects &amp; versions</h2><table class="report-table"><thead><tr><th>Object</th><th>Ver</th><th>Event</th><th class="num">Rows</th><th class="num">Cols</th><th class="num">NAs</th><th class="num">&Delta;Rows</th><th>Key</th></tr></thead><tbody>';
-  order.forEach(function(oid) {
-    byObj[oid].forEach(function(s) {
-      const idx = snaps.indexOf(s);
-      const nm = scalar(s.object_name);
-      const keyCols = trail.keys && trail.keys[nm] ? asArray(trail.keys[nm]).join(', ') : '';
-      const ch = s.changes;
-      html += '<tr class="click" onclick="selectNode(' + idx + ')">';
-      html += '<td>' + escHtml(nm) + '</td><td class="num">' + scalar(s.version) + '</td><td>' + eventBadge(s.event) + '</td>';
-      html += '<td class="num">' + fmtN(s.nrow) + '</td><td class="num">' + scalar(s.ncol) + '</td><td class="num">' + fmtN(s.total_nas) + '</td>';
-      html += deltaCell(ch ? scalar(ch.row_delta) : null);
-      html += '<td>' + escHtml(keyCols) + '</td></tr>';
-    });
-  });
-  html += '</tbody></table></div>';
-
-  const probs = trail.events.filter(function(e){ return scalar(e.error) != null || asArray(e.warnings).length; });
-  if (probs.length) {
-    html += '<div class="report-section"><h2>Warnings &amp; errors</h2><table class="report-table"><thead><tr><th>Step</th><th>Type</th><th>Message</th></tr></thead><tbody>';
-    probs.forEach(function(e) {
-      const step = escHtml(scalar(e.step_id) || ''), err = scalar(e.error);
-      if (err != null) html += '<tr class="row-err"><td>' + step + '</td><td class="pill-err">error</td><td><code>' + escHtml(err) + '</code></td></tr>';
-      asArray(e.warnings).forEach(function(w) { html += '<tr><td>' + step + '</td><td class="pill-warn">warning</td><td><code>' + escHtml(w) + '</code></td></tr>'; });
-    });
-    html += '</tbody></table></div>';
-  }
-
-  c.innerHTML = html;
-}
-
-// ── Tables page ────────────────────────────────────────────────
-function renderTables() {
-  const c = document.getElementById('tables-view');
-  if (!state.trail.audited) { c.innerHTML = ''; return; }
-  const snaps = state.trail.snapshots;
-
-  const order = [], byObj = {};
-  snaps.forEach(function(s) {
-    const oid = scalar(s.object_id);
-    if (!byObj[oid]) { byObj[oid] = []; order.push(oid); }
-    byObj[oid].push(s);
-  });
-
-  let html = '<div class="report-section"><h2>Tables</h2><p class="hint" style="margin:0">Schema, missingness and summaries for every object version. Expand a version to inspect its columns; toggle <em>Numeric summaries</em> in the sidebar for distributions.</p></div>';
-  order.forEach(function(oid) {
-    const versions = byObj[oid];
-    html += '<div class="report-section"><h2>' + escHtml(scalar(versions[0].object_name)) + '</h2>';
-    versions.forEach(function(s) {
-      const idx = snaps.indexOf(s);
-      const parentIdx = parentIndexOf(s);
-      const tc = parentIdx != null ? typeChanges(snaps[parentIdx], s) : [];
-      html += '<details class="tbl-ver"><summary>';
-      html += '<span class="ver-tag">v' + scalar(s.version) + '</span> ' + eventBadge(s.event);
-      html += '<span class="ver-meta">' + fmtN(s.nrow) + ' × ' + scalar(s.ncol) + (scalar(s.total_nas) > 0 ? ' · ' + fmtN(s.total_nas) + ' NA' : '') + '</span>';
-      html += '<button class="mini-btn" onclick="event.preventDefault();event.stopPropagation();selectNode(' + idx + ')">Inspect</button>';
-      html += '</summary><div class="tbl-body">';
-      html += schemaTableHtml(s);
-      if (tc.length) {
-        html += '<h4 class="tc-h">Type changes from v' + scalar(snaps[parentIdx].version) + '</h4><table class="detail-table"><thead><tr><th>Column</th><th>From</th><th>To</th></tr></thead><tbody>';
-        tc.forEach(function(t) { html += '<tr><td>' + escHtml(t.column) + '</td><td>' + escHtml(t.from) + '</td><td>' + escHtml(t.to) + '</td></tr>'; });
-        html += '</tbody></table>';
-      }
-      html += '</div></details>';
-    });
-    html += '</div>';
-  });
-  c.innerHTML = html;
-}
-
-// ── Page navigation ────────────────────────────────────────────
-function navItem(id, label) {
-  return '<button class="nav-item" id="nav-' + id + '" onclick="setPage(\'' + id + '\')">' + label + '</button>';
-}
-function buildNav() {
-  const g = document.getElementById('nav-group');
-  if (!state.trail.audited) { g.style.display = 'none'; return; }
-  g.innerHTML = '<h3>Pages</h3>' + navItem('report', 'Report') + navItem('graph', 'Lineage graph') + navItem('tables', 'Tables');
-}
+// ── Legend ─────────────────────────────────────────────────────
 function buildLegend() {
   const el = document.getElementById('legend-list');
-  const items = state.trail.audited
-    ? [['--snap', 'create'], ['--mutate', 'update'], ['--violation', 'delete / retire'], ['--text-muted', 'unchanged']]
-    : [['--snap', 'Snapshot'], ['--join', 'Join'], ['--filter', 'Filter'], ['--mutate', 'Mutate'], ['--summarize', 'Summarize']];
+  const items = [['--snap', 'Snapshot'], ['--join', 'Join'], ['--filter', 'Filter'], ['--mutate', 'Mutate'], ['--summarize', 'Summarize']];
   el.innerHTML = items.map(function(it) {
     return '<div class="legend-row"><span class="swatch" style="background:var(' + it[0] + ')"></span>' + escHtml(it[1]) + '</div>';
   }).join('');
-}
-function setPage(p) {
-  state.page = p;
-  ['report', 'graph', 'tables'].forEach(function(id) {
-    const v = document.getElementById(id + '-view');
-    if (v) v.classList.toggle('active', id === p);
-    const n = document.getElementById('nav-' + id);
-    if (n) n.classList.toggle('active', id === p);
-  });
-  if (p === 'graph') {
-    if (!state.view || state.needFit) fitGraph(); else applyView();
-  }
 }
 
 // ── Controls ───────────────────────────────────────────────────
 function toggleOption(el, key) {
   el.classList.toggle('on');
   state[key] = el.classList.contains('on');
-  if (state.trail.audited) renderTables();
   if (state.selected) renderDetail();
 }
 function toggleTheme() {
@@ -1123,7 +762,7 @@ function toggleTheme() {
   root.classList.remove('theme-dark', 'theme-light');
   root.classList.add(goingDark ? 'theme-dark' : 'theme-light');
   document.getElementById('t-theme').classList.toggle('on', goingDark);
-  if (state.trail) { if (state.trail.audited) renderLineageGraph(); else renderPipeline(); }
+  if (state.trail) renderPipeline();
   if (state.selected) renderDetail();
 }
 
@@ -1146,32 +785,21 @@ function setTrailInfo() {
     chip(state.trail.n_snapshots + ' snapshots') +
     chip('Created ' + (state.trail.created_at || 'N/A'));
 }
-function renderMain() {
-  if (state.trail.audited) { renderReport(); renderTables(); renderLineageGraph(); }
-  else renderPipeline();
-}
 
 (function init() {
   state.trail = loadTrail();
   document.getElementById('t-theme').classList.toggle('on', isDark());
   if (!state.trail) {
     document.getElementById('graph-stage').innerHTML = '<p class="graph-empty">No trail data found.</p>';
-    document.getElementById('graph-view').classList.add('active');
-    document.getElementById('nav-group').style.display = 'none';
     document.getElementById('trail-info').innerHTML = '<span class="chip">Empty trail</span>';
     return;
   }
-  state.trail.snapshots.forEach(function(s, i) {
-    if (s.snapshot_id != null) { state.byId[scalar(s.snapshot_id)] = s; state.idxById[scalar(s.snapshot_id)] = i; }
-  });
-  buildNav();
   buildLegend();
   setTrailInfo();
   setupPanZoom();
-  renderMain();
-  setPage(state.trail.audited ? 'report' : 'graph');
+  renderPipeline();
   updateJson();
-  window.addEventListener('resize', function() { if (state.page === 'graph' && state.needFit) fitGraph(); });
+  window.addEventListener('resize', function() { if (state.needFit) fitGraph(); });
 })();
 </script>
 </body>

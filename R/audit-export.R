@@ -85,9 +85,7 @@
     name      = .trail$name,
     created_at = .trail$created_at,
     labels    = .trail$labels,
-    snapshots = lapply(.trail$snapshots, unclass),
-    events    = .trail$events,
-    keys      = .trail$keys
+    snapshots = lapply(.trail$snapshots, unclass)
   )
 }
 
@@ -99,8 +97,6 @@
   trail$snapshots  <- lapply(lst$snapshots, function(snap) {
     structure(snap, class = c("audit_snap", "list"))
   })
-  trail$events <- lst$events
-  trail$keys   <- lst$keys
   trail
 }
 
@@ -156,24 +152,11 @@
       pipeline        = unlist(s$pipeline),
       changes         = .list_to_changes(s$changes),
       custom          = if (!is.null(s$custom)) lapply(s$custom, .read_custom),
-      controls        = .read_controls(s$controls),
-      snapshot_id         = s$snapshot_id,
-      object_id           = s$object_id,
-      object_name         = s$object_name,
-      version             = if (!is.null(s$version)) as.integer(s$version) else NULL,
-      step_id             = s$step_id,
-      event               = s$event,
-      source              = s$source,
-      srcref              = s$srcref,
-      parent_snapshot_ids = unlist(s$parent_snapshot_ids),
-      level               = s$level,
-      evidence            = s$evidence
+      controls        = .read_controls(s$controls)
     )
     structure(snap, class = c("audit_snap", "list"))
   })
 
-  trail$events <- lst$events
-  trail$keys   <- lst$keys
   trail
 }
 
@@ -223,18 +206,7 @@ trail_to_list <- function(.trail) {
       pipeline        = snap$pipeline,
       changes         = .changes_to_list(snap$changes),
       custom          = if (!is.null(snap$custom)) lapply(snap$custom, .custom_to_list),
-      controls        = snap$controls,
-      snapshot_id         = snap$snapshot_id,
-      object_id           = snap$object_id,
-      object_name         = snap$object_name,
-      version             = snap$version,
-      step_id             = snap$step_id,
-      event               = snap$event,
-      source              = snap$source,
-      srcref              = snap$srcref,
-      parent_snapshot_ids = snap$parent_snapshot_ids,
-      level               = snap$level,
-      evidence            = snap$evidence
+      controls        = snap$controls
     )
   })
 
@@ -246,9 +218,7 @@ trail_to_list <- function(.trail) {
     name        = .trail$name,
     created_at  = .fmt_posixct(.trail$created_at),
     n_snapshots = length(.trail$snapshots),
-    snapshots   = snap_list,
-    events      = .trail$events,
-    keys        = .trail$keys
+    snapshots   = snap_list
   )
 }
 
@@ -259,20 +229,16 @@ trail_to_list <- function(.trail) {
 #'
 #' Returns a plain `data.frame` with one row per snapshot. Nested and
 #' optional fields (`all_columns`, `schema`, `numeric_summary`, `changes`,
-#' `diagnostics`, `custom`, `pipeline`, `controls`, and the audited-execution
-#' lineage fields) become list-columns. Trail metadata is stored as attributes
-#' on the result.
+#' `diagnostics`, `custom`, `pipeline`, and `controls`) become list-columns.
+#' Trail metadata is stored as attributes on the result.
 #'
 #' @param .trail An [audit_trail()] object.
 #'
 #' @returns A `data.frame` with columns `index`, `label`, `type`, `timestamp`,
 #'   `nrow`, `ncol`, `total_nas`, `all_columns`, `schema`, `numeric_summary`,
-#'   `changes`, `diagnostics`, `custom`, `pipeline`, `controls`, and the
-#'   audited-execution lineage columns `snapshot_id`, `object_id`,
-#'   `object_name`, `version`, `step_id`, `event`, `source`, `srcref`,
-#'   `parent_snapshot_ids`, `level`, and `evidence` (all `NULL` for snapshots
-#'   recorded by the explicit taps). Trail `name` and `created_at` are stored as
-#'   attributes `"trail_name"` and `"created_at"`.
+#'   `changes`, `diagnostics`, `custom`, `pipeline`, and `controls`. Trail
+#'   `name` and `created_at` are stored as attributes `"trail_name"` and
+#'   `"created_at"`.
 #'
 #' @examples
 #' trail <- audit_trail("example")
@@ -308,17 +274,6 @@ trail_to_df <- function(.trail) {
       custom          = I(list()),
       pipeline        = I(list()),
       controls        = I(list()),
-      snapshot_id         = I(list()),
-      object_id           = I(list()),
-      object_name         = I(list()),
-      version             = I(list()),
-      step_id             = I(list()),
-      event               = I(list()),
-      source              = I(list()),
-      srcref              = I(list()),
-      parent_snapshot_ids = I(list()),
-      level               = I(list()),
-      evidence            = I(list()),
       stringsAsFactors = FALSE
     )
   } else {
@@ -340,17 +295,6 @@ trail_to_df <- function(.trail) {
       custom          = I(lapply(.trail$snapshots, `[[`, "custom")),
       pipeline        = I(lapply(.trail$snapshots, `[[`, "pipeline")),
       controls        = I(lapply(.trail$snapshots, `[[`, "controls")),
-      snapshot_id         = I(lapply(.trail$snapshots, `[[`, "snapshot_id")),
-      object_id           = I(lapply(.trail$snapshots, `[[`, "object_id")),
-      object_name         = I(lapply(.trail$snapshots, `[[`, "object_name")),
-      version             = I(lapply(.trail$snapshots, `[[`, "version")),
-      step_id             = I(lapply(.trail$snapshots, `[[`, "step_id")),
-      event               = I(lapply(.trail$snapshots, `[[`, "event")),
-      source              = I(lapply(.trail$snapshots, `[[`, "source")),
-      srcref              = I(lapply(.trail$snapshots, `[[`, "srcref")),
-      parent_snapshot_ids = I(lapply(.trail$snapshots, `[[`, "parent_snapshot_ids")),
-      level               = I(lapply(.trail$snapshots, `[[`, "level")),
-      evidence            = I(lapply(.trail$snapshots, `[[`, "evidence")),
       stringsAsFactors = FALSE
     )
   }

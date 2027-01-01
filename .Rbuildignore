@@ -18,5 +18,4 @@
 ^docs$
 ^pkgdown$
 ^codecov\.yml$
-^retail-test-trail\.html$
 ^vignettes/.*\.R$

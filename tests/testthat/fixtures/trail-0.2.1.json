@@ -1,0 +1,347 @@
+{
+  "name": "orders",
+  "created_at": "2027-01-01T21:23:33Z",
+  "n_snapshots": 4,
+  "snapshots": {
+    "raw": {
+      "label": "raw",
+      "index": 1,
+      "timestamp": "2027-01-01T21:23:33Z",
+      "type": "tap",
+      "nrow": 6,
+      "ncol": 3,
+      "all_columns": ["id", "region_id", "amount"],
+      "total_nas": 2,
+      "schema": [
+        {
+          "column": "id",
+          "type": "integer",
+          "n_na": 0
+        },
+        {
+          "column": "region_id",
+          "type": "integer",
+          "n_na": 1
+        },
+        {
+          "column": "amount",
+          "type": "numeric",
+          "n_na": 1
+        }
+      ],
+      "numeric_summary": [
+        {
+          "column": "id",
+          "min": 1,
+          "q25": 2.25,
+          "median": 3.5,
+          "mean": 3.5,
+          "q75": 4.75,
+          "max": 6
+        },
+        {
+          "column": "region_id",
+          "min": 1,
+          "q25": 2,
+          "median": 2,
+          "mean": 2.4,
+          "q75": 3,
+          "max": 4
+        },
+        {
+          "column": "amount",
+          "min": 10.5,
+          "q25": 20,
+          "median": 40,
+          "mean": 36.1,
+          "q75": 50,
+          "max": 60
+        }
+      ],
+      "diagnostics": null,
+      "pipeline": "orders",
+      "changes": null,
+      "custom": {
+        "regions": 5
+      },
+      "controls": null
+    },
+    "joined": {
+      "label": "joined",
+      "index": 2,
+      "timestamp": "2027-01-01T21:23:33Z",
+      "type": "join",
+      "nrow": 6,
+      "ncol": 4,
+      "all_columns": ["id", "region_id", "amount", "region"],
+      "total_nas": 4,
+      "schema": [
+        {
+          "column": "id",
+          "type": "integer",
+          "n_na": 0
+        },
+        {
+          "column": "region_id",
+          "type": "integer",
+          "n_na": 1
+        },
+        {
+          "column": "amount",
+          "type": "numeric",
+          "n_na": 1
+        },
+        {
+          "column": "region",
+          "type": "character",
+          "n_na": 2
+        }
+      ],
+      "numeric_summary": [
+        {
+          "column": "id",
+          "min": 1,
+          "q25": 2.25,
+          "median": 3.5,
+          "mean": 3.5,
+          "q75": 4.75,
+          "max": 6
+        },
+        {
+          "column": "region_id",
+          "min": 1,
+          "q25": 2,
+          "median": 2,
+          "mean": 2.4,
+          "q75": 3,
+          "max": 4
+        },
+        {
+          "column": "amount",
+          "min": 10.5,
+          "q25": 20,
+          "median": 40,
+          "mean": 36.1,
+          "q75": 50,
+          "max": 60
+        }
+      ],
+      "diagnostics": {
+        "join_type": "left_join",
+        "relation": "many-to-one",
+        "match_rate": {
+          "x": 66.6667,
+          "y": 100
+        },
+        "n_only_x": 2,
+        "n_only_y": 0,
+        "x_has_dups": true,
+        "y_has_dups": false,
+        "stat": null,
+        "y_name": "regions"
+      },
+      "pipeline": ["orders", "audit_tap(., trail, \"raw\", .fns = list(regions = ~dplyr::n_distinct(.x$region_id)))"],
+      "changes": {
+        "row_delta": 0,
+        "col_delta": 1,
+        "na_delta": 2,
+        "cols_added": "region",
+        "cols_removed": []
+      },
+      "custom": null,
+      "controls": null
+    },
+    "large": {
+      "label": "large",
+      "index": 3,
+      "timestamp": "2027-01-01T21:23:33Z",
+      "type": "filter",
+      "nrow": 4,
+      "ncol": 4,
+      "all_columns": ["id", "region_id", "amount", "region"],
+      "total_nas": 3,
+      "schema": [
+        {
+          "column": "id",
+          "type": "integer",
+          "n_na": 0
+        },
+        {
+          "column": "region_id",
+          "type": "integer",
+          "n_na": 1
+        },
+        {
+          "column": "amount",
+          "type": "numeric",
+          "n_na": 0
+        },
+        {
+          "column": "region",
+          "type": "character",
+          "n_na": 2
+        }
+      ],
+      "numeric_summary": [
+        {
+          "column": "id",
+          "min": 2,
+          "q25": 3.5,
+          "median": 4.5,
+          "mean": 4.25,
+          "q75": 5.25,
+          "max": 6
+        },
+        {
+          "column": "region_id",
+          "min": 2,
+          "q25": 2.5,
+          "median": 3,
+          "mean": 3,
+          "q75": 3.5,
+          "max": 4
+        },
+        {
+          "column": "amount",
+          "min": 20,
+          "q25": 35,
+          "median": 45,
+          "mean": 42.5,
+          "q75": 52.5,
+          "max": 60
+        }
+      ],
+      "diagnostics": {
+        "filter_type": "keep",
+        "expr_label": "amount > 15",
+        "n_dropped": 2,
+        "n_total": 6,
+        "pct_dropped": 33.3333,
+        "stat_dropped": 10.5,
+        "stat_total": 180.5,
+        "stat_col": "amount",
+        "n_na_in_filter": 1
+      },
+      "pipeline": ["orders", "audit_tap(., trail, \"raw\", .fns = list(regions = ~dplyr::n_distinct(.x$region_id)))", "left_join_tap(., regions, by = \"region_id\", .trail = trail, .label = \"joined\")"],
+      "changes": {
+        "row_delta": -2,
+        "col_delta": 0,
+        "na_delta": -1,
+        "cols_added": [],
+        "cols_removed": []
+      },
+      "custom": null,
+      "controls": null
+    },
+    "by_region": {
+      "label": "by_region",
+      "index": 4,
+      "timestamp": "2027-01-01T21:23:33Z",
+      "type": "tap",
+      "nrow": 4,
+      "ncol": 4,
+      "all_columns": ["id", "region_id", "amount", "region"],
+      "total_nas": 3,
+      "schema": [
+        {
+          "column": "id",
+          "type": "integer",
+          "n_na": 0
+        },
+        {
+          "column": "region_id",
+          "type": "integer",
+          "n_na": 1
+        },
+        {
+          "column": "amount",
+          "type": "numeric",
+          "n_na": 0
+        },
+        {
+          "column": "region",
+          "type": "character",
+          "n_na": 2
+        }
+      ],
+      "numeric_summary": [
+        {
+          "column": "id",
+          "min": 2,
+          "q25": 3.5,
+          "median": 4.5,
+          "mean": 4.25,
+          "q75": 5.25,
+          "max": 6
+        },
+        {
+          "column": "region_id",
+          "min": 2,
+          "q25": 2.5,
+          "median": 3,
+          "mean": 3,
+          "q75": 3.5,
+          "max": 4
+        },
+        {
+          "column": "amount",
+          "min": 20,
+          "q25": 35,
+          "median": 45,
+          "mean": 42.5,
+          "q75": 52.5,
+          "max": 60
+        }
+      ],
+      "diagnostics": null,
+      "pipeline": ".data",
+      "changes": {
+        "row_delta": 0,
+        "col_delta": 0,
+        "na_delta": 0,
+        "cols_added": [],
+        "cols_removed": []
+      },
+      "custom": {
+        "tab(region)": {
+          "type": "oneway",
+          "var_name": "region",
+          "n_obs": 4,
+          "n_missing": 2,
+          "na_mode": "include",
+          "sort": "value_asc",
+          "cutoff": null,
+          "n_other": 0,
+          "weighted": false,
+          "wt_name": null,
+          "table": [
+            {
+              "Value": "East",
+              "Freq": 1,
+              "Percent": 25,
+              "Cum_Percent": 25
+            },
+            {
+              "Value": "South",
+              "Freq": 1,
+              "Percent": 25,
+              "Cum_Percent": 50
+            },
+            {
+              "Value": "<NA>",
+              "Freq": 2,
+              "Percent": 50,
+              "Cum_Percent": 100
+            },
+            {
+              "Value": "Total",
+              "Freq": 4,
+              "Percent": 100
+            }
+          ]
+        }
+      },
+      "controls": null
+    }
+  }
+}

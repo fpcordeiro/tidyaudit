@@ -653,3 +653,72 @@ test_that("trail_to_df includes all_columns list-column", {
   expect_true("all_columns" %in% names(df))
   expect_equal(df$all_columns[[1]], names(mtcars))
 })
+
+
+# ── Files written by tidyaudit 0.2.1 ─────────────────────────────────────────
+
+# The two files in fixtures/ were written by 0.2.1 itself:
+#
+#   orders <- data.frame(id = 1:6, region_id = c(1L, 2L, 2L, 3L, NA, 4L),
+#                        amount = c(10.5, 20, NA, 40, 50, 60))
+#   regions <- data.frame(region_id = 1:3, region = c("North", "South", "East"))
+#   trail <- audit_trail("orders")
+#   orders |>
+#     audit_tap(trail, "raw",
+#               .fns = list(regions = ~ dplyr::n_distinct(.x$region_id))) |>
+#     left_join_tap(regions, by = "region_id", .trail = trail,
+#                   .label = "joined") |>
+#     filter_tap(amount > 15, .trail = trail, .label = "large", .stat = amount,
+#                .quiet = TRUE) |>
+#     tab_tap(region, .trail = trail, .label = "by_region")
+
+test_that("trails that 0.2.1 wrote are read in full", {
+  for (ext in c("rds", "json")) {
+    if (ext == "json") skip_if_not_installed("jsonlite")
+    trail <- read_trail(test_path("fixtures", paste0("trail-0.2.1.", ext)))
+    expect_s3_class(trail, "audit_trail")
+    expect_identical(trail$name, "orders")
+    expect_s3_class(trail$created_at, "POSIXct")
+
+    df <- trail_to_df(trail)
+    expect_identical(df$label, c("raw", "joined", "large", "by_region"))
+    expect_identical(df$type, c("tap", "join", "filter", "tap"))
+    expect_identical(df$nrow, c(6L, 6L, 4L, 4L))
+    expect_identical(df$ncol, c(3L, 4L, 4L, 4L))
+    expect_identical(df$total_nas, c(2L, 4L, 3L, 3L))
+    expect_identical(df$schema[[1]]$n_na, c(0L, 1L, 1L))
+    expect_equal(df$numeric_summary[[1]]$mean, c(3.5, 2.4, 36.1))
+    expect_identical(df$changes[[2]]$cols_added, "region")
+    expect_equal(df$custom[[1]]$regions, 5)
+
+    join <- df$diagnostics[[2]]
+    expect_identical(join$relation, "many-to-one")
+    # 0.2.1 wrote four decimals to JSON.
+    expect_equal(join$match_rate, list(x = 200 / 3, y = 100), tolerance = 1e-5)
+    large <- df$diagnostics[[3]]
+    expect_identical(large$n_dropped, 2L)
+    expect_equal(large$stat_dropped, 10.5)
+    regions <- as.data.frame(df$custom[[4]][[1]])
+    expect_identical(regions$Value, c("East", "South", "<NA>"))
+    expect_equal(regions$Freq, c(1, 1, 2))
+  }
+})
+
+test_that("trails that 0.2.1 wrote can be printed, compared and written again", {
+  skip_if_not_installed("jsonlite")
+  for (ext in c("rds", "json")) {
+    trail <- read_trail(test_path("fixtures", paste0("trail-0.2.1.", ext)))
+    printed <- capture.output(audit_report(trail), type = "message")
+    expect_true(any(grepl("66.7% matched", printed, fixed = TRUE)))
+    expect_true(any(grepl("South", printed, fixed = TRUE)))
+    expect_identical(audit_diff(trail, "raw", "large")$row_delta, -2L)
+
+    html <- tempfile(fileext = ".html")
+    again <- tempfile(fileext = paste0(".", ext))
+    on.exit(unlink(c(html, again)), add = TRUE)
+    audit_export(trail, html)
+    expect_match(paste(readLines(html), collapse = "\n"), '"by_region"', fixed = TRUE)
+    write_trail(trail, again, format = ext)
+    expect_equal(trail_to_list(read_trail(again)), trail_to_list(trail))
+  }
+})

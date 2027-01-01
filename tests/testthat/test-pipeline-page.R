@@ -93,7 +93,33 @@ test_that("a change of 5 percentage points in missing values is listed", {
     expect_identical(listed(audits[[k - 1L]], audits[[k]]), paste(shares[[k - 1L]], "to", shares[[k]]))
     expect_identical(listed(audits[[k]], audits[[k - 1L]]), paste(shares[[k]], "to", shares[[k - 1L]]))
   }
-  expect_length(listed(run(100, 1000), run(149, 1000)), 0L)
-  expect_true("A change in missing values is listed from 5 percentage points." %in%
-                tidyaudit:::.pl_drift(audits[[2L]], audits[[1L]])$remarks)
+  expect_length(listed(run(200, 2000), run(299, 2000)), 0L)
+  limit <- "^A change in missing values is listed from 5 percentage points"
+  expect_match(tidyaudit:::.pl_drift(audits[[2L]], audits[[1L]])$remarks[[2L]], limit)
+})
+
+test_that("a table whose mean moved is not one in which no change was found", {
+  skip_if_no_page()
+  run <- function(by, ...) {
+    pl_run(c(
+      sprintf("sales <- data.frame(amount = rep(c(10, 20, 30), 10) * %s, id = 1:30)", by),
+      "kinds <- data.frame(amount = sales$amount, kind = rep(c('x', 'y', 'z'), 10))",
+      "shops <- data.frame(shop = c('a', 'b'))"
+    ), ...)
+  }
+  since <- function(audit) {
+    remarks <- audit$drift$remarks
+    expect_match(remarks[[2L]], if (audit$values) "mean of a column from 25%.$" else "percentage points.$")
+    sub(".*Columns Categories Missing ", "", pl_text(pl_pages(audit)$overview))
+  }
+  first <- run(1)
+  said <- since(run(10, baseline = first))
+  # No column of the first table has categories.
+  expect_match(said, "^sales 30 30 mean of amount 20 \u2192 200 none compared no change found")
+  expect_match(said, "kinds 30 30 mean of amount 20 \u2192 200 no change found no change found")
+  expect_match(said, "1 other table state compared: no change found.", fixed = TRUE)
+  # By less than a quarter, or in a run that kept no values.
+  for (audit in list(run(1.2, baseline = first), run(10, baseline = first, values = FALSE))) {
+    expect_match(since(audit), "^3 other table states compared: no change found.")
+  }
 })

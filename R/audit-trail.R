@@ -16,12 +16,26 @@
 #' @family audit trail
 #' @export
 audit_trail <- function(name = NULL) {
+  .deprecate_trail()
   trail_env <- new.env(parent = emptyenv())
   trail_env$name <- name %||% format(Sys.time(), "trail_%Y%m%d_%H%M%S")
   trail_env$created_at <- Sys.time()
   trail_env$snapshots <- list()
   trail_env$labels <- character()
   structure(trail_env, class = c("audit_trail", "environment"))
+}
+
+# One warning per session for the whole audit trail, whichever function comes
+# first. Every tap asks, so this is rlang::warn(): cli_warn() would format the
+# text again each time.
+.deprecate_trail <- function() {
+  rlang::warn(
+    c("Audit trails and the `*_tap()` functions were deprecated in tidyaudit 0.3.0.",
+      i = "Please use `audit_pipeline()` instead."),
+    class = "deprecatedWarning",
+    .frequency = "once",
+    .frequency_id = "tidyaudit_audit_trail"
+  )
 }
 
 #' @rdname audit_trail

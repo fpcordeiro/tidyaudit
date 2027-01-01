@@ -276,6 +276,7 @@ semi_join_tap <- function(.data, y, ..., .trail = NULL, .label = NULL,
                            .join_fn, .join_type, .data_expr, .y_name,
                            .numeric_summary = TRUE,
                            .cols_include = NULL, .cols_exclude = NULL) {
+  .deprecate_trail()
   if (is.null(.trail)) {
     return(.join_tap_no_trail(.data, y, ..., .label = .label, .stat = .stat,
                               .join_fn = .join_fn))

@@ -80,6 +80,7 @@ filter_tap <- function(.data, ..., .by = NULL, .preserve = FALSE,
                         .quiet = FALSE, .warn_threshold = NULL,
                         .numeric_summary = TRUE,
                         .cols_include = NULL, .cols_exclude = NULL) {
+  .deprecate_trail()
   data_expr <- substitute(.data)
   .validate_warn_threshold(.warn_threshold)
   stat_quo <- rlang::enquo(.stat)
@@ -129,6 +130,7 @@ filter_out_tap <- function(.data, ..., .by = NULL, .preserve = FALSE,
                             .warn_threshold = NULL,
                             .numeric_summary = TRUE,
                             .cols_include = NULL, .cols_exclude = NULL) {
+  .deprecate_trail()
   data_expr <- substitute(.data)
   .validate_warn_threshold(.warn_threshold)
   stat_quo <- rlang::enquo(.stat)

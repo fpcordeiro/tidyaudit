@@ -34,6 +34,7 @@ tab_tap <- function(.data, ..., .trail, .label = NULL, .wt = NULL,
                     .display = c("count", "row_pct", "col_pct", "total_pct"),
                     .numeric_summary = TRUE,
                     .cols_include = NULL, .cols_exclude = NULL) {
+  .deprecate_trail()
   data_expr <- substitute(.data)
 
   # Capture quosures before force() for consistency with other taps

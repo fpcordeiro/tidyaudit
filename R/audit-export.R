@@ -186,6 +186,7 @@
 #' @family audit export
 #' @export
 trail_to_list <- function(.trail) {
+  .deprecate_trail()
   if (!inherits(.trail, "audit_trail")) {
     cli::cli_abort("{.arg .trail} must be an {.cls audit_trail} object.")
   }
@@ -251,6 +252,7 @@ trail_to_list <- function(.trail) {
 #' @family audit export
 #' @export
 trail_to_df <- function(.trail) {
+  .deprecate_trail()
   if (!inherits(.trail, "audit_trail")) {
     cli::cli_abort("{.arg .trail} must be an {.cls audit_trail} object.")
   }
@@ -341,6 +343,7 @@ trail_to_df <- function(.trail) {
 #' @seealso [read_trail()], [trail_to_list()]
 #' @export
 write_trail <- function(.trail, file, format = c("rds", "json")) {
+  .deprecate_trail()
   format <- match.arg(format)
 
   if (!inherits(.trail, "audit_trail")) {
@@ -397,6 +400,7 @@ write_trail <- function(.trail, file, format = c("rds", "json")) {
 #' @seealso [write_trail()]
 #' @export
 read_trail <- function(file, format = NULL) {
+  .deprecate_trail()
   if (!is.character(file) || length(file) != 1L || is.na(file)) {
     cli::cli_abort("{.arg file} must be a single non-missing character string.")
   }
@@ -481,8 +485,9 @@ audit_export <- function(.trail, file = NULL) {
     return(invisible(.pl_export(.trail, file, open = is.null(file))))
   }
   if (!inherits(.trail, "audit_trail")) {
-    cli::cli_abort("{.arg .trail} must be an {.cls audit_trail} object.")
+    cli::cli_abort("{.arg .trail} must be a {.cls pipeline_audit} or an {.cls audit_trail} object.")
   }
+  .deprecate_trail()
 
   pkg <- "jsonlite"
   if (!requireNamespace(pkg, quietly = TRUE)) {

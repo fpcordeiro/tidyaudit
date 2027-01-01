@@ -20,6 +20,7 @@
 #' @family audit trail
 #' @export
 audit_report <- function(.trail, format = "console") {
+  .deprecate_trail()
   format <- match.arg(format)
 
   if (!inherits(.trail, "audit_trail")) {

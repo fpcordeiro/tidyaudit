@@ -35,6 +35,7 @@
 audit_tap <- function(.data, .trail, .label = NULL, .fns = NULL,
                       .numeric_summary = TRUE,
                       .cols_include = NULL, .cols_exclude = NULL) {
+  .deprecate_trail()
   data_expr <- substitute(.data)
 
   # Validate arguments that don't require .data evaluation

@@ -18,6 +18,13 @@
   join taps count repeated keys from the grouping itself. Tables with many
   distinct keys are checked several times faster, with the same results.
 
+### Deprecated
+
+* The audit trail: `audit_trail()`, the `*_tap()` functions, `audit_diff()`,
+  `audit_report()`, `trail_to_list()`, `trail_to_df()`, `write_trail()` and
+  `read_trail()`. They still work and warn once per session. Please use
+  `audit_pipeline()` instead. `audit_export()` stays for its reports.
+
 ### Bug fixes
 
 * Two-way `tab()` results retain counts and weights when either variable

@@ -15,7 +15,9 @@
 #      addresses and a small content guard.
 #   3. Reconciliation (.pl_scan) runs at the end of each top-level statement. It
 #      binds variable names to nodes and adopts anything the hooks did not see,
-#      which is what makes untracked code (base R, other packages) show up.
+#      which is what makes untracked code (base R, other packages) show up. What
+#      such a table was made from is noted line by line in a loop or another
+#      block, where most of it is gone by the end (pipeline-lines.R).
 
 .pl_now <- function() as.numeric(Sys.time())
 
@@ -50,6 +52,11 @@
   # Tables that a function of the script made and wrote to a file. What they were
   # made from is said where the result of that function goes.
   s$unplaced   <- character()
+  # What variables, and tables in lists, were made from, and what the functions
+  # of the script name: see pipeline-lines.R.
+  s$made       <- list()
+  s$items      <- list()
+  s$words      <- list()
   s$bound      <- list()
   s$versions   <- list()
   s$seen       <- list()
@@ -517,12 +524,11 @@
 # rlang-style dots are evaluated from their expressions without forcing the
 # promises at all, so a careless read would run user code a second time.
 
-# TRUE when `name` in `env` can be read without running code.
+# TRUE when `name` in `env` can be read without running code, or every one of several.
 .pl_readable <- function(env, name) {
   tryCatch(
-    !rlang::env_binding_are_lazy(env, name)[[1L]] &&
-      !rlang::env_binding_are_active(env, name)[[1L]],
-    error = function(e) FALSE
+    !any(rlang::env_binding_are_lazy(env, name), rlang::env_binding_are_active(env, name)),
+    error = function(e) if (.pl_time_is_up(e)) stop(e) else FALSE
   )
 }
 
@@ -1055,6 +1061,10 @@
   }
   stmt$nodes <- character()
   stmt$overflow <- TRUE
+  # What is known of the tables names these steps, and so may what the line that is running
+  # takes out of a list.
+  s$made <- s$items <- list()
+  if (!is.null(stmt$notes$now)) stmt$notes$now$picked <- list()
   s$stmts[[s$stmt]] <- stmt
   invisible(NULL)
 }
@@ -1126,6 +1136,9 @@
 
 # The guard of a column that is in memory.
 .pl_value_guard <- function(col, n) {
+  # `tryCatch()` keeps hold of what is at hand here, and R copies a column that is held when
+  # the script changes it.
+  on.exit(col <- NULL)
   tryCatch({
     dims <- attr(col, "dim", exact = TRUE)
     if (is.data.frame(col) || length(dims) == 2L ||
@@ -1423,10 +1436,22 @@
     .pl_package_table(if (identical(where, "input")) hint else target$value)
   }
 
+  # What the lines of the code have told (.pl_note_made()). That changes what the table is
+  # said to be made from, and not what it is checked for.
+  noted <- if (!is.null(name)) s$made[[name]]
+  if (!identical(noted$at, fp$addr)) noted <- .pl_item(s, fp)
+  sure <- !is.null(noted) && !anyNA(noted$from)
+
   parents <- character()
   class <- "source"
-  # Nothing is made from what came after it.
-  over <- .pl_overlap(s, fp, prefer = prev, before = if (is.null(id)) Inf else s$nodes[[id]]$seq)
+  # Nothing is made from what came after it: that can have been cut from it.
+  before <- if (is.null(id)) (noted$seq1 %||% Inf) + 1 else s$nodes[[id]]$seq
+  over <- .pl_overlap(s, fp, prefer = prev, before = before)
+  cut <- is.null(id) && is.null(over) && !is.null(.pl_overlap(s, fp))
+  # What the lines have told for certain goes before a shared column. That one can lie where
+  # another was that is gone, and have the same values.
+  if (sure && !is.null(over) && isTRUE(s$nodes[[over]]$seq <= noted$seq0) &&
+        !over %in% c(noted$from, .pl_above(s, over, noted$from))) over <- NULL
   if (!is.null(from)) {
     static <- character()
   } else if (!is.null(over)) {
@@ -1447,6 +1472,29 @@
       class <- "untracked"
     }
   }
+  if (cut && identical(class, "source")) class <- "untracked"
+  # No function is made here: it would keep hold of the table, and R copies what is held
+  # when the script changes it.
+  told <- .pl_told(s, noted$from, id)
+  ruled_out <- NULL
+  if (!is.null(noted) && is.null(over)) {
+    results <- .pl_by_seq(s, told$x)
+    if (!is.null(prev) && prev %in% noted$from[names(noted$from) != "some"]) {
+      parents <- prev
+    } else if (identical(class, "modify")) {
+      # A line with a step of its own gives what that one gave, unless it names the variable.
+      if (sure || length(results) && !isTRUE(noted$own)) {
+        ruled_out <- prev
+        parents <- results
+        class <- "untracked"
+      }
+    } else if (sure) {
+      parents <- results
+    } else {
+      # A result that no variable was made from can have gone in as well.
+      parents <- .pl_by_seq(s, union(results, setdiff(parents, unlist(lapply(s$made, `[[`, "from")))))
+    }
+  }
   # Data frames named in the expression that produced this value. These are
   # references rather than inputs: the value may only borrow a column or a key.
   # One that is not followed is NA.
@@ -1458,11 +1506,17 @@
   }
   of_lost <- anyNA(static) && !isTRUE(target$inplace)
   static <- setdiff(static, c(parents, NA))
+  if (length(static) && identical(class, "source")) class <- "untracked"
+  # Not all of the code may have run, and of a list only one table can have gone in.
+  if (sure) static <- intersect(static, noted$from)
   roles <- c(rep("x", length(parents)), rep("ref", length(static)))
-  if (length(static)) {
-    parents <- c(parents, static)
-    if (identical(class, "source")) class <- "untracked"
-  }
+  parents <- c(parents, static)
+  more <- setdiff(c(told$ref, told$x), parents)
+  # A table that gave a vector does not count beside one that was made from it.
+  vectors <- setdiff(told$col, c(parents, more))
+  more <- c(more, setdiff(vectors, .pl_above(s, vectors, c(parents, more))))
+  parents <- c(parents, more)
+  roles <- c(roles, rep("ref", length(more)))
 
   how <- NULL
   label <- NULL
@@ -1473,14 +1527,13 @@
     how <- .pl_head_name(hint)
   }
   if (!is.null(from)) how <- label <- from
-  if (identical(class, "source")) {
-    op <- how %||% "source"
-    label <- label %||% (if (is.null(how)) "created outside tracked functions"
-                         else paste0(how, "()"))
+  op <- how %||% class
+  label <- label %||% if (!is.null(how)) {
+    paste0(how, "()")
+  } else if (identical(class, "source") || !length(parents)) {
+    "created outside tracked functions"
   } else {
-    op <- how %||% class
-    label <- label %||% (if (is.null(how)) "changed outside tracked functions"
-                         else paste0(how, "()"))
+    "changed outside tracked functions"
   }
 
   for (p in parents) assign(p, TRUE, envir = s$consumed)
@@ -1495,9 +1548,27 @@
                      roles = roles, label = label)
   }
   if (of_lost) s$nodes[[node$id]] <- .pl_made_of_lost(node)
+  # What was said of the table before is not said again in every turn of a loop.
+  if (!is.null(ruled_out) && !length(parents)) s$nodes[[node$id]]$via <- ruled_out
   if (!is.null(name) && identical(where, "input")) .pl_bind(s, name, node$id, value)
+  # From now on it is known by its step.
+  for (nm in names(s$made)) {
+    if (identical(s$made[[nm]]$at, fp$addr)) s$made[[nm]]$from <- c(ref = node$id)
+  }
   node$id
 }
+
+# What the lines have told that a table was made from, by role. Nothing is made from what
+# came after it (`id`).
+.pl_told <- function(s, from, id = NULL) {
+  from <- c(character(), from[!is.na(from)])
+  if (!is.null(id)) from <- from[.pl_seq(s, from) < .pl_seq(s, id)]
+  split(unname(from), factor(names(from), .pl_drawn))
+}
+
+# Steps by the order in which they came.
+.pl_seq <- function(s, ids) vapply(ids, function(id) s$nodes[[id]]$seq, integer(1L))
+.pl_by_seq <- function(s, ids) ids[order(.pl_seq(s, ids))]
 
 # The step of a table that may have been made of one that is not followed. Its
 # record says that the step was given that one, and whether it has missing
@@ -1744,9 +1815,13 @@
   was_paused <- s$paused
   s$paused <- TRUE
   t1 <- .pl_now()
+  tryCatch(.pl_lines_over(s, stmt), error = function(e) {
+    .pl_note(s, "could not follow the lines of a statement", e)
+  })
   .pl_keep_seed(tryCatch(.pl_scan(s), error = function(e) {
     .pl_note(s, "statement scan failed", e)
   }))
+  s$stmts[[id]]$notes <- NULL
   .pl_keep_seed(tryCatch(.pl_after_stmt(s, id), error = function(e) {
     .pl_note(s, "statement follow-up failed", e)
   }))
@@ -1774,19 +1849,23 @@
   invisible(NULL)
 }
 
+# What an assignment sets, and to what. `x <- y <- f(z)` gives both of them the table.
+.pl_targets <- function(expr) {
+  tg <- .audit_assign_targets(expr)
+  while (!isTRUE(tg$inplace) && rlang::is_call(tg$value, c("<-", "=", "<<-"), n = 2L)) {
+    if (is.symbol(tg$value[[2L]])) tg$targets <- c(tg$targets, as.character(tg$value[[2L]]))
+    tg$value <- tg$value[[3L]]
+  }
+  tg
+}
+
 # Bind variable names to nodes and adopt whatever the hooks did not see.
 .pl_scan <- function(s) {
   sid  <- s$stmt
   stmt <- s$stmts[[sid]]
   env  <- s$env
   expr <- stmt$expr
-  tg   <- if (is.null(expr)) NULL else .audit_assign_targets(expr)
-  # `x <- y <- f(z)` gives both of them the table.
-  inner <- if (!isTRUE(tg$inplace)) tg$value
-  while (rlang::is_call(inner, c("<-", "=", "<<-"), n = 2L)) {
-    if (is.symbol(inner[[2L]])) tg$targets <- c(tg$targets, as.character(inner[[2L]]))
-    inner <- inner[[3L]]
-  }
+  tg   <- if (is.null(expr)) NULL else .pl_targets(expr)
 
   static <- character()
   if (!is.null(tg) && !is.null(tg$value)) {
@@ -1866,6 +1945,9 @@
   s$seen <- s$seen[intersect(names(s$seen), live)]
   s$lost <- lost
   s$unplaced <- character()
+  # A table is known by its step from now on.
+  s$made[live] <- NULL
+  .pl_listed_items(s)
 
   .pl_locate_calls(s, sid)
 

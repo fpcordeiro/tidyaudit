@@ -24,10 +24,16 @@ test_that("the report is the same page whatever the locale of the session", {
 
   locale <- Sys.getlocale("LC_CTYPE")
   on.exit(Sys.setlocale("LC_CTYPE", locale), add = TRUE)
-  for (other in c("C", "en_US.ISO8859-15", "en_US.ISO8859-1")) {
+  for (other in c("C", "en_US.ISO8859-15", "en_US.ISO8859-1", locale)) {
     # A machine may not have it.
     if (!nzchar(suppressWarnings(Sys.setlocale("LC_CTYPE", other)))) next
-    expect_identical(written(), bytes, label = other)
+    # R reads and writes files in the encoding that this option names.
+    for (encoding in c("native.enc", "UTF-8", "latin1")) {
+      old <- options(encoding = encoding)
+      page <- written()
+      options(old)
+      expect_identical(page, bytes, label = paste(other, encoding))
+    }
   }
 })
 

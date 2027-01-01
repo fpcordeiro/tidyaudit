@@ -357,7 +357,11 @@ print.pipeline_audit <- function(x, n = 12L, ...) {
   # report: it is written as text, and searched as text right here.
   json <- .pl_valid_text(json)
   json <- gsub("<", "\\u003c", json, fixed = TRUE)
-  html <- paste(readLines(template, warn = FALSE, encoding = "UTF-8"), collapse = "\n")
+  # Read and written as bytes: everything in the page is UTF-8, and a connection
+  # would convert it to the encoding of the session, or to the one that the
+  # option `encoding` names. The page would then be cut off or garbled.
+  html <- rawToChar(readBin(template, "raw", file.size(template)))
+  Encoding(html) <- "UTF-8"
   html <- sub("/*__PIPELINE_DATA__*/null", json, html, fixed = TRUE)
   html <- sub("__PIPELINE_TITLE__", .pl_html_escape(x$name), html, fixed = TRUE)
 
@@ -381,12 +385,7 @@ print.pipeline_audit <- function(x, n = 12L, ...) {
       "i" = "Remove the file, or give the report another name."
     ))
   }
-  # Written as it is, in UTF-8. A connection with an encoding of its own would
-  # convert it once more in a session that is not in UTF-8, such as one that
-  # cron starts, and the page would be cut off or garbled.
-  con <- file(file, open = "w")
-  on.exit(close(con), add = TRUE)
-  writeLines(enc2utf8(html), con = con, useBytes = TRUE)
+  writeBin(charToRaw(enc2utf8(html)), file)
   if (isTRUE(open) && interactive()) utils::browseURL(file)
   invisible(normalizePath(file, winslash = "/", mustWork = FALSE))
 }

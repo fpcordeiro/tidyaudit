@@ -21,6 +21,7 @@
 #' @family audit trail
 #' @export
 audit_diff <- function(.trail, from, to) {
+  .deprecate_trail()
   if (!inherits(.trail, "audit_trail")) {
     cli::cli_abort("{.arg .trail} must be an {.cls audit_trail} object.")
   }

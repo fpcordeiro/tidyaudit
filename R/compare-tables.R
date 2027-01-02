@@ -221,6 +221,8 @@
 #' @param key_cols Character vector of column names to use as keys for matching
 #'   rows. If `NULL` (default), automatically detects character, factor, and
 #'   integer vectors as keys. Matrix columns cannot be keys.
+#'   A key must have the same type in both tables, except that integer and
+#'   double keys are matched by value.
 #'   Supply `character(0)` to compare by row index.
 #'   Existing grouping is ignored for the comparison.
 #' @param tol Numeric tolerance for comparing numeric columns. Differences
@@ -443,9 +445,14 @@ compare_tables <- function(x, y, key_cols = NULL, tol = .Machine$double.eps,
         cli::cli_abort("Key column {.field {nm}} must be a vector without dimensions.")
       }
     }
-    # Type-equality check: user-supplied keys must have the same class in x and y
+    # User-supplied keys must have the same class in x and y. Integer and double
+    # keys match by value: read.csv() reads whole numbers as integers, read_csv()
+    # as doubles.
     key_type_diffs <- vapply(key_cols, function(nm) {
-      class(x[[nm]])[1L] != class(y[[nm]])[1L]
+      a <- x[[nm]]
+      b <- y[[nm]]
+      plain_numbers <- is.numeric(a) && is.numeric(b) && !is.object(a) && !is.object(b)
+      !plain_numbers && class(a)[1L] != class(b)[1L]
     }, logical(1L))
     if (any(key_type_diffs)) {
       bad <- key_cols[key_type_diffs]
@@ -453,7 +460,7 @@ compare_tables <- function(x, y, key_cols = NULL, tol = .Machine$double.eps,
         paste0(nm, ": ", class(x[[nm]])[1L], " (x) vs ", class(y[[nm]])[1L], " (y)")
       }, character(1L))
       cli::cli_abort(c(
-        "Key column{?s} {.field {bad}} have different classes in {.arg x} and {.arg y}.",
+        "Key column{?s} {.field {bad}} {?has/have} different classes in {.arg x} and {.arg y}.",
         setNames(details, rep("x", length(details)))
       ))
     }

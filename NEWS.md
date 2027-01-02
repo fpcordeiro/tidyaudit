@@ -30,8 +30,8 @@ tidyaudit can now audit a whole pipeline, without changes to your scripts.
   large (`max_pairs`).
 * `compare_tables()` now also warns when keys are missing, or repeated in only
   one of the tables. With `on_non_unique = "stop"` it stops instead. It always
-  stops when a key column has different types in the two tables, such as integer
-  and double.
+  stops when a key column has different types in the two tables, such as text and
+  numbers.
 * `audit_transform()` stops when the result has another type than the input, as
   with `as.numeric()` on text.
 * `validate_join()` has an argument `na_matches`, as the joins of dplyr do.

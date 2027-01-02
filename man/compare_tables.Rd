@@ -39,6 +39,8 @@ compare_tables(
 \item{key_cols}{Character vector of column names to use as keys for matching
 rows. If \code{NULL} (default), automatically detects character, factor, and
 integer vectors as keys. Matrix columns cannot be keys.
+A key must have the same type in both tables, except that integer and
+double keys are matched by value.
 Supply \code{character(0)} to compare by row index.
 Existing grouping is ignored for the comparison.}
 

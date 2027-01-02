@@ -992,8 +992,52 @@ test_that("compare_tables aborts when user key_cols have mismatched classes", {
 
   expect_error(
     compare_tables(x, y, key_cols = "id"),
-    "different classes"
+    "Key column id has different classes"
   )
+  # Every pair of types but integer and double, whichever table has which.
+  others <- list(factor(1:3), as.Date("2027-01-01") + 0:2, c(TRUE, FALSE, NA))
+  for (id in others) {
+    z <- data.frame(id = id, v = 1:3)
+    expect_error(compare_tables(x, z, key_cols = "id"), "different classes")
+    expect_error(compare_tables(z, x, key_cols = "id"), "different classes")
+  }
+})
+
+test_that("compare_tables names every key with mismatched classes, and no other", {
+  x <- data.frame(id = 1:2, day = c("a", "b"), code = 1:2, v = 1:2)
+  y <- data.frame(id = c(1, 2), day = 1:2, code = c("a", "b"), v = 1:2)
+
+  expect_error(
+    compare_tables(x, y, key_cols = c("id", "day", "code")),
+    "Key columns day and code have different classes"
+  )
+})
+
+test_that("compare_tables matches integer and double keys by value", {
+  x <- data.frame(id = c(1:4, 4L, NA), v = c(10, 20, 30, 40, 41, 50))
+  y <- data.frame(id = c(5.5, 4, 3, 2, NA), v = c(55, 40, 31, 20, 50))
+  x_double <- transform(x, id = as.double(id))
+  # The same comparison, but for the names of the tables and the types.
+  same <- function(a, b) {
+    a[c("name_x", "name_y", "type_mismatches")] <- NULL
+    b[c("name_x", "name_y", "type_mismatches")] <- NULL
+    expect_identical(a, b)
+  }
+
+  suppressWarnings({
+    mixed <- compare_tables(x, y, key_cols = "id")
+    plain <- compare_tables(x_double, y, key_cols = "id")
+    mixed_back <- compare_tables(y, x, key_cols = "id")
+    plain_back <- compare_tables(y, x_double, key_cols = "id")
+  })
+  same(mixed, plain)
+  same(mixed_back, plain_back)
+  expect_equal(mixed$key_summary$matches, 4L)
+  expect_equal(mixed$only_x_keys$id, 1)
+  expect_equal(mixed$only_y_keys$id, 5.5)
+  # The difference in type is still reported.
+  expect_equal(mixed$type_mismatches$column, "id")
+  expect_null(plain$type_mismatches)
 })
 
 test_that("compare_tables key_summary reports PK status (positive case)", {

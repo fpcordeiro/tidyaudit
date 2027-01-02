@@ -7,11 +7,11 @@
 [![Codecov test coverage](https://codecov.io/gh/fpcordeiro/tidyaudit/graph/badge.svg)](https://app.codecov.io/gh/fpcordeiro/tidyaudit)
 <!-- badges: end -->
 
-tidyaudit checks data pipelines while they run. Point it at your scripts,
-unchanged, and it follows every data frame from the files you read to the files
-you write. The report shows each step and points out what deserves a look: a
-join that added rows, a filter that dropped rows because of missing values, a
-ZIP code that lost its leading zero.
+`tidyaudit` automatically audits data pipelines without any changes to the code.
+Feed your existing scripts to `audit_pipeline()` and it follows every data frame from the input files you read to the output files you write. It creates an HTML report that shows each step and points out what deserves a closer look: joins that add or lose rows, keys that do not match, rows dropped because of missing values, values lost when a column changes type. It can also compare a run with an earlier one.
+
+For interactive sessions at the console, `audit_on()` audits each line as you run it and prints what it finds.
+The package also has a diagnostic toolkit for checking joins, keys, filters and missing values yourself.
 
 ```r
 library(tidyaudit)
@@ -100,9 +100,9 @@ run (-27.5%)
 ! 01_import.R:7 `status` has 1 value not seen in the earlier run: "on hold"
 ```
 
-## Check data by hand
+## Interactive diagnostics toolkit
 
-These functions help when you explore data at the console:
+`tidyaudit` offers a suite of functions to assist with diagnostics in interactive sessions at the console:
 
 - `validate_join()`: match rates, repeated keys and unmatched rows, before you
   join

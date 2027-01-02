@@ -1046,6 +1046,16 @@ test_that("what a function, an environment or a condition holds is not read to k
   expect_gte(length(said), 1L)
 })
 
+test_that("a number that was not read is not read to see what a line takes out of a list", {
+  skip_if_not_installed("readr")
+  skip_if_not_installed("vroom")
+  take <- "total <- tryCatch(parts[[bad]], warning = function(w) 'rejected')"
+  cases <- list(line = c("parts <- list(1, 2)", take),
+                block = c("parts <- list(1, 2)", "if (TRUE) {", take, "}"))
+  expect_as_plain(cases, before = pl_bad)
+  expect_identical(pl_strict_run(cases$line, "plain", before = pl_bad)$total, "rejected")
+})
+
 test_that("a condition says what it says in one text", {
   s <- list(opts = list(values = TRUE))
   said <- function(cnd) tidyaudit:::.pl_cnd_text(s, cnd)

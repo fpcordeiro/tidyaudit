@@ -27,7 +27,11 @@
 #' rows dropped because of `NA`.
 #'
 #' Changes made in other ways (`df$x <- ...`, other packages) are noticed at
-#' the end of each statement and shown as untracked steps.
+#' the end of each statement and shown as untracked steps. In a loop or another
+#' block of code, the audit also looks at the variables between the lines, to
+#' see what each table is made from. For that it runs a short call of its own
+#' before each line, which a traceback can show. It does so for up to 200 turns
+#' of a loop.
 #'
 #' Several scripts run one after another in the same environment.
 #'
@@ -203,6 +207,10 @@ audit_pipeline <- function(scripts, name = NULL, report = NULL,
 #' In a script, `audit_off()` is optional: the audit also ends with the sourced
 #' file or the `Rscript` session. At the console, call it to finish. With
 #' `Rscript`, a report is only written if `report` says where.
+#'
+#' At the console and with `Rscript`, the audit cannot look between the lines
+#' of a loop or another block. The report may then name the wrong origin for a
+#' table that was made in one.
 #'
 #' A script that stops with an error, or quits with a status other than 0,
 #' leaves an audit marked as failed. To see such errors under `Rscript`,
@@ -797,6 +805,7 @@ audit_last <- function() .pl$last
   # catches further in never unwinds this frame.
   completed <- FALSE
   on.exit(if (!completed) .pl_stmt_unwound(s, sid), add = TRUE)
+  expr <- .pl_with_notes(s, expr, env)
   out <- withCallingHandlers(
     withVisible(eval(expr, env)),
     warning = function(w) warned(.pl_cnd_text(s, w)),

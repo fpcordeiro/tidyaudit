@@ -554,14 +554,14 @@ test_that("tables of one name are told apart by two files that are known, and by
     expect_identical(pl_in_full(ways[[pair[[1L]]]], ways[[pair[[2L]]]], files), pl_says(),
                      label = paste(names(ways)[pair], collapse = ", then "))
   }
-  # What a step of base R made in a loop goes back to no file.
+  # So does what a step of base R made in a loop.
   loop <- function(...) {
     c("for (f in c('a.csv', 'b.csv', 'a.csv')) {", pl_reads("  d", "f"), ...,
       "  d <- dplyr::filter(d, v > 0)", "}")
   }
   sorted <- loop("  d <- d[order(d$v), ]")
-  expect_identical(pl_in_full(loop(), sorted, files)$new, "na_words")
-  expect_identical(pl_in_full(sorted, loop(), files), pl_says(gone = 1L))
+  expect_identical(pl_in_full(loop(), sorted, files), pl_says())
+  expect_identical(pl_in_full(sorted, loop(), files), pl_says())
   # A function reads two files into tables that have a name, or does one step more.
   load <- function(...) {
     c("load <- function(p) {", pl_reads("  d", "p"), ..., "  d", "}", "x <- load('a.csv')",

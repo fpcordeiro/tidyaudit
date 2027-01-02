@@ -105,7 +105,11 @@ side effects are evaluated again, mostly \code{filter()} conditions, to count th
 rows dropped because of \code{NA}.
 
 Changes made in other ways (\code{df$x <- ...}, other packages) are noticed at
-the end of each statement and shown as untracked steps.
+the end of each statement and shown as untracked steps. In a loop or another
+block of code, the audit also looks at the variables between the lines, to
+see what each table is made from. For that it runs a short call of its own
+before each line, which a traceback can show. It does so for up to 200 turns
+of a loop.
 
 Several scripts run one after another in the same environment.
 }

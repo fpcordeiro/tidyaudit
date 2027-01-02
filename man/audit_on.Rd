@@ -71,6 +71,10 @@ In a script, \code{audit_off()} is optional: the audit also ends with the source
 file or the \code{Rscript} session. At the console, call it to finish. With
 \code{Rscript}, a report is only written if \code{report} says where.
 
+At the console and with \code{Rscript}, the audit cannot look between the lines
+of a loop or another block. The report may then name the wrong origin for a
+table that was made in one.
+
 A script that stops with an error, or quits with a status other than 0,
 leaves an audit marked as failed. To see such errors under \code{Rscript},
 \code{audit_on()} registers a handler for the session (see

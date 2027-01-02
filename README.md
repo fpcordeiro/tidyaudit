@@ -52,7 +52,7 @@ install.packages("tidyaudit")
 pak::pak("fpcordeiro/tidyaudit")
 ```
 
-The report needs the jsonlite package, and the example scripts need readr.
+The example scripts need the readr package.
 
 ## Audit from inside a script
 

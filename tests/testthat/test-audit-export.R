@@ -72,7 +72,6 @@ test_that("trail_to_list converts type_changes in changes to list of rows", {
 })
 
 test_that("trail_to_list output is JSON-serialisable", {
-  skip_if_not_installed("jsonlite")
   lst <- trail_to_list(make_export_trail())
   expect_no_error(jsonlite::toJSON(lst, auto_unbox = TRUE))
 })
@@ -271,7 +270,6 @@ test_that("read_trail with explicit format = 'rds' works for non-.rds extension"
 # ── write_trail / read_trail — JSON ──────────────────────────────────────────
 
 test_that("write_trail (json) creates a valid JSON file", {
-  skip_if_not_installed("jsonlite")
   tmp <- tempfile(fileext = ".json")
   on.exit(unlink(tmp))
   write_trail(make_export_trail(), tmp, format = "json")
@@ -280,7 +278,6 @@ test_that("write_trail (json) creates a valid JSON file", {
 })
 
 test_that("read_trail (json) restores audit_trail class and snapshot count", {
-  skip_if_not_installed("jsonlite")
   tmp <- tempfile(fileext = ".json")
   on.exit(unlink(tmp))
   write_trail(make_export_trail(), tmp, format = "json")
@@ -293,7 +290,6 @@ test_that("read_trail (json) restores audit_trail class and snapshot count", {
 })
 
 test_that("read_trail (json) restores audit_snap S3 class on every snapshot", {
-  skip_if_not_installed("jsonlite")
   tmp <- tempfile(fileext = ".json")
   on.exit(unlink(tmp))
   write_trail(make_export_trail(), tmp, format = "json")
@@ -304,7 +300,6 @@ test_that("read_trail (json) restores audit_snap S3 class on every snapshot", {
 })
 
 test_that("read_trail (json) restores scalar fields with correct types", {
-  skip_if_not_installed("jsonlite")
   tmp <- tempfile(fileext = ".json")
   on.exit(unlink(tmp))
   write_trail(make_export_trail(), tmp, format = "json")
@@ -319,7 +314,6 @@ test_that("read_trail (json) restores scalar fields with correct types", {
 })
 
 test_that("read_trail (json) restores schema as data.frame with correct column names", {
-  skip_if_not_installed("jsonlite")
   tmp <- tempfile(fileext = ".json")
   on.exit(unlink(tmp))
   write_trail(make_export_trail(), tmp, format = "json")
@@ -332,7 +326,6 @@ test_that("read_trail (json) restores schema as data.frame with correct column n
 })
 
 test_that("read_trail (json) restores type_changes as data.frame", {
-  skip_if_not_installed("jsonlite")
   trail <- audit_trail("type_change_json")
   data.frame(x = 1:3) |> audit_tap(trail, "before")
   data.frame(x = as.character(1:3), stringsAsFactors = FALSE) |>
@@ -349,7 +342,6 @@ test_that("read_trail (json) restores type_changes as data.frame", {
 })
 
 test_that("read_trail (json) restores NULL changes on first snapshot", {
-  skip_if_not_installed("jsonlite")
   tmp <- tempfile(fileext = ".json")
   on.exit(unlink(tmp))
   write_trail(make_export_trail(), tmp, format = "json")
@@ -358,7 +350,6 @@ test_that("read_trail (json) restores NULL changes on first snapshot", {
 })
 
 test_that("read_trail (json) restores changes integer deltas correctly", {
-  skip_if_not_installed("jsonlite")
   tmp <- tempfile(fileext = ".json")
   on.exit(unlink(tmp))
   original <- make_export_trail()
@@ -372,7 +363,6 @@ test_that("read_trail (json) restores changes integer deltas correctly", {
 })
 
 test_that("read_trail auto-detects json format from extension", {
-  skip_if_not_installed("jsonlite")
   tmp <- tempfile(fileext = ".json")
   on.exit(unlink(tmp))
   write_trail(make_export_trail(), tmp, format = "json")
@@ -380,7 +370,6 @@ test_that("read_trail auto-detects json format from extension", {
 })
 
 test_that("read_trail (json) restores numeric_summary values as double", {
-  skip_if_not_installed("jsonlite")
   tmp <- tempfile(fileext = ".json")
   on.exit(unlink(tmp))
   original <- make_export_trail()
@@ -398,7 +387,6 @@ test_that("read_trail (json) restores numeric_summary values as double", {
 })
 
 test_that("read_trail (json) restores custom diagnostics", {
-  skip_if_not_installed("jsonlite")
   tmp <- tempfile(fileext = ".json")
   on.exit(unlink(tmp))
   original <- make_export_trail()
@@ -416,7 +404,6 @@ test_that(".parse_posixct returns a POSIXct-classed NA for NULL input", {
 })
 
 test_that("read_trail (json) restores schema as 0-row data.frame for zero-column input", {
-  skip_if_not_installed("jsonlite")
   trail <- audit_trail("zero_cols")
   data.frame(row.names = 1:3) |> audit_tap(trail, "empty")
 
@@ -463,7 +450,6 @@ test_that("read_trail errors on invalid file argument", {
 # ── audit_export ─────────────────────────────────────────────────────────────
 
 test_that("audit_export creates an HTML file", {
-  skip_if_not_installed("jsonlite")
   tmp <- tempfile(fileext = ".html")
   on.exit(unlink(tmp))
   trail <- make_export_trail()
@@ -472,7 +458,6 @@ test_that("audit_export creates an HTML file", {
 })
 
 test_that("audit_export output is valid HTML containing the trail JSON", {
-  skip_if_not_installed("jsonlite")
   tmp <- tempfile(fileext = ".html")
   on.exit(unlink(tmp))
   trail <- make_export_trail()
@@ -484,7 +469,6 @@ test_that("audit_export output is valid HTML containing the trail JSON", {
 })
 
 test_that("audit_export returns the file path invisibly", {
-  skip_if_not_installed("jsonlite")
   tmp <- tempfile(fileext = ".html")
   on.exit(unlink(tmp))
   trail <- make_export_trail()
@@ -494,7 +478,6 @@ test_that("audit_export returns the file path invisibly", {
 })
 
 test_that("audit_export embeds all snapshot labels in the output", {
-  skip_if_not_installed("jsonlite")
   tmp <- tempfile(fileext = ".html")
   on.exit(unlink(tmp))
   trail <- make_export_trail()
@@ -510,14 +493,12 @@ test_that("audit_export errors on non-trail input", {
 })
 
 test_that("audit_export errors on invalid file argument", {
-  skip_if_not_installed("jsonlite")
   trail <- make_export_trail()
   expect_error(audit_export(trail, file = NA_character_), "file")
   expect_error(audit_export(trail, file = c("a.html", "b.html")), "file")
 })
 
 test_that("audit_export works with empty trail", {
-  skip_if_not_installed("jsonlite")
   tmp <- tempfile(fileext = ".html")
   on.exit(unlink(tmp))
   trail <- audit_trail("empty")
@@ -528,7 +509,6 @@ test_that("audit_export works with empty trail", {
 })
 
 test_that("audit_export embeds join diagnostics", {
-  skip_if_not_installed("jsonlite")
   tmp <- tempfile(fileext = ".html")
   on.exit(unlink(tmp))
   trail <- make_export_trail()
@@ -538,7 +518,6 @@ test_that("audit_export embeds join diagnostics", {
 })
 
 test_that("audit_export embeds filter diagnostics when present", {
-  skip_if_not_installed("jsonlite")
   tmp <- tempfile(fileext = ".html")
   on.exit(unlink(tmp))
   trail <- audit_trail("filter_test")
@@ -551,7 +530,6 @@ test_that("audit_export embeds filter diagnostics when present", {
 })
 
 test_that("audit_export with file=NULL creates a temp file", {
-  skip_if_not_installed("jsonlite")
   trail <- make_export_trail()
   # Stub browseURL to prevent opening a browser in tests
   local_mocked_bindings(browseURL = function(...) invisible(NULL), .package = "utils")
@@ -562,7 +540,6 @@ test_that("audit_export with file=NULL creates a temp file", {
 })
 
 test_that("audit_export escapes </script> in trail content", {
-  skip_if_not_installed("jsonlite")
   tmp <- tempfile(fileext = ".html")
   on.exit(unlink(tmp))
   trail <- audit_trail("<script>alert(1)</script>")
@@ -579,7 +556,6 @@ test_that("audit_export escapes </script> in trail content", {
 # ---------------------------------------------------------------------------
 
 test_that("JSON round-trip preserves controls", {
-  skip_if_not_installed("jsonlite")
   trail <- audit_trail("controls_json")
   mtcars |> audit_tap(trail, "raw", .numeric_summary = FALSE,
                       .cols_include = c("mpg", "cyl"))
@@ -622,7 +598,6 @@ test_that("trail_to_df includes controls column", {
 # ---------------------------------------------------------------------------
 
 test_that("JSON round-trip preserves all_columns", {
-  skip_if_not_installed("jsonlite")
   trail <- audit_trail("allcols_json")
   mtcars |> audit_tap(trail, "raw", .cols_include = c("mpg", "cyl"))
   tmp <- tempfile(fileext = ".json")
@@ -674,7 +649,6 @@ test_that("trail_to_df includes all_columns list-column", {
 
 test_that("trails that 0.2.1 wrote are read in full", {
   for (ext in c("rds", "json")) {
-    if (ext == "json") skip_if_not_installed("jsonlite")
     trail <- read_trail(test_path("fixtures", paste0("trail-0.2.1.", ext)))
     expect_s3_class(trail, "audit_trail")
     expect_identical(trail$name, "orders")
@@ -705,7 +679,6 @@ test_that("trails that 0.2.1 wrote are read in full", {
 })
 
 test_that("trails that 0.2.1 wrote can be printed, compared and written again", {
-  skip_if_not_installed("jsonlite")
   for (ext in c("rds", "json")) {
     trail <- read_trail(test_path("fixtures", paste0("trail-0.2.1.", ext)))
     printed <- capture.output(audit_report(trail), type = "message")

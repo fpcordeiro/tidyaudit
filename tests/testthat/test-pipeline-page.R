@@ -6,7 +6,6 @@ pl_template <- function() {
 }
 
 test_that("the report is the same page whatever the locale of the session", {
-  skip_if_not_installed("jsonlite")
   audit <- pl_run("d <- data.frame(k = c('a', '\\u00e9t\\u00e9'))")
   written <- function() {
     file <- tempfile(fileext = ".html")

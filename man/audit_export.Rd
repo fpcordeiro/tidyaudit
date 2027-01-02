@@ -20,19 +20,17 @@ The path of the file, invisibly.
 \description{
 Writes the report of a pipeline audit: one HTML file that opens in any
 browser, also without an internet connection. \code{\link[=audit_pipeline]{audit_pipeline()}} and
-\code{\link[=audit_on]{audit_on()}} write it themselves when they are given a \code{report}. Needs the
-jsonlite package.
+\code{\link[=audit_on]{audit_on()}} write it themselves when they are given a \code{report}.
 
 Exporting an audit trail is deprecated since tidyaudit 0.3.0. It still writes
 the snapshots as a diagram.
 }
 \examples{
-\dontshow{if (requireNamespace("jsonlite", quietly = TRUE)) withAutoprint(\{ # examplesIf}
 audit <- audit_pipeline({
   cars <- dplyr::filter(mtcars, mpg > 20)
 }, quiet = TRUE, open = FALSE)
 audit_export(audit, tempfile(fileext = ".html"))
-\dontshow{\}) # examplesIf}
+
 }
 \seealso{
 \code{\link[=audit_pipeline]{audit_pipeline()}}

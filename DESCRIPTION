@@ -20,13 +20,13 @@ Imports:
     cli,
     dplyr (>= 1.2.0),
     glue,
+    jsonlite,
     rlang (>= 1.0.0),
     stats,
     tools,
     utils
 Suggests:
     covr,
-    jsonlite,
     knitr,
     pkgdown,
     readr,

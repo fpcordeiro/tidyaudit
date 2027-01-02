@@ -11,7 +11,7 @@ write_trail(.trail, file, format = c("rds", "json"))
 
 \item{file}{Path of the file to write.}
 
-\item{format}{\code{"rds"} or \code{"json"}. JSON needs the jsonlite package.}
+\item{format}{\code{"rds"} or \code{"json"}.}
 }
 \value{
 \code{.trail}, invisibly.

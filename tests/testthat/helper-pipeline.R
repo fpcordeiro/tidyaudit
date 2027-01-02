@@ -226,7 +226,6 @@ pl_text <- function(html) {
 }
 
 skip_if_no_page <- function() {
-  skip_if_not_installed("jsonlite")
   skip_if(!nzchar(pl_engine()), "no JavaScript engine to run the report's script with")
 }
 

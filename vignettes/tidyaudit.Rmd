@@ -108,10 +108,9 @@ with it the revenue of a whole state.
 
 ## The report
 
-In an interactive session the full report opens in your browser (this needs the
-jsonlite package). It has the evidence for each finding, a diagram of the
-pipeline, every table with its columns, and a list of things that could not be
-checked.
+In an interactive session the full report opens in your browser. It has the
+evidence for each finding, a diagram of the pipeline, every table with its
+columns, and a list of things that could not be checked.
 
 ![The diagram of the pipeline, from orders.csv and customers.csv to revenue.csv. Each step has its number of rows and a mark for its findings.](report.png){width=98%}
 

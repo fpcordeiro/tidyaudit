@@ -14,6 +14,7 @@ tidyaudit can now audit a whole pipeline, without changes to your scripts.
   should identify the rows of a table. `values = FALSE` keeps the values of your
   data out of the report.
 * `vignette("checks")` lists every check, and what the audit cannot see.
+* jsonlite, which writes the report, is now installed along with tidyaudit.
 
 ### Deprecated
 

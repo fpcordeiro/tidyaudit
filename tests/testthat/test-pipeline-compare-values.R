@@ -61,6 +61,7 @@ test_that("a check that needed a value that was not in memory was not made, and 
       "split_groups"
     )
   )
+  if (pl_match_loads()) cases <- cases[!grepl("^the (keys|groups)", names(cases))]
   areas <- pl_rule_areas(".pl_rules_join", ".pl_rules_filter", ".pl_rules_summarise", ".pl_rules_read",
                          ".pl_rules_files", ".pl_rule_write")
   for (name in names(cases)) {
@@ -513,7 +514,10 @@ test_that("what is not known of a step in one of two runs is not a difference be
   two <- c(top, sprintf(joined, "b"), sprintf(joined, "a"))
   before <- run(one, files(), FALSE)
   expect_true(all(c("join_row_growth", "join_unmatched") %in% pl_codes(before)))
-  expect_identical(pl_compared(run(two, files(), TRUE, before), but = "cfg"), pl_says(open = 2L))
+  added <- pl_says(new = "join_row_growth")
+  expect_identical(pl_compared(run(two, files(), FALSE, before), but = "cfg"), added)
+  expect_identical(pl_compared(run(two, files(), TRUE, before), but = "cfg"),
+                   if (pl_match_loads()) added else pl_says(open = 2L))
   # A table by another name is not known to be the same one.
   named <- "%s <- rlang::inject(dplyr::filter(a, txt != !!word))"
   other <- run(c(top[[2L]], sprintf(named, "east")), files(words), TRUE,

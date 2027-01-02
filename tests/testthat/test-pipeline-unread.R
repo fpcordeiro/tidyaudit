@@ -384,6 +384,10 @@ test_that("a join on keys that are not in memory says nothing of its matches", {
   j <- pl_named(audit, "j")
   expect_identical(j$nrow, 1L)
   d <- j$diag
+  if (pl_match_loads()) {
+    expect_identical(d$n_only_x, 1L)
+    skip("merge() brings the keys into memory")
+  }
   expect_identical(d$unexamined, "t")
   expect_match(d$why, "not in memory", fixed = TRUE)
   expect_null(d$relation)
@@ -1213,10 +1217,12 @@ test_that("a step whose call holds a value that is not in memory is recorded as 
   join <- given("eval(bquote(merge(x, y, by = c(.(v)))))", "id", "`by`")
   expect_null(join$diag$by_x)
   expect_match(join$diag$why, "not in memory", fixed = TRUE)
-  grouped <- given("rlang::inject(dplyr::summarise(x, total = sum(n), .by = !!v))", "g")
-  expect_true(grouped$diag$keys_unknown)
-  both <- given("rlang::inject(dplyr::summarise(x, total = sum(n), .by = c(!!v, 'id')))", "g")
-  expect_true(both$diag$keys_unknown)
+  if (!pl_match_loads()) {
+    grouped <- given("rlang::inject(dplyr::summarise(x, total = sum(n), .by = !!v))", "g")
+    expect_true(grouped$diag$keys_unknown)
+    both <- given("rlang::inject(dplyr::summarise(x, total = sum(n), .by = c(!!v, 'id')))", "g")
+    expect_true(both$diag$keys_unknown)
+  }
   kept <- given("rlang::inject(dplyr::filter(x, .data[[!!v]] > 1))", "n")
   expect_null(kept$diag$na_dropped)
   expect_match(kept$diag$na_unchecked, "a value placed in the call", fixed = TRUE)
@@ -1243,6 +1249,10 @@ test_that("a step given a value that is not in memory is recorded as not fully c
   expect_length(after$notes, 0L)
   j <- pl_named(after, "j")
   expect_identical(j$nrow, 1L)
+  if (pl_match_loads()) {
+    expect_identical(j$diag$n_only_x, 2L)
+    skip("inner_join() brings the names of the keys into memory")
+  }
   expect_null(j$diag$n_only_x)
   expect_match(j$diag$why, "not in memory", fixed = TRUE)
   expect_false(grepl("plain equality", j$diag$note %||% "", fixed = TRUE))

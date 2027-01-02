@@ -176,15 +176,18 @@ test_that("a column of one table is not that of another by the same name", {
             files_after = files(c("k1", "k2", "n/a")))
   }
   twice <- c("na_words", "na_words")
-  for (join in c("right_join", "full_join")) {
-    made_by(sprintf("dplyr::%s(a, b, by = c(cust = 'id'))", join),
-            lazy = pl_says(not_before = "na_words", gone = 1L),
+  joins <- sprintf("dplyr::%s(a, b, by = c(cust = 'id'))", c("right_join", "full_join"))
+  merged <- "merge(a, b, by.x = 'cust', by.y = 'id', all = TRUE)"
+  for (join in c(joins, if (pl_match_loads()) merged)) {
+    made_by(join, lazy = pl_says(not_before = "na_words", gone = 1L),
             later = pl_says(not_before = "na_words", gone = 1L, open = 1L),
             earlier = pl_says(not_before = twice, gone = 1L))
   }
   # merge() reads no key that vroom can tell apart by itself.
-  made_by("merge(a, b, by.x = 'cust', by.y = 'id', all = TRUE)", lazy = pl_says(open = 1L),
-          later = pl_says(open = 3L), earlier = pl_says(not_before = twice))
+  if (!pl_match_loads()) {
+    made_by(merged, lazy = pl_says(open = 1L), later = pl_says(open = 3L),
+            earlier = pl_says(not_before = twice))
+  }
 })
 
 test_that("a step that was given a table which is not on record says nothing of where it comes from", {

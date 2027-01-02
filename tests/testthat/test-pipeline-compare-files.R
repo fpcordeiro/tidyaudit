@@ -1,5 +1,8 @@
 # When two runs are compared: which table, and which file, a name stands for.
 
+# These take long, and are not run on CRAN.
+skip_on_cran()
+
 test_that("a name that went on to another file does not say which one it had", {
   skip_if_not_installed("readr")
   months <- c("jan", "feb", "mar")

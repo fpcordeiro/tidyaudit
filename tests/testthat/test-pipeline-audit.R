@@ -3741,6 +3741,7 @@ test_that("only a file that stays where it is counts as one to read again", {
   expect_false(regular(file.path(dir, "not-there.csv")))
   expect_false(regular(NA_character_))
 
+  skip_on_cran()
   skip_on_os("windows")
   pipe <- file.path(dir, "pipe.csv")
   skip_if_not(identical(suppressWarnings(system2("mkfifo", shQuote(pipe))), 0L),
@@ -4178,6 +4179,7 @@ test_that("what lies upstream of a table is listed nearest first, each table onc
 })
 
 test_that("a lineage put together from the inputs' lineages is the lineage that is walked", {
+  skip_on_cran()
   walk <- tidyaudit:::.pl_ancestors
   above <- tidyaudit:::.pl_upstream
   set.seed(4)

@@ -1,5 +1,8 @@
 # When two runs are compared: the turns of a loop, and the paths of the files.
 
+# These take long, and are not run on CRAN.
+skip_on_cran()
+
 test_that("a table is asked about at the steps that may stand for the one that made it", {
   skip_if_not_installed("readr")
   bad <- pl_rows(c("a", "n/a", "b"))

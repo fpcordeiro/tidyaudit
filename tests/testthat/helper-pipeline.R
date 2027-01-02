@@ -226,6 +226,8 @@ pl_text <- function(html) {
 }
 
 skip_if_no_page <- function() {
+  # A machine of CRAN may have an engine of any age.
+  skip_on_cran()
   skip_if(!nzchar(pl_engine()), "no JavaScript engine to run the report's script with")
 }
 

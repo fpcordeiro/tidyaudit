@@ -1,6 +1,9 @@
 # When two runs are compared: what a value or a table that was not in memory leaves
 # unsaid, and what it does not.
 
+# These take long, and are not run on CRAN.
+skip_on_cran()
+
 test_that("a check that needed a value that was not in memory was not made, and no other", {
   skip_if_not_installed("readr")
   # What a run says that could read the value, and what is said of it next to a

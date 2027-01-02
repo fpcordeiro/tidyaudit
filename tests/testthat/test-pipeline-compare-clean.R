@@ -1,6 +1,9 @@
 # When two runs are compared: what a table that was looked at, and was clean, says
 # of the tables made from it and of those it was made from.
 
+# These take long, and are not run on CRAN.
+skip_on_cran()
+
 test_that("what was found clean in a table goes for one that it has all of", {
   skip_if_not_installed("readr")
   read <- c(pl_reads("a"), pl_reads("b"))

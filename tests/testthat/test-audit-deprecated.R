@@ -69,7 +69,6 @@ test_that("the warning comes once per session for all of them", {
 })
 
 test_that("audit_export() warns for an audit trail, not for a pipeline audit", {
-  skip_if_not_installed("jsonlite")
   html <- tempfile(fileext = ".html")
   on.exit(unlink(html))
 

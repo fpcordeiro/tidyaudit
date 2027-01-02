@@ -341,7 +341,6 @@ print.pipeline_audit <- function(x, n = 12L, ...) {
 }
 
 .pl_export <- function(x, file = NULL, open = FALSE) {
-  rlang::check_installed("jsonlite", reason = "to write the audit report")
   if (!is.null(file) &&
       (!is.character(file) || length(file) != 1L || is.na(file))) {
     cli::cli_abort("{.arg file} must be a single file path or {.val NULL}.")

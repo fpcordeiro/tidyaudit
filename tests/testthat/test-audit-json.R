@@ -5,7 +5,6 @@ read_embedded_trail <- function(path) {
 }
 
 test_that("label maps retain instants and HTML carries literal names as data", {
-  skip_if_not_installed("jsonlite")
   when <- as.POSIXct("2025-11-02 05:30:00", tz = "UTC") + c(0, 3600)
   attr(when, "tzone") <- "America/New_York"
   d <- data.frame(k = c("__proto__", "</ScRiPt>"), when = when)
@@ -26,7 +25,6 @@ test_that("label maps retain instants and HTML carries literal names as data", {
 })
 
 test_that("legacy untagged tabulations restore without claiming unrelated lists", {
-  skip_if_not_installed("jsonlite")
   trail <- audit_trail()
   tab_tap(mtcars, cyl, .trail = trail)
   tab_tap(mtcars, cyl, gear, .trail = trail)
@@ -43,7 +41,6 @@ test_that("legacy untagged tabulations restore without claiming unrelated lists"
 })
 
 test_that("tabulations keep their axes, values, label maps and native methods", {
-  skip_if_not_installed("jsonlite")
   d <- data.frame(r = c("A", "B", "Total", NA, "<NA>"),
                   s = c("r", NA, "Total", "X", "<NA>"), w = c(0.1, 2, 3, 4, 5))
   trail <- audit_trail()
@@ -80,7 +77,6 @@ test_that("tabulations keep their axes, values, label maps and native methods", 
 })
 
 test_that("small shifts and exceptional values survive JSON and HTML", {
-  skip_if_not_installed("jsonlite")
   trail <- audit_trail()
   for (v in c(1.00002, 1.00004)) {
     audit_tap(data.frame(value = v, small = 1e-23, missing = NA_real_,
@@ -104,7 +100,6 @@ test_that("small shifts and exceptional values survive JSON and HTML", {
 })
 
 test_that("empty labels and a total that is not known round-trip", {
-  skip_if_not_installed("jsonlite")
   trail <- audit_trail()
   audit_tap(mtcars, trail, "")
   audit_tap(mtcars, trail, "end")
@@ -121,7 +116,6 @@ test_that("empty labels and a total that is not known round-trip", {
 })
 
 test_that("empty joins and missing statistics restore as typed diagnostics", {
-  skip_if_not_installed("jsonlite")
   trail <- audit_trail()
   x <- data.frame(id = 1L, value = 0)
   left_join_tap(x[0, ], x, by = "id", .stat = value, .trail = trail)

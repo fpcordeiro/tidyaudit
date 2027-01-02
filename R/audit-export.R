@@ -311,7 +311,7 @@ trail_to_df <- function(.trail) {
 #'
 #' @param .trail An audit trail made by [audit_trail()].
 #' @param file Path of the file to write.
-#' @param format `"rds"` or `"json"`. JSON needs the jsonlite package.
+#' @param format `"rds"` or `"json"`.
 #'
 #' @returns `.trail`, invisibly.
 #'
@@ -338,15 +338,6 @@ write_trail <- function(.trail, file, format = c("rds", "json")) {
   if (format == "rds") {
     saveRDS(.trail_to_rds_form(.trail), file = file)
   } else {
-    pkg <- "jsonlite"
-    if (!requireNamespace(pkg, quietly = TRUE)) {
-      cli::cli_abort(
-        c(
-          "Package {.pkg {pkg}} is required for JSON export.",
-          "i" = "Install it with {.code install.packages(\"{pkg}\")}."
-        )
-      )
-    }
     writeLines(.trail_json(.trail, pretty = TRUE), con = file, useBytes = TRUE)
   }
 
@@ -398,15 +389,6 @@ read_trail <- function(file, format = NULL) {
     lst <- readRDS(file)
     .rds_form_to_trail(lst)
   } else {
-    pkg <- "jsonlite"
-    if (!requireNamespace(pkg, quietly = TRUE)) {
-      cli::cli_abort(
-        c(
-          "Package {.pkg {pkg}} is required for JSON import.",
-          "i" = "Install it with {.code install.packages(\"{pkg}\")}."
-        )
-      )
-    }
     lst <- jsonlite::fromJSON(file, simplifyVector = FALSE)
     .list_to_trail(lst)
   }
@@ -420,8 +402,7 @@ read_trail <- function(file, format = NULL) {
 #' @description
 #' Writes the report of a pipeline audit: one HTML file that opens in any
 #' browser, also without an internet connection. [audit_pipeline()] and
-#' [audit_on()] write it themselves when they are given a `report`. Needs the
-#' jsonlite package.
+#' [audit_on()] write it themselves when they are given a `report`.
 #'
 #' Exporting an audit trail is deprecated since tidyaudit 0.3.0. It still writes
 #' the snapshots as a diagram.
@@ -434,7 +415,7 @@ read_trail <- function(file, format = NULL) {
 #'
 #' @returns The path of the file, invisibly.
 #'
-#' @examplesIf requireNamespace("jsonlite", quietly = TRUE)
+#' @examples
 #' audit <- audit_pipeline({
 #'   cars <- dplyr::filter(mtcars, mpg > 20)
 #' }, quiet = TRUE, open = FALSE)
@@ -451,16 +432,6 @@ audit_export <- function(.trail, file = NULL) {
     cli::cli_abort("{.arg .trail} must be a {.cls pipeline_audit} or an {.cls audit_trail} object.")
   }
   .deprecate_trail()
-
-  pkg <- "jsonlite"
-  if (!requireNamespace(pkg, quietly = TRUE)) {
-    cli::cli_abort(
-      c(
-        "Package {.pkg {pkg}} is required for HTML export.",
-        "i" = "Install it with {.code install.packages(\"{pkg}\")}."
-      )
-    )
-  }
 
   if (!is.null(file)) {
     if (!is.character(file) || length(file) != 1L || is.na(file)) {

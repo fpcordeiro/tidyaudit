@@ -664,7 +664,6 @@ test_that("the audit prints and exports", {
   printed <- cli::cli_fmt(print(pl_run("d <- data.frame(k = c(1.5, 2))")))
   expect_true(any(grepl("No findings.", printed, fixed = TRUE)))
 
-  skip_if_not_installed("jsonlite")
   out <- tempfile(fileext = ".html")
   on.exit(unlink(out), add = TRUE)
   expect_identical(audit_export(audit, out), normalizePath(out, winslash = "/"))
@@ -1571,7 +1570,6 @@ test_that("a statement with an empty argument in it is followed like any other",
 
 test_that("under Rscript a run that fails is reported as failed, and one that ends is not", {
   skip_on_cran()
-  skip_if_not_installed("jsonlite")
   if (!is.null(asNamespace("tidyaudit")$.__DEVTOOLS__)) skip_if_not_installed("pkgload")
   dir <- pl_dir()
   on.exit(unlink(dir, recursive = TRUE), add = TRUE)
@@ -1810,7 +1808,6 @@ pl_report_text <- function(audit) {
 }
 
 test_that("with values = FALSE nothing taken from the data reaches the audit", {
-  skip_if_not_installed("jsonlite")
   # Fixed names: a random one could spell a marker by accident.
   dir <- file.path(normalizePath(tempdir(), winslash = "/"), "pl-metadata-only")
   unlink(dir, recursive = TRUE)
@@ -2451,7 +2448,6 @@ test_that("a helper that hands its argument on is still checked for rows lost to
 })
 
 test_that("data handed to a reader in the call is not taken for a file path", {
-  skip_if_not_installed("jsonlite")
   dir <- pl_dir()
   on.exit(unlink(dir, recursive = TRUE), add = TRUE)
   csv <- file.path(dir, "people.csv")
@@ -2559,7 +2555,6 @@ test_that("sources that are not files are never taken for the same file", {
 
 test_that("under Rscript an error fails the run however the session is told to end", {
   skip_on_cran()
-  skip_if_not_installed("jsonlite")
   if (!is.null(asNamespace("tidyaudit")$.__DEVTOOLS__)) skip_if_not_installed("pkgload")
   dir <- pl_dir()
   on.exit(unlink(dir, recursive = TRUE), add = TRUE)
@@ -2672,7 +2667,6 @@ test_that("under Rscript an error fails the run however the session is told to e
 
 test_that("a session that ends inside an audited script still leaves its audit", {
   skip_on_cran()
-  skip_if_not_installed("jsonlite")
   if (!is.null(asNamespace("tidyaudit")$.__DEVTOOLS__)) skip_if_not_installed("pkgload")
   dir <- pl_dir()
   on.exit(unlink(dir, recursive = TRUE), add = TRUE)
@@ -3071,7 +3065,6 @@ test_that("a child script that does not parse is handled, or stops the run, like
 
 test_that("under Rscript an audit ended on the way out of a failing run says so", {
   skip_on_cran()
-  skip_if_not_installed("jsonlite")
   if (!is.null(asNamespace("tidyaudit")$.__DEVTOOLS__)) skip_if_not_installed("pkgload")
   dir <- pl_dir()
   on.exit(unlink(dir, recursive = TRUE), add = TRUE)
@@ -4853,7 +4846,6 @@ test_that("text that is not valid in its encoding costs the audit neither its fi
   expect_true(pl_clean())
 
   # Every one of them prints, and goes into a report that is valid text.
-  skip_if_not_installed("jsonlite")
   for (name in names(audits)) {
     expect_true(any(grepl("Pipeline audit", cli::cli_fmt(print(audits[[name]])), fixed = TRUE)),
                 label = name)
@@ -5150,7 +5142,6 @@ test_that("a column whose name is not valid text is still found by its name", {
   said <- pl_said(lines("amount\\xe9"))
   expect_true(any(grepl("of `amount<e9>` became NA", said, fixed = TRUE)))
   expect_length(audit_last()$notes, 0L)
-  skip_if_not_installed("jsonlite")
   out <- tempfile(fileext = ".html")
   on.exit(unlink(out), add = TRUE)
   expect_identical(audit_export(audit_last(), out), normalizePath(out, winslash = "/"))

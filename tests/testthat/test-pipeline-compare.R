@@ -65,6 +65,9 @@ test_that("a finding is set against what the other run says of the same step", {
   }
 })
 
+# The rest takes long, and is not run on CRAN.
+skip_on_cran()
+
 test_that("a finding that rests on less than it could is new, or gone, like any other", {
   skip_if_not_installed("readr")
   # What each step did is known whether or not the columns were in memory:

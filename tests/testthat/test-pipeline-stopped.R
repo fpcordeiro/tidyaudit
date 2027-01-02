@@ -61,6 +61,9 @@ test_that("a step that a stopped run never got to was not checked", {
   }
 })
 
+# The rest takes long, and is not run on CRAN.
+skip_on_cran()
+
 test_that("the report says when one of the two runs did not get through all of its code", {
   expect_says <- function(run) {
     whole <- run(FALSE)

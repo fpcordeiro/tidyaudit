@@ -200,6 +200,7 @@ test_that("a column is not given the name, or the numbers, of one that lived whe
 })
 
 test_that("in a loop over files each step has the file, and the numbers, of its own turn", {
+  skip_on_cran()
   skip_if_not_installed("readr")
   dir <- pl_dir()
   on.exit(unlink(dir, recursive = TRUE), add = TRUE)
@@ -263,6 +264,7 @@ test_that("in a loop over files each step has the file, and the numbers, of its 
 })
 
 test_that("what is said of a cleaned column is not what was in one that lived there before", {
+  skip_on_cran()
   skip_if_not_installed("readr")
   # A survey, one column for each question, in which 99 stands for no answer.
   # Every other question is cleaned, and then a function is called for each.
@@ -299,6 +301,7 @@ test_that("what is said of a cleaned column is not what was in one that lived th
 })
 
 test_that("tables whose factors have the levels of one table read lazily have their own numbers", {
+  skip_on_cran()
   skip_if_not_installed("readr")
   dir <- pl_dir()
   on.exit(unlink(dir, recursive = TRUE), add = TRUE)

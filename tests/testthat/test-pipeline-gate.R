@@ -495,12 +495,13 @@ test_that("the gate's work grows with what there is, not with how often it is sh
   d <- data.frame(id = 1)
   attr(d, "info") <- x
   d$held <- list(x)
+  took <- numeric()
   t0 <- proc.time()[["elapsed"]]
   expect_true(gate_ok(x))
   expect_true(tidyaudit:::.pl_attributes_in_memory(d))
   expect_null(tidyaudit:::.pl_look(d))
   expect_null(tidyaudit:::.pl_look(d, deep = FALSE))
-  expect_lt(proc.time()[["elapsed"]] - t0, 1)
+  took[[1L]] <- proc.time()[["elapsed"]] - t0
   # The same through attributes alone: a vector that carries two such vectors.
   a <- 1
   for (i in 1:24) a <- structure(1, p = a, q = a)
@@ -519,7 +520,10 @@ test_that("the gate's work grows with what there is, not with how often it is sh
   expect_true(gate_ok(held))
   expect_true(tidyaudit:::.pl_attributes_in_memory(keeping))
   expect_null(tidyaudit:::.pl_look(keeping, deep = FALSE))
-  expect_lt(proc.time()[["elapsed"]] - t0, 1)
+  took[[2L]] <- proc.time()[["elapsed"]] - t0
+  # CRAN runs this under valgrind and the like too, where anything takes long.
+  skip_on_cran()
+  expect_lt(max(took), 1)
 })
 
 test_that("what two columns share is counted for each of them", {

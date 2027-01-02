@@ -401,6 +401,16 @@ pl_rule_areas <- function(...) {
   found
 }
 
+# Whether looking something up in text that was read lazily brings it into memory. Before R 4.6
+# it does, as match() copies all of the text at once: merge() looks up its keys that way, and
+# dplyr the names of keys and groups. An audit then knows them, and says what it says of text
+# that was not read lazily.
+pl_match_loads <- function() {
+  text <- readr::read_csv(I("key\nid\n"), col_types = "c", lazy = TRUE)$key
+  match("id", text)
+  tidyaudit:::.pl_in_memory(text)
+}
+
 # Evaluates `code` with every vector that has an attribute `held` taken for one
 # that is not in memory, on its own or written into an expression. No reader puts
 # off a column of TRUE and FALSE, so a flag has to be made one.

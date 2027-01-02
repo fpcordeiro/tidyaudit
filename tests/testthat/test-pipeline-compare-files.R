@@ -710,9 +710,11 @@ test_that("two findings of one kind are one only when they say the same", {
               "j <- merge(a, b, by = 'code')")
   codes <- function(code) list(l.csv = c("code,v", "11,x", "12,y"), r.csv = c("code,w", paste0(code, ",p"), "12,q"))
   type <- c("join_key_type", "types_guessed")
-  pl_expect_ways(merged, merged, codes("11a"), files_after = codes("11"), label = "the type of a key",
-                 both_lazy = pl_says(new = type), later_lazy = pl_says(new = type, open = 1L),
-                 earlier_lazy = pl_says(new = type), both_full = pl_says(new = type, gone = 1L))
+  full <- pl_says(new = type, gone = 1L)
+  unread <- function(said) if (pl_match_loads()) full else said
+  pl_ways("the type of a key", merged, merged, codes("11a"), full, files_after = codes("11"),
+          lazy = unread(pl_says(new = type)), later = unread(pl_says(new = type, open = 1L)),
+          earlier = unread(pl_says(new = type)))
   amounts <- list(d.csv = c("id,amt", "1,5", "2,n/a", "3,-1", "4,8"))
   made <- function(f) c(read("dc"), sprintf("d <- dplyr::mutate(d, amt = %s(amt))", f))
   pl_expect_ways(made("trimws"), made("as.numeric"), amounts, label = "what a change of type did",

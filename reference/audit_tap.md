@@ -73,7 +73,7 @@ mtcars |>
 trail
 #> 
 #> ── Audit Trail: "example" ──────────────────────────────────────────────────────
-#> Created: 2027-01-01 22:29:02
+#> Created: 2027-01-02 13:10:35
 #> Snapshots: 2
 #> 
 #>   #  Label     Rows  Cols  NAs  Type

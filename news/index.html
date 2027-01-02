@@ -17,7 +17,11 @@
     <div id="navbar" class="collapse navbar-collapse ms-3">
       <ul class="navbar-nav me-auto"><li class="nav-item"><a class="nav-link" href="../articles/tidyaudit.html">Get started</a></li>
 <li class="nav-item"><a class="nav-link" href="../reference/index.html">Reference</a></li>
-<li class="nav-item"><a class="nav-link" href="../articles/index.html">Articles</a></li>
+<li class="nav-item dropdown">
+  <button class="nav-link dropdown-toggle" type="button" id="dropdown-articles" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Articles</button>
+  <ul class="dropdown-menu" aria-labelledby="dropdown-articles"><li><a class="dropdown-item" href="../articles/checks.html">What the pipeline audit checks</a></li>
+    <li><a class="dropdown-item" href="../articles/diagnostics.html">Guide to the diagnostic functions</a></li>
+  </ul></li>
 <li class="active nav-item"><a class="nav-link" href="../news/index.html">Changelog</a></li>
       </ul><ul class="navbar-nav"><li class="nav-item"><form class="form-inline" role="search">
  <input class="form-control" type="search" name="search-input" id="search-input" autocomplete="off" aria-label="Search site" placeholder="Search for" data-search-index="../search.json"></form></li>
@@ -37,39 +41,49 @@
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="0.3.0" id="tidyaudit-030">tidyaudit 0.3.0<a class="anchor" aria-label="anchor" href="#tidyaudit-030"></a></h2>
 <div class="section level4">
-<h4 id="new-features-0-3-0">New features<a class="anchor" aria-label="anchor" href="#new-features-0-3-0"></a></h4>
+<h4 id="pipeline-audit-0-3-0">Pipeline audit<a class="anchor" aria-label="anchor" href="#pipeline-audit-0-3-0"></a></h4>
+<p>tidyaudit can now audit a whole pipeline, without changes to your scripts.</p>
 <ul><li>
-<code>compare_tables(x, y, file = "comparison.txt")</code> prints and saves a plain UTF-8 report. Assign the result to save quietly. Use <code>print(comparison, file = "comparison.txt")</code> to export an existing result. Both calls accept <code>append = TRUE</code> and <code>show_n = Inf</code>.</li>
+<code><a href="../reference/audit_pipeline.html">audit_pipeline()</a></code> runs your scripts as usual and records what happens to every data frame. It reports problems such as joins that add rows, rows dropped because of missing values, and values lost when a column changes type. The full report is an HTML file with a diagram of the pipeline.</li>
 <li>
-<code><a href="../reference/compare_tables.html">compare_tables()</a></code> accepts <code>max_pairs</code> to stop before expanding a large set of matches. It defaults to <code>Inf</code>. Comparisons now process one column at a time and build details only for changes retained by <code>top_n</code>.</li>
-<li>Two-way <code><a href="../reference/tab.html">tab()</a></code> formats cells in batches. It reports the cell count in size warnings and warns about more than 50 columns even with a row cutoff.</li>
+<code><a href="../reference/audit_on.html">audit_on()</a></code> starts the same audit from inside a script or at the console, and <code><a href="../reference/audit_on.html">audit_off()</a></code> ends it. <code><a href="../reference/audit_last.html">audit_last()</a></code> returns the last audit.</li>
 <li>
-<code><a href="../reference/validate_join.html">validate_join()</a></code> accepts <code>na_matches</code>. Join taps honor that setting when computing match rates and statistics.</li>
-<li>Filter diagnostics and taps support <code>.by</code> and <code>.preserve</code>.</li>
+<code>baseline</code> compares a run with an earlier one. <code>keys</code> says which columns should identify the rows of a table. <code>values = FALSE</code> keeps the values of your data out of the report.</li>
 <li>
-<code><a href="../reference/validate_join.html">validate_join()</a></code>, <code><a href="../reference/validate_primary_keys.html">validate_primary_keys()</a></code>, <code><a href="../reference/compare_tables.html">compare_tables()</a></code> and the join taps count repeated keys from the grouping itself. Tables with many distinct keys are checked several times faster, with the same results.</li>
+<code><a href="../articles/checks.html">vignette("checks")</a></code> lists every check, and what the audit cannot see.</li>
 </ul></div>
 <div class="section level4">
 <h4 id="deprecated-0-3-0">Deprecated<a class="anchor" aria-label="anchor" href="#deprecated-0-3-0"></a></h4>
-<ul><li>The audit trail: <code><a href="../reference/audit_trail.html">audit_trail()</a></code>, the <code>*_tap()</code> functions, <code><a href="../reference/audit_diff.html">audit_diff()</a></code>, <code><a href="../reference/audit_report.html">audit_report()</a></code>, <code><a href="../reference/trail_to_list.html">trail_to_list()</a></code>, <code><a href="../reference/trail_to_df.html">trail_to_df()</a></code>, <code><a href="../reference/write_trail.html">write_trail()</a></code> and <code><a href="../reference/read_trail.html">read_trail()</a></code>. They still work and warn once per session. Please use <code><a href="../reference/audit_pipeline.html">audit_pipeline()</a></code> instead. <code><a href="../reference/audit_export.html">audit_export()</a></code> stays for its reports.</li>
+<ul><li>The audit trail: <code><a href="../reference/audit_trail.html">audit_trail()</a></code>, the <code>*_tap()</code> functions, <code><a href="../reference/audit_diff.html">audit_diff()</a></code>, <code><a href="../reference/audit_report.html">audit_report()</a></code>, <code><a href="../reference/trail_to_list.html">trail_to_list()</a></code>, <code><a href="../reference/trail_to_df.html">trail_to_df()</a></code>, <code><a href="../reference/write_trail.html">write_trail()</a></code> and <code><a href="../reference/read_trail.html">read_trail()</a></code>. They still work and warn once per session. Please use <code><a href="../reference/audit_pipeline.html">audit_pipeline()</a></code> instead. <code><a href="../reference/audit_export.html">audit_export()</a></code> stays, and also writes the report of a pipeline audit.</li>
+</ul></div>
+<div class="section level4">
+<h4 id="changes-to-other-functions-0-3-0">Changes to other functions<a class="anchor" aria-label="anchor" href="#changes-to-other-functions-0-3-0"></a></h4>
+<ul><li>
+<code><a href="../reference/compare_tables.html">compare_tables()</a></code> can save its report as a text file (<code>file</code>, <code>append</code>), print more or fewer rows (<code>show_n</code>), and stop before a comparison gets too large (<code>max_pairs</code>).</li>
+<li>
+<code><a href="../reference/compare_tables.html">compare_tables()</a></code> now also warns when keys are missing, or repeated in only one of the tables. With <code>on_non_unique = "stop"</code> it stops instead. It always stops when a key column has different types in the two tables, such as integer and double.</li>
+<li>
+<code><a href="../reference/audit_transform.html">audit_transform()</a></code> stops when the result has another type than the input, as with <code><a href="https://rdrr.io/r/base/numeric.html" class="external-link">as.numeric()</a></code> on text.</li>
+<li>
+<code><a href="../reference/validate_join.html">validate_join()</a></code> has an argument <code>na_matches</code>, as the joins of dplyr do.</li>
+<li>
+<code><a href="../reference/filter_keep.html">filter_keep()</a></code> and <code><a href="../reference/filter_drop.html">filter_drop()</a></code> have <code>.by</code> and <code>.preserve</code>, as <code><a href="https://dplyr.tidyverse.org/reference/filter.html" class="external-link">dplyr::filter()</a></code> does.</li>
+<li>Two-way <code><a href="../reference/tab.html">tab()</a></code> now warns about more than 50 columns even with a <code>.cutoff</code>, which limits only the rows.</li>
+<li>Checks of keys and joins are many times faster on tables with many different keys.</li>
 </ul></div>
 <div class="section level4">
 <h4 id="bug-fixes-0-3-0">Bug fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-0-3-0"></a></h4>
-<ul><li>Two-way <code><a href="../reference/tab.html">tab()</a></code> results retain counts and weights when either variable is missing, including after a cutoff. Literal categories that collide with generated labels remain distinct in printed and extracted tables. Scientific notation for cell indices no longer causes lost weights.</li>
-<li>Key and relationship checks cover the entire input regardless of grouping. Keys named <code>n</code>, <code>N</code> or like a suffixed count column retain their values. Relationship checks accept ordered factors.</li>
+<ul><li>Two-way <code><a href="../reference/tab.html">tab()</a></code> could leave out rows in which one of the two variables was missing.</li>
 <li>
-<code><a href="../reference/compare_tables.html">compare_tables()</a></code> aligns the right values even with existing <code>.x</code> and <code>.y</code> column names. It compares timestamps by instant and preserves typed keys in empty results. Reports display missing, factor and date keys correctly and identify storage limits.</li>
+<code><a href="../reference/compare_tables.html">compare_tables()</a></code> compared the wrong columns when a table had names that end in <code>.x</code> or <code>.y</code>. It reported differences between equal times in different time zones, and missed very large differences between integers.</li>
+<li>Checks of keys and joins gave wrong results for grouped tables, and for keys named <code>n</code>.</li>
 <li>
-<code><a href="../reference/compare_tables.html">compare_tables()</a></code> and <code><a href="../reference/audit_transform.html">audit_transform()</a></code> handle integer differences larger than the signed integer range.</li>
-<li>Filter taps evaluate conditions once and account for grouping and scalar recycling in missing counts. All filter helpers keep the input unchanged when called without conditions.</li>
-<li>Filter statistics now use contributions from the original input rows. Filter and join diagnostics sum dropped and unmatched values directly, preserving small amounts alongside large totals.</li>
+<code>.stat</code> in <code><a href="../reference/filter_keep.html">filter_keep()</a></code> and <code><a href="../reference/filter_drop.html">filter_drop()</a></code> is now computed on the rows as they were before the filter.</li>
 <li>
-<code><a href="../reference/tab_tap.html">tab_tap()</a></code> retains the upstream pipeline. <code><a href="../reference/audit_report.html">audit_report()</a></code> and the HTML viewer display the stored tables. JSON restores their counts and labels.</li>
-<li>JSON and HTML preserve small numeric shifts, missing rates and non-finite diagnostics. <code><a href="../reference/read_trail.html">read_trail()</a></code> also handles earlier JSON encodings.</li>
+<code><a href="../reference/validate_var_relationship.html">validate_var_relationship()</a></code> accepts ordered factors.</li>
 <li>
-<code><a href="../reference/audit_transform.html">audit_transform()</a></code> validates vector types, dimensions and tolerance. Factor diagnostics distinguish missing codes from explicit NA levels.</li>
-<li>Summaries and snapshots count missing observations by row for structured columns. Empty summaries keep their schema. <code><a href="../reference/compare_tables.html">compare_tables()</a></code> rejects unsupported dimensions before matching values.</li>
-<li>Column and string labels such as <code>deparse.level</code> no longer interfere with summaries or case-variant grouping.</li>
+<code><a href="../reference/summarize_column.html">summarize_column()</a></code> and <code><a href="../reference/get_summary_table.html">get_summary_table()</a></code> handle list columns, matrix columns and empty tables.</li>
+<li>Several fixes to the audit trail and the files it writes.</li>
 </ul></div>
 </div>
     <div class="section level2">

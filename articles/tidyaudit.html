@@ -4,12 +4,12 @@
 <meta charset="UTF-8">
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
-<title>Audit Trail Walkthrough • tidyaudit</title>
+<title>Get started with tidyaudit • tidyaudit</title>
 <script src="../deps/jquery-3.6.0/jquery-3.6.0.min.js"></script><meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
 <link href="../deps/bootstrap-5.3.8/bootstrap.min.css" rel="stylesheet">
 <script src="../deps/bootstrap-5.3.8/bootstrap.bundle.min.js"></script><link href="../deps/font-awesome-6.5.2/css/all.min.css" rel="stylesheet">
 <link href="../deps/font-awesome-6.5.2/css/v4-shims.min.css" rel="stylesheet">
-<script src="../deps/headroom-0.11.0/headroom.min.js"></script><script src="../deps/headroom-0.11.0/jQuery.headroom.min.js"></script><script src="../deps/bootstrap-toc-1.0.1/bootstrap-toc.min.js"></script><script src="../deps/clipboard.js-2.0.11/clipboard.min.js"></script><script src="../deps/search-1.0.0/autocomplete.jquery.min.js"></script><script src="../deps/search-1.0.0/fuse.min.js"></script><script src="../deps/search-1.0.0/mark.min.js"></script><!-- pkgdown --><script src="../pkgdown.js"></script><meta property="og:title" content="Audit Trail Walkthrough">
+<script src="../deps/headroom-0.11.0/headroom.min.js"></script><script src="../deps/headroom-0.11.0/jQuery.headroom.min.js"></script><script src="../deps/bootstrap-toc-1.0.1/bootstrap-toc.min.js"></script><script src="../deps/clipboard.js-2.0.11/clipboard.min.js"></script><script src="../deps/search-1.0.0/autocomplete.jquery.min.js"></script><script src="../deps/search-1.0.0/fuse.min.js"></script><script src="../deps/search-1.0.0/mark.min.js"></script><!-- pkgdown --><script src="../pkgdown.js"></script><meta property="og:title" content="Get started with tidyaudit">
 </head>
 <body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
@@ -30,7 +30,13 @@
       <ul class="navbar-nav me-auto">
 <li class="active nav-item"><a class="nav-link" href="../articles/tidyaudit.html">Get started</a></li>
 <li class="nav-item"><a class="nav-link" href="../reference/index.html">Reference</a></li>
-<li class="nav-item"><a class="nav-link" href="../articles/index.html">Articles</a></li>
+<li class="nav-item dropdown">
+  <button class="nav-link dropdown-toggle" type="button" id="dropdown-articles" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Articles</button>
+  <ul class="dropdown-menu" aria-labelledby="dropdown-articles">
+<li><a class="dropdown-item" href="../articles/checks.html">What the pipeline audit checks</a></li>
+    <li><a class="dropdown-item" href="../articles/diagnostics.html">Guide to the diagnostic functions</a></li>
+  </ul>
+</li>
 <li class="nav-item"><a class="nav-link" href="../news/index.html">Changelog</a></li>
       </ul>
 <ul class="navbar-nav">
@@ -51,7 +57,7 @@
 <div class="row">
   <main id="main" class="col-md-9"><div class="page-header">
 
-      <h1>Audit Trail Walkthrough</h1>
+      <h1>Get started with tidyaudit</h1>
             
       
       <small class="dont-index">Source: <a href="https://github.com/fpcordeiro/tidyaudit/blob/main/vignettes/tidyaudit.Rmd" class="external-link"><code>vignettes/tidyaudit.Rmd</code></a></small>
@@ -60,600 +66,201 @@
 
     
     
+<p>tidyaudit runs your scripts as they are and reports what happened to
+the data along the way. This page follows one small example.</p>
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://fpcordeiro.github.io/tidyaudit/">tidyaudit</a></span><span class="op">)</span></span>
-<span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://dplyr.tidyverse.org" class="external-link">dplyr</a></span><span class="op">)</span></span></code></pre></div>
+<code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://fpcordeiro.github.io/tidyaudit/">tidyaudit</a></span><span class="op">)</span></span></code></pre></div>
 <div class="section level2">
-<h2 id="tracking-what-happens-in-your-pipeline">Tracking what happens in your pipeline<a class="anchor" aria-label="anchor" href="#tracking-what-happens-in-your-pipeline"></a>
+<h2 id="the-example">The example<a class="anchor" aria-label="anchor" href="#the-example"></a>
 </h2>
-<p>Every filter, join, and transformation in a data pipeline encodes an
-assumption about the data. How many rows did that filter actually drop?
-Did the join introduce NAs or duplicates? Which records did not match?
-How much revenue was lost at each step?</p>
-<p>These questions matter. Even when these answers are clear in the
-moment, they become hard to recall during code review, debugging, or
-when someone inherits your pipeline months later. An audit trail keeps
-that record for you.</p>
-<p>tidyaudit captures <strong>metadata-only snapshots</strong> at each
-step of a pipe — row counts, column counts, NA totals, numeric summaries
-— without storing the data itself. The trail is a lightweight,
-structured record of your pipeline’s behavior that you can print, diff,
-export, and share.</p>
-</div>
-<div class="section level2">
-<h2 id="your-first-trail">Your first trail<a class="anchor" aria-label="anchor" href="#your-first-trail"></a>
-</h2>
-<p>Create a trail object and insert <code><a href="../reference/audit_tap.html">audit_tap()</a></code> calls into
-your pipeline. Each tap records a snapshot and passes the data through
-unchanged — three taps, three snapshots, one timeline.</p>
-<div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="co"># Sample data</span></span>
-<span><span class="va">orders</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span></span>
-<span>  id       <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">20</span>,</span>
-<span>  customer <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/rep.html" class="external-link">rep</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"Alice"</span>, <span class="st">"Bob"</span>, <span class="st">"Carol"</span>, <span class="st">"Dan"</span>, <span class="st">"Eve"</span><span class="op">)</span>, <span class="fl">4</span><span class="op">)</span>,</span>
-<span>  amount   <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">150</span>, <span class="fl">200</span>, <span class="fl">50</span>, <span class="fl">300</span>, <span class="fl">75</span>, <span class="fl">120</span>, <span class="fl">400</span>, <span class="fl">90</span>, <span class="fl">250</span>, <span class="fl">60</span>,</span>
-<span>               <span class="fl">180</span>, <span class="fl">210</span>, <span class="fl">45</span>, <span class="fl">320</span>, <span class="fl">85</span>, <span class="fl">130</span>, <span class="fl">380</span>, <span class="fl">95</span>, <span class="fl">270</span>, <span class="fl">55</span><span class="op">)</span>,</span>
-<span>  status   <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/rep.html" class="external-link">rep</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"complete"</span>, <span class="st">"pending"</span>, <span class="st">"complete"</span>, <span class="st">"cancelled"</span>, <span class="st">"complete"</span><span class="op">)</span>, <span class="fl">4</span><span class="op">)</span></span>
-<span><span class="op">)</span></span>
-<span></span>
-<span><span class="va">trail</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/audit_trail.html">audit_trail</a></span><span class="op">(</span><span class="st">"order_pipeline"</span><span class="op">)</span></span>
-<span><span class="co">#&gt; Warning: Audit trails and the `*_tap()` functions were deprecated in tidyaudit 0.3.0.</span></span>
-<span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> Please use `audit_pipeline()` instead.</span></span>
-<span><span class="co">#&gt; <span style="color: #555555;">This warning is displayed once per session.</span></span></span>
-<span></span>
-<span><span class="va">result</span> <span class="op">&lt;-</span> <span class="va">orders</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu"><a href="../reference/audit_tap.html">audit_tap</a></span><span class="op">(</span><span class="va">trail</span>, <span class="st">"raw"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu"><a href="https://dplyr.tidyverse.org/reference/filter.html" class="external-link">filter</a></span><span class="op">(</span><span class="va">status</span> <span class="op">==</span> <span class="st">"complete"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu"><a href="../reference/audit_tap.html">audit_tap</a></span><span class="op">(</span><span class="va">trail</span>, <span class="st">"complete_only"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu"><a href="https://dplyr.tidyverse.org/reference/mutate.html" class="external-link">mutate</a></span><span class="op">(</span>tax <span class="op">=</span> <span class="va">amount</span> <span class="op">*</span> <span class="fl">0.1</span><span class="op">)</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu"><a href="../reference/audit_tap.html">audit_tap</a></span><span class="op">(</span><span class="va">trail</span>, <span class="st">"with_tax"</span><span class="op">)</span></span></code></pre></div>
-<p>Print the trail to see the full timeline:</p>
-<div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">trail</span><span class="op">)</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Audit Trail: </span><span style="color: #0000BB; font-weight: bold;">"order_pipeline"</span> <span style="color: #00BBBB;">───────────────────────────────────────────────</span></span></span>
-<span><span class="co">#&gt; Created: 2027-01-01 22:29:12</span></span>
-<span><span class="co">#&gt; Snapshots: 3</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt;   #  Label          Rows  Cols  NAs  Type</span></span>
-<span><span class="co">#&gt;   ─  ─────────────  ────  ────  ───  ────</span></span>
-<span><span class="co">#&gt;   1  raw              20     4    0  tap </span></span>
-<span><span class="co">#&gt;   2  complete_only    12     4    0  tap </span></span>
-<span><span class="co">#&gt;   3  with_tax         12     5    0  tap</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="font-weight: bold;">Changes:</span></span></span>
-<span><span class="co">#&gt;   From           To             Rows  Cols  NAs</span></span>
-<span><span class="co">#&gt;   ─────────────  ─────────────  ────  ────  ───</span></span>
-<span><span class="co">#&gt;   raw            complete_only    -8     =    =</span></span>
-<span><span class="co">#&gt;   complete_only  with_tax          =    +1    =</span></span></code></pre></div>
-<p>The timeline shows row counts, column counts, NA totals, and change
-summaries between consecutive steps. Notice how the filter reduced 20
-rows to 12, and the mutate added a column — all captured
-automatically.</p>
-</div>
-<div class="section level2">
-<h2 id="operation-aware-taps">Operation-aware taps<a class="anchor" aria-label="anchor" href="#operation-aware-taps"></a>
-</h2>
-<p>Plain <code><a href="../reference/audit_tap.html">audit_tap()</a></code> records what the data looks like at a
-given point, but it can’t tell you <em>why</em> it changed.
-Operation-aware taps solve this — they perform the dplyr operation AND
-record enriched diagnostics in a single step.</p>
-<div class="section level3">
-<h3 id="join-taps">Join taps<a class="anchor" aria-label="anchor" href="#join-taps"></a>
-</h3>
-<p>Joins are where data quality problems hide. A left join can silently
-introduce NAs, inflate row counts, or produce unexpected many-to-many
-relationships. Replace <code><a href="https://dplyr.tidyverse.org/reference/mutate-joins.html" class="external-link">dplyr::left_join()</a></code> with
-<code><a href="../reference/join_tap.html">left_join_tap()</a></code> to capture match rates, relationship type,
-and duplicate key information automatically:</p>
+<p>There are two files. <code>orders.csv</code> has six orders:</p>
+<pre><code>order_id,customer_id,status,amount
+1,C1,paid,120.50
+2,C2,paid,80
+3,C2,cancelled,35
+4,C3,NA,60
+5,C4,paid,n/a
+6,C9,paid,45</code></pre>
+<p><code>customers.csv</code> says where the customers live:</p>
+<pre><code>customer_id,state,zip
+C1,MA,02139
+C2,NY,10001
+C2,NY,10003
+C3,CA,94110
+C4,MA,01002</code></pre>
+<p>The script <code>orders.R</code> joins them and adds up the revenue
+of each state:</p>
 <div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">customers</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span></span>
-<span>  customer <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"Alice"</span>, <span class="st">"Bob"</span>, <span class="st">"Carol"</span>, <span class="st">"Dan"</span><span class="op">)</span>,</span>
-<span>  region   <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"East"</span>, <span class="st">"West"</span>, <span class="st">"East"</span>, <span class="st">"North"</span><span class="op">)</span></span>
-<span><span class="op">)</span></span>
+<code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://dplyr.tidyverse.org" class="external-link">dplyr</a></span><span class="op">)</span></span>
 <span></span>
-<span><span class="va">trail2</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/audit_trail.html">audit_trail</a></span><span class="op">(</span><span class="st">"join_pipeline"</span><span class="op">)</span></span>
+<span><span class="va">orders</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/utils/read.table.html" class="external-link">read.csv</a></span><span class="op">(</span><span class="st">"orders.csv"</span><span class="op">)</span></span>
+<span><span class="va">customers</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/utils/read.table.html" class="external-link">read.csv</a></span><span class="op">(</span><span class="st">"customers.csv"</span><span class="op">)</span></span>
 <span></span>
-<span><span class="va">result2</span> <span class="op">&lt;-</span> <span class="va">orders</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu"><a href="../reference/audit_tap.html">audit_tap</a></span><span class="op">(</span><span class="va">trail2</span>, <span class="st">"raw"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu"><a href="../reference/join_tap.html">left_join_tap</a></span><span class="op">(</span><span class="va">customers</span>, by <span class="op">=</span> <span class="st">"customer"</span>,</span>
-<span>                .trail <span class="op">=</span> <span class="va">trail2</span>, .label <span class="op">=</span> <span class="st">"with_region"</span><span class="op">)</span></span>
+<span><span class="va">sales</span> <span class="op">&lt;-</span> <span class="va">orders</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu"><a href="https://dplyr.tidyverse.org/reference/filter.html" class="external-link">filter</a></span><span class="op">(</span><span class="va">status</span> <span class="op">!=</span> <span class="st">"cancelled"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu"><a href="https://dplyr.tidyverse.org/reference/mutate-joins.html" class="external-link">left_join</a></span><span class="op">(</span><span class="va">customers</span>, by <span class="op">=</span> <span class="st">"customer_id"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu"><a href="https://dplyr.tidyverse.org/reference/mutate.html" class="external-link">mutate</a></span><span class="op">(</span>amount <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/numeric.html" class="external-link">as.numeric</a></span><span class="op">(</span><span class="va">amount</span><span class="op">)</span><span class="op">)</span></span>
 <span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">trail2</span><span class="op">)</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Audit Trail: </span><span style="color: #0000BB; font-weight: bold;">"join_pipeline"</span> <span style="color: #00BBBB;">────────────────────────────────────────────────</span></span></span>
-<span><span class="co">#&gt; Created: 2027-01-01 22:29:12</span></span>
-<span><span class="co">#&gt; Snapshots: 2</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt;   #  Label        Rows  Cols  NAs  Type                                </span></span>
-<span><span class="co">#&gt;   ─  ───────────  ────  ────  ───  ────────────────────────────────────</span></span>
-<span><span class="co">#&gt;   1  raw            20     4    0  tap                                 </span></span>
-<span><span class="co">#&gt;   2  with_region    20     5    4  left_join (many-to-one, 80% matched)</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="font-weight: bold;">Changes:</span></span></span>
-<span><span class="co">#&gt;   From  To           Rows  Cols  NAs</span></span>
-<span><span class="co">#&gt;   ────  ───────────  ────  ────  ───</span></span>
-<span><span class="co">#&gt;   raw   with_region     =    +1   +4</span></span></code></pre></div>
-<p>The <code>Type</code> column now shows the join type, relationship,
-and match rate — all without leaving the pipe. All six dplyr join types
-are supported: <code><a href="../reference/join_tap.html">left_join_tap()</a></code>,
-<code><a href="../reference/join_tap.html">right_join_tap()</a></code>, <code><a href="../reference/join_tap.html">inner_join_tap()</a></code>,
-<code><a href="../reference/join_tap.html">full_join_tap()</a></code>, <code><a href="../reference/join_tap.html">anti_join_tap()</a></code>,
-<code><a href="../reference/join_tap.html">semi_join_tap()</a></code>.</p>
+<span><span class="va">by_state</span> <span class="op">&lt;-</span> <span class="va">sales</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu"><a href="https://dplyr.tidyverse.org/reference/group_by.html" class="external-link">group_by</a></span><span class="op">(</span><span class="va">state</span><span class="op">)</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu"><a href="https://dplyr.tidyverse.org/reference/summarise.html" class="external-link">summarise</a></span><span class="op">(</span>revenue <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">amount</span><span class="op">)</span><span class="op">)</span></span>
+<span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/utils/write.table.html" class="external-link">write.csv</a></span><span class="op">(</span><span class="va">by_state</span>, <span class="st">"revenue.csv"</span>, row.names <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div>
+<p>It runs without an error. But one order is lost, one is counted
+twice, and the amount of one has become <code>NA</code>.</p>
 </div>
-<div class="section level3">
-<h3 id="filter-taps">Filter taps<a class="anchor" aria-label="anchor" href="#filter-taps"></a>
-</h3>
-<p>Filters are invisible by default — you remove rows and never know
-what you lost. <code><a href="../reference/filter_tap.html">filter_tap()</a></code> keeps matching rows (like
-<code><a href="https://dplyr.tidyverse.org/reference/filter.html" class="external-link">dplyr::filter()</a></code>) while recording exactly how many rows were
-dropped:</p>
+<div class="section level2">
+<h2 id="audit-it">Audit it<a class="anchor" aria-label="anchor" href="#audit-it"></a>
+</h2>
 <div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">trail3</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/audit_trail.html">audit_trail</a></span><span class="op">(</span><span class="st">"filter_pipeline"</span><span class="op">)</span></span>
-<span></span>
-<span><span class="va">result3</span> <span class="op">&lt;-</span> <span class="va">orders</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu"><a href="../reference/audit_tap.html">audit_tap</a></span><span class="op">(</span><span class="va">trail3</span>, <span class="st">"raw"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu"><a href="../reference/filter_tap.html">filter_tap</a></span><span class="op">(</span><span class="va">status</span> <span class="op">==</span> <span class="st">"complete"</span>,</span>
-<span>             .trail <span class="op">=</span> <span class="va">trail3</span>, .label <span class="op">=</span> <span class="st">"complete_only"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu"><a href="../reference/filter_tap.html">filter_tap</a></span><span class="op">(</span><span class="va">amount</span> <span class="op">&gt;</span> <span class="fl">100</span>,</span>
-<span>             .trail <span class="op">=</span> <span class="va">trail3</span>, .label <span class="op">=</span> <span class="st">"high_value"</span>,</span>
-<span>             .stat <span class="op">=</span> <span class="va">amount</span><span class="op">)</span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> filter_tap: status == "complete"</span></span>
-<span><span class="co">#&gt; Dropped 8 of 20 rows (40.0%)</span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> filter_tap: amount &gt; 100</span></span>
-<span><span class="co">#&gt; Dropped 8 of 12 rows (66.7%)</span></span>
-<span><span class="co">#&gt; Stat amount: dropped 555 of 1,135</span></span>
-<span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">trail3</span><span class="op">)</span></span>
+<code class="sourceCode R"><span><span class="va">audit</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/audit_pipeline.html">audit_pipeline</a></span><span class="op">(</span><span class="st">"orders.R"</span><span class="op">)</span></span>
 <span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Audit Trail: </span><span style="color: #0000BB; font-weight: bold;">"filter_pipeline"</span> <span style="color: #00BBBB;">──────────────────────────────────────────────</span></span></span>
-<span><span class="co">#&gt; Created: 2027-01-01 22:29:12</span></span>
-<span><span class="co">#&gt; Snapshots: 3</span></span>
+<span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Pipeline audit: </span><span style="color: #0000BB; font-weight: bold;">"orders.R"</span> <span style="color: #00BBBB;">──────────────────────────────────────────────────</span></span></span>
+<span><span class="co">#&gt; 6 statements · 4 tables · 7 steps · 2 files read · 1 written</span></span>
+<span><span class="co">#&gt; Ran in 192 ms (audit overhead 99 ms)</span></span>
 <span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt;   #  Label          Rows  Cols  NAs  Type                          </span></span>
-<span><span class="co">#&gt;   ─  ─────────────  ────  ────  ───  ──────────────────────────────</span></span>
-<span><span class="co">#&gt;   1  raw              20     4    0  tap                           </span></span>
-<span><span class="co">#&gt;   2  complete_only    12     4    0  filter (dropped 8 rows, 40%)  </span></span>
-<span><span class="co">#&gt;   3  high_value        4     4    0  filter (dropped 8 rows, 66.7%)</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="font-weight: bold;">Changes:</span></span></span>
-<span><span class="co">#&gt;   From           To             Rows  Cols  NAs</span></span>
-<span><span class="co">#&gt;   ─────────────  ─────────────  ────  ────  ───</span></span>
-<span><span class="co">#&gt;   raw            complete_only    -8     =    =</span></span>
-<span><span class="co">#&gt;   complete_only  high_value       -8     =    =</span></span></code></pre></div>
-<p>The <code>.stat</code> argument tracks the amount associated with the
-rows removed at each step. The expression is evaluated once on the input
-to that step, once per group for grouped data or <code>.by</code>. A
-scalar contributes the same amount to every row in its group. Missing
-contributions are omitted from the sum.</p>
-<p><code><a href="../reference/filter_tap.html">filter_out_tap()</a></code> works the same way but drops matching
-rows (the inverse).</p>
-</div>
+<span><span class="co">#&gt; <span style="font-weight: bold;">Findings:</span> 3 high · 4 medium · 4 info</span></span>
+<span><span class="co">#&gt; <span style="color: #BB0000;">✖</span> <span style="font-style: italic;">orders.R:4 </span>`zip` was read as a number and lost its leading zeros</span></span>
+<span><span class="co">#&gt; <span style="color: #BB0000;">✖</span> <span style="font-style: italic;">orders.R:8 </span>left_join added 1 row through repeated matches on `customer_id` (4</span></span>
+<span><span class="co">#&gt; in, 5 out)</span></span>
+<span><span class="co">#&gt; <span style="color: #BB0000;">✖</span> <span style="font-style: italic;">orders.R:9 </span>1 value of `amount` became NA when it changed from character to</span></span>
+<span><span class="co">#&gt; numeric</span></span>
+<span><span class="co">#&gt; <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">orders.R:3 </span>`amount` spells out missing values as text in 1 row: "n/a" (1)</span></span>
+<span><span class="co">#&gt; <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">orders.R:7 </span>filter dropped 1 row because the condition was NA (status !=</span></span>
+<span><span class="co">#&gt; "cancelled")</span></span>
+<span><span class="co">#&gt; <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">orders.R:8 </span>left_join: 1 of 4 rows (25.0%) found no match</span></span>
+<span><span class="co">#&gt; <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">orders.R:13 </span>`revenue` is NA for 1 of 3 groups</span></span>
+<span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> <span style="font-style: italic;">orders.R:3 </span>read.csv("orders.csv"): column types were guessed</span></span>
+<span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> <span style="font-style: italic;">orders.R:4 </span>read.csv("customers.csv"): column types were guessed</span></span>
+<span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> <span style="font-style: italic;">orders.R:13 </span>Grouping column `state` has a missing-value group</span></span>
+<span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> <span style="font-style: italic;">orders.R:6 </span>1 warning: There was 1 warning in `mutate()`. <span style="color: #00BBBB;">ℹ</span> In argument:</span></span>
+<span><span class="co">#&gt; `amount = as.numeric(amount)`. Caused by warning: <span style="color: #BBBB00;">!</span> NAs introduced by c…</span></span></code></pre></div>
+<p>The script runs as usual and writes the same
+<code>revenue.csv</code>. The summary then lists what deserves a look,
+with the file and the line of each step. <code>✖</code> marks a high
+finding, <code>!</code> a medium one, and <code>ℹ</code> is for
+information. A finding is not always a mistake.</p>
+<p>Three of the findings explain what went wrong. The filter on line 7
+dropped order 4, because its status is missing. The join on line 8
+doubled order 2, because customer C2 is listed twice. On line 9 the
+amount “n/a” became <code>NA</code>, and with it the revenue of a whole
+state.</p>
 </div>
 <div class="section level2">
-<h2 id="comparing-snapshots">Comparing snapshots<a class="anchor" aria-label="anchor" href="#comparing-snapshots"></a>
+<h2 id="the-report">The report<a class="anchor" aria-label="anchor" href="#the-report"></a>
 </h2>
-<p><code><a href="../reference/audit_diff.html">audit_diff()</a></code> gives you a detailed before/after
-comparison between any two snapshots in the trail — not just adjacent
-ones:</p>
+<p>In an interactive session the full report opens in your browser (this
+needs the jsonlite package). It has the evidence for each finding, a
+diagram of the pipeline, every table with its columns, and a list of
+things that could not be checked.</p>
+<div class="float">
+<img src="report.png" style="width:98.0%" alt="The diagram of the pipeline, from orders.csv and customers.csv to revenue.csv. Each step has its number of rows and a mark for its findings."><div class="figcaption">The diagram of the pipeline, from orders.csv and
+customers.csv to revenue.csv. Each step has its number of rows and a
+mark for its findings.</div>
+</div>
+<p>The report is a single HTML file. To keep it, say where it should
+go:</p>
 <div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="../reference/audit_diff.html">audit_diff</a></span><span class="op">(</span><span class="va">trail3</span>, <span class="st">"raw"</span>, <span class="st">"high_value"</span><span class="op">)</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; ── <span style="font-weight: bold;">Audit Diff: </span><span style="color: #0000BB; font-weight: bold;">"raw"</span><span style="font-weight: bold;"> → </span><span style="color: #0000BB; font-weight: bold;">"high_value"</span> ──</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt;   Metric  Before  After  Delta</span></span>
-<span><span class="co">#&gt;   ──────  ──────  ─────  ─────</span></span>
-<span><span class="co">#&gt;   Rows        20      4    -16</span></span>
-<span><span class="co">#&gt;   Cols         4      4      =</span></span>
-<span><span class="co">#&gt;   NAs          0      0      =</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> No columns added or removed</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="font-weight: bold;">Numeric shifts (common columns):</span></span></span>
-<span><span class="co">#&gt;     Column  Mean before  Mean after   Shift</span></span>
-<span><span class="co">#&gt;     ──────  ───────────  ──────────  ──────</span></span>
-<span><span class="co">#&gt;     id            10.50         8.5      -2</span></span>
-<span><span class="co">#&gt;     amount       173.25       145.0  -28.25</span></span></code></pre></div>
-<p>This shows row/column/NA deltas, columns added or removed, and
-numeric distribution shifts across the common columns.</p>
+<code class="sourceCode R"><span><span class="fu"><a href="../reference/audit_pipeline.html">audit_pipeline</a></span><span class="op">(</span><span class="st">"orders.R"</span>, report <span class="op">=</span> <span class="st">"orders-audit.html"</span><span class="op">)</span></span></code></pre></div>
 </div>
 <div class="section level2">
-<h2 id="full-audit-report">Full audit report<a class="anchor" aria-label="anchor" href="#full-audit-report"></a>
+<h2 id="say-what-identifies-a-row">Say what identifies a row<a class="anchor" aria-label="anchor" href="#say-what-identifies-a-row"></a>
 </h2>
-<p><code><a href="../reference/audit_report.html">audit_report()</a></code> prints the complete trail summary plus
-all consecutive diffs in one call — the full story of what your pipeline
-did:</p>
+<p>The audit does not know that each customer should be listed once.
+Tell it with <code>keys</code>, and it checks the column whenever
+<code>customers</code> is assigned:</p>
 <div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="../reference/audit_report.html">audit_report</a></span><span class="op">(</span><span class="va">trail3</span><span class="op">)</span></span>
-<span><span class="co">#&gt; ── Audit Report: <span style="color: #0000BB;">"filter_pipeline"</span> ─────────────────────────────────────────────</span></span>
-<span><span class="co">#&gt; Created: 2027-01-01 22:29:12</span></span>
-<span><span class="co">#&gt; Total snapshots: 3</span></span>
+<code class="sourceCode R"><span><span class="va">audit</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/audit_pipeline.html">audit_pipeline</a></span><span class="op">(</span><span class="st">"orders.R"</span>, keys <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>customers <span class="op">=</span> <span class="st">"customer_id"</span><span class="op">)</span>, quiet <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">audit</span>, n <span class="op">=</span> <span class="fl">2</span><span class="op">)</span></span>
 <span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Audit Trail: </span><span style="color: #0000BB; font-weight: bold;">"filter_pipeline"</span> <span style="color: #00BBBB;">──────────────────────────────────────────────</span></span></span>
-<span><span class="co">#&gt; Created: 2027-01-01 22:29:12</span></span>
-<span><span class="co">#&gt; Snapshots: 3</span></span>
+<span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Pipeline audit: </span><span style="color: #0000BB; font-weight: bold;">"orders.R"</span> <span style="color: #00BBBB;">──────────────────────────────────────────────────</span></span></span>
+<span><span class="co">#&gt; 6 statements · 4 tables · 7 steps · 2 files read · 1 written</span></span>
+<span><span class="co">#&gt; Ran in 126 ms (audit overhead 67 ms)</span></span>
 <span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt;   #  Label          Rows  Cols  NAs  Type                          </span></span>
-<span><span class="co">#&gt;   ─  ─────────────  ────  ────  ───  ──────────────────────────────</span></span>
-<span><span class="co">#&gt;   1  raw              20     4    0  tap                           </span></span>
-<span><span class="co">#&gt;   2  complete_only    12     4    0  filter (dropped 8 rows, 40%)  </span></span>
-<span><span class="co">#&gt;   3  high_value        4     4    0  filter (dropped 8 rows, 66.7%)</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="font-weight: bold;">Changes:</span></span></span>
-<span><span class="co">#&gt;   From           To             Rows  Cols  NAs</span></span>
-<span><span class="co">#&gt;   ─────────────  ─────────────  ────  ────  ───</span></span>
-<span><span class="co">#&gt;   raw            complete_only    -8     =    =</span></span>
-<span><span class="co">#&gt;   complete_only  high_value       -8     =    =</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; ── Detailed Diffs ──────────────────────────────────────────────────────────────</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; ── <span style="font-weight: bold;">Audit Diff: </span><span style="color: #0000BB; font-weight: bold;">"raw"</span><span style="font-weight: bold;"> → </span><span style="color: #0000BB; font-weight: bold;">"complete_only"</span> ──</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt;   Metric  Before  After  Delta</span></span>
-<span><span class="co">#&gt;   ──────  ──────  ─────  ─────</span></span>
-<span><span class="co">#&gt;   Rows        20     12     -8</span></span>
-<span><span class="co">#&gt;   Cols         4      4      =</span></span>
-<span><span class="co">#&gt;   NAs          0      0      =</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> No columns added or removed</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="font-weight: bold;">Numeric shifts (common columns):</span></span></span>
-<span><span class="co">#&gt;     Column  Mean before  Mean after   Shift</span></span>
-<span><span class="co">#&gt;     ──────  ───────────  ──────────  ──────</span></span>
-<span><span class="co">#&gt;     id            10.50       10.50       0</span></span>
-<span><span class="co">#&gt;     amount       173.25       94.58  -78.67</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; ── <span style="font-weight: bold;">Audit Diff: </span><span style="color: #0000BB; font-weight: bold;">"complete_only"</span><span style="font-weight: bold;"> → </span><span style="color: #0000BB; font-weight: bold;">"high_value"</span> ──</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt;   Metric  Before  After  Delta</span></span>
-<span><span class="co">#&gt;   ──────  ──────  ─────  ─────</span></span>
-<span><span class="co">#&gt;   Rows        12      4     -8</span></span>
-<span><span class="co">#&gt;   Cols         4      4      =</span></span>
-<span><span class="co">#&gt;   NAs          0      0      =</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> No columns added or removed</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="font-weight: bold;">Numeric shifts (common columns):</span></span></span>
-<span><span class="co">#&gt;     Column  Mean before  Mean after   Shift</span></span>
-<span><span class="co">#&gt;     ──────  ───────────  ──────────  ──────</span></span>
-<span><span class="co">#&gt;     id            10.50         8.5      -2</span></span>
-<span><span class="co">#&gt;     amount        94.58       145.0  +50.42</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; ── Final Snapshot Profile ──────────────────────────────────────────────────────</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="font-weight: bold;">high_value</span> (4 rows x 4 cols)</span></span>
-<span><span class="co">#&gt; Column types: 2 character, 1 integer, 1 numeric</span></span>
-<span><span class="co">#&gt; <span style="color: #00BB00;">✔</span> No missing values</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="font-weight: bold;">Numeric summary:</span></span></span>
-<span><span class="co">#&gt;     Column  Min   Mean  Median  Max</span></span>
-<span><span class="co">#&gt;     ──────  ───  ─────  ──────  ───</span></span>
-<span><span class="co">#&gt;     id        1    8.5     8.5   16</span></span>
-<span><span class="co">#&gt;     amount  120  145.0   140.0  180</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; ────────────────────────────────────────────────────────────────────────────────</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="font-weight: bold;">Findings:</span> 4 high · 4 medium · 4 info</span></span>
+<span><span class="co">#&gt; <span style="color: #BB0000;">✖</span> <span style="font-style: italic;">orders.R:4 </span>`zip` was read as a number and lost its leading zeros</span></span>
+<span><span class="co">#&gt; <span style="color: #BB0000;">✖</span> <span style="font-style: italic;">orders.R:4 </span>`customer_id` does not identify the rows of `customers`</span></span>
+<span><span class="co">#&gt; <span style="font-style: italic;">… and 10 more in the report.</span></span></span></code></pre></div>
 </div>
 <div class="section level2">
-<h2 id="domain-specific-diagnostics">Domain-specific diagnostics<a class="anchor" aria-label="anchor" href="#domain-specific-diagnostics"></a>
+<h2 id="follow-the-run">Follow the run<a class="anchor" aria-label="anchor" href="#follow-the-run"></a>
 </h2>
-<p>The built-in metrics cover structure and shape (rows, columns, NAs,
-numeric summaries). But your domain has its own questions: how many
-valid records remain? What’s the total revenue at this stage? Is a
-business rule still satisfied?</p>
-<p>Pass a named list of functions via <code>.fns</code> to compute
-anything domain-specific at any tap. Each function receives the data and
-its return value is stored in the snapshot:</p>
+<p>With <code>messages = TRUE</code> there is a line for each join and
+each filter while the script runs, and for any other step with a high or
+medium finding:</p>
 <div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">trail4</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/audit_trail.html">audit_trail</a></span><span class="op">(</span><span class="st">"custom_example"</span><span class="op">)</span></span>
-<span></span>
-<span><span class="va">result4</span> <span class="op">&lt;-</span> <span class="va">orders</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu"><a href="../reference/audit_tap.html">audit_tap</a></span><span class="op">(</span><span class="va">trail4</span>, <span class="st">"raw"</span>, .fns <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span></span>
-<span>    n_complete   <span class="op">=</span> <span class="op">~</span><span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">.</span><span class="op">$</span><span class="va">status</span> <span class="op">==</span> <span class="st">"complete"</span><span class="op">)</span>,          <span class="co"># scalar</span></span>
-<span>    amount_stats <span class="op">=</span> <span class="op">~</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>mean <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="va">.</span><span class="op">$</span><span class="va">amount</span><span class="op">)</span>,              <span class="co"># named vector</span></span>
-<span>                      max  <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">max</a></span><span class="op">(</span><span class="va">.</span><span class="op">$</span><span class="va">amount</span><span class="op">)</span><span class="op">)</span></span>
-<span>  <span class="op">)</span><span class="op">)</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu"><a href="https://dplyr.tidyverse.org/reference/filter.html" class="external-link">filter</a></span><span class="op">(</span><span class="va">status</span> <span class="op">==</span> <span class="st">"complete"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu"><a href="../reference/audit_tap.html">audit_tap</a></span><span class="op">(</span><span class="va">trail4</span>, <span class="st">"complete_only"</span>, .fns <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span></span>
-<span>    n_complete   <span class="op">=</span> <span class="op">~</span><span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">.</span><span class="op">$</span><span class="va">status</span> <span class="op">==</span> <span class="st">"complete"</span><span class="op">)</span>,</span>
-<span>    amount_stats <span class="op">=</span> <span class="op">~</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>mean <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="va">.</span><span class="op">$</span><span class="va">amount</span><span class="op">)</span>,</span>
-<span>                      max  <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">max</a></span><span class="op">(</span><span class="va">.</span><span class="op">$</span><span class="va">amount</span><span class="op">)</span><span class="op">)</span></span>
-<span>  <span class="op">)</span><span class="op">)</span></span></code></pre></div>
-<p>Custom results appear as inline annotations directly below each
-snapshot row:</p>
+<code class="sourceCode R"><span><span class="fu"><a href="../reference/audit_pipeline.html">audit_pipeline</a></span><span class="op">(</span><span class="st">"orders.R"</span>, messages <span class="op">=</span> <span class="cn">TRUE</span>, quiet <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
+<span><span class="co">#&gt; <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">orders.R:3 </span>orders: `amount` spells out missing values as text in 1 row: "n/a"</span></span>
+<span><span class="co">#&gt;   (1)</span></span>
+<span><span class="co">#&gt; <span style="color: #BB0000;">✖</span> <span style="font-style: italic;">orders.R:4 </span>customers: `zip` was read as a number and lost its leading zeros</span></span>
+<span><span class="co">#&gt; <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">orders.R:7 </span>filter: dropped 2 of 6 rows (33.3%), 1 because the condition was</span></span>
+<span><span class="co">#&gt;   NA (missing values in `status`).</span></span>
+<span><span class="co">#&gt; <span style="color: #BB0000;">✖</span> <span style="font-style: italic;">orders.R:8 </span>left_join: 4 rows in, 5 out. 1 row added because `customers`</span></span>
+<span><span class="co">#&gt;   repeats 1 key value; 1 row (25.0%) found no match in `customers`.</span></span>
+<span><span class="co">#&gt; <span style="color: #BB0000;">✖</span> <span style="font-style: italic;">orders.R:9 </span>sales: 1 value of `amount` became NA when it changed from</span></span>
+<span><span class="co">#&gt;   character to numeric</span></span>
+<span><span class="co">#&gt; <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">orders.R:13 </span>by_state: `revenue` is NA for 1 of 3 groups</span></span></code></pre></div>
+</div>
+<div class="section level2">
+<h2 id="start-from-inside-the-script">Start from inside the script<a class="anchor" aria-label="anchor" href="#start-from-inside-the-script"></a>
+</h2>
+<p>Instead of calling <code><a href="../reference/audit_pipeline.html">audit_pipeline()</a></code>, you can put one
+line at the top of a script:</p>
 <div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">trail4</span><span class="op">)</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Audit Trail: </span><span style="color: #0000BB; font-weight: bold;">"custom_example"</span> <span style="color: #00BBBB;">───────────────────────────────────────────────</span></span></span>
-<span><span class="co">#&gt; Created: 2027-01-01 22:29:12</span></span>
-<span><span class="co">#&gt; Snapshots: 2</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt;   #  Label          Rows  Cols  NAs  Type</span></span>
-<span><span class="co">#&gt;   ─  ─────────────  ────  ────  ───  ────</span></span>
-<span><span class="co">#&gt;   1  raw              20     4    0  tap </span></span>
-<span><span class="co">#&gt;      ↳ n_complete: 12</span></span>
-<span><span class="co">#&gt;      ↳ amount_stats: mean=173.25, max=400</span></span>
-<span><span class="co">#&gt;   2  complete_only    12     4    0  tap </span></span>
-<span><span class="co">#&gt;      ↳ n_complete: 12</span></span>
-<span><span class="co">#&gt;      ↳ amount_stats: mean=94.58333, max=180</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="font-weight: bold;">Changes:</span></span></span>
-<span><span class="co">#&gt;   From  To             Rows  Cols  NAs</span></span>
-<span><span class="co">#&gt;   ────  ─────────────  ────  ────  ───</span></span>
-<span><span class="co">#&gt;   raw   complete_only    -8     =    =</span></span></code></pre></div>
-<p>The rendering rules are:</p>
-<ul>
-<li>
-<strong>Scalar</strong> return value:
-<code>fn_name: value</code>
-</li>
-<li>
-<strong>Named vector or named list of scalars</strong>:
-<code>fn_name: key=val, key=val</code> (truncated at 60 characters)</li>
-<li>
-<strong>Complex object</strong> (data frame, unnamed vector, nested
-list): <code>fn_name: [complex -- see audit_report()]</code>
-</li>
-</ul>
-<p>To suppress annotations and display only the main table:</p>
+<code class="sourceCode R"><span><span class="fu">tidyaudit</span><span class="fu">::</span><span class="fu"><a href="../reference/audit_on.html">audit_on</a></span><span class="op">(</span><span class="op">)</span></span></code></pre></div>
+<p>Then run the script the way you always do, with
+<code><a href="https://rdrr.io/r/base/source.html" class="external-link">source()</a></code>, <code>Rscript</code> or the Source button of your
+editor. The audit ends with the script. With <code>Rscript</code>, write
+<code>audit_on(report = "orders-audit.html")</code> to get a report.</p>
+<p>At the console, <code><a href="../reference/audit_on.html">audit_on()</a></code> reports as you go, and
+<code><a href="../reference/audit_on.html">audit_off()</a></code> ends the audit.</p>
+<p>To audit only a part of a script, wrap it in
+<code>audit_pipeline({ ... })</code>.</p>
+</div>
+<div class="section level2">
+<h2 id="compare-with-an-earlier-run">Compare with an earlier run<a class="anchor" aria-label="anchor" href="#compare-with-an-earlier-run"></a>
+</h2>
+<p>Save an audit, and you can compare the next run with it:</p>
 <div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">trail4</span>, show_custom <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Audit Trail: </span><span style="color: #0000BB; font-weight: bold;">"custom_example"</span> <span style="color: #00BBBB;">───────────────────────────────────────────────</span></span></span>
-<span><span class="co">#&gt; Created: 2027-01-01 22:29:12</span></span>
-<span><span class="co">#&gt; Snapshots: 2</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt;   #  Label          Rows  Cols  NAs  Type</span></span>
-<span><span class="co">#&gt;   ─  ─────────────  ────  ────  ───  ────</span></span>
-<span><span class="co">#&gt;   1  raw              20     4    0  tap </span></span>
-<span><span class="co">#&gt;   2  complete_only    12     4    0  tap</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="font-weight: bold;">Changes:</span></span></span>
-<span><span class="co">#&gt;   From  To             Rows  Cols  NAs</span></span>
-<span><span class="co">#&gt;   ────  ─────────────  ────  ────  ───</span></span>
-<span><span class="co">#&gt;   raw   complete_only    -8     =    =</span></span></code></pre></div>
-</div>
-<div class="section level2">
-<h2 id="snapshot-controls">Snapshot controls<a class="anchor" aria-label="anchor" href="#snapshot-controls"></a>
-</h2>
-<p>On wide datasets, computing numeric summaries for every column is
-unnecessary and slows the pipeline down. Three parameters on all tap
-functions let you control what gets captured:</p>
-<ul>
-<li>
-<code>.numeric_summary = FALSE</code> — skip quantile computation
-entirely</li>
-<li>
-<code>.cols_include</code> — character vector of column names to
-include in the snapshot’s schema (mutually exclusive with
-<code>.cols_exclude</code>)</li>
-<li>
-<code>.cols_exclude</code> — character vector of column names to
-exclude</li>
-</ul>
-<p>Core invariants — <code>nrow</code>, <code>ncol</code>, and
-<code>total_nas</code> — are always recorded regardless of these
-settings.</p>
-<div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">wide_data</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">cbind</a></span><span class="op">(</span><span class="va">orders</span>, <span class="fu"><a href="https://rdrr.io/r/base/matrix.html" class="external-link">matrix</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">rnorm</a></span><span class="op">(</span><span class="fl">20</span> <span class="op">*</span> <span class="fl">50</span><span class="op">)</span>, nrow <span class="op">=</span> <span class="fl">20</span><span class="op">)</span><span class="op">)</span></span>
-<span></span>
-<span><span class="va">trail_ctrl</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/audit_trail.html">audit_trail</a></span><span class="op">(</span><span class="st">"snapshot_controls"</span><span class="op">)</span></span>
-<span></span>
-<span><span class="va">wide_data</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu"><a href="../reference/audit_tap.html">audit_tap</a></span><span class="op">(</span><span class="va">trail_ctrl</span>, <span class="st">"full_snapshot"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu"><a href="../reference/audit_tap.html">audit_tap</a></span><span class="op">(</span><span class="va">trail_ctrl</span>, <span class="st">"minimal"</span>,</span>
-<span>            .numeric_summary <span class="op">=</span> <span class="cn">FALSE</span>,</span>
-<span>            .cols_include <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"id"</span>, <span class="st">"amount"</span>, <span class="st">"status"</span><span class="op">)</span><span class="op">)</span></span>
-<span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">trail_ctrl</span><span class="op">)</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Audit Trail: </span><span style="color: #0000BB; font-weight: bold;">"snapshot_controls"</span> <span style="color: #00BBBB;">────────────────────────────────────────────</span></span></span>
-<span><span class="co">#&gt; Created: 2027-01-01 22:29:13</span></span>
-<span><span class="co">#&gt; Snapshots: 2</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt;   #  Label          Rows  Cols  NAs  Type</span></span>
-<span><span class="co">#&gt;   ─  ─────────────  ────  ────  ───  ────</span></span>
-<span><span class="co">#&gt;   1  full_snapshot    20    54    0  tap </span></span>
-<span><span class="co">#&gt;   2  minimal          20    54    0  tap</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="font-weight: bold;">Changes:</span></span></span>
-<span><span class="co">#&gt;   From           To       Rows  Cols  NAs</span></span>
-<span><span class="co">#&gt;   ─────────────  ───────  ────  ────  ───</span></span>
-<span><span class="co">#&gt;   full_snapshot  minimal     =     =    =</span></span></code></pre></div>
-<p>The “minimal” snapshot still knows the data has 54 columns and 20
-rows, but its schema only describes the three columns you asked for and
-contains no numeric summaries.</p>
-</div>
-<div class="section level2">
-<h2 id="tabulation-in-pipelines">Tabulation in pipelines<a class="anchor" aria-label="anchor" href="#tabulation-in-pipelines"></a>
-</h2>
-<p><code><a href="../reference/tab.html">tab()</a></code> produces one-way frequency tables or two-way
-crosstabulations:</p>
+<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS</a></span><span class="op">(</span><span class="va">audit</span>, <span class="st">"last-run.rds"</span><span class="op">)</span></span></code></pre></div>
+<p>Say a new <code>orders.csv</code> arrives a month later:</p>
+<pre><code>order_id,customer_id,status,amount
+7,C1,paid,75
+8,C2,paid,30
+9,C4,returned,90</code></pre>
 <div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="../reference/tab.html">tab</a></span><span class="op">(</span><span class="va">orders</span>, <span class="va">status</span><span class="op">)</span></span>
+<code class="sourceCode R"><span><span class="va">audit</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/audit_pipeline.html">audit_pipeline</a></span><span class="op">(</span><span class="st">"orders.R"</span>, baseline <span class="op">=</span> <span class="st">"last-run.rds"</span>, quiet <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">audit</span>, n <span class="op">=</span> <span class="fl">5</span><span class="op">)</span></span>
 <span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Tabulation: status</span> <span style="color: #00BBBB;">──────────────────────────────────────────────────────────</span></span></span>
-<span><span class="co">#&gt; 20 observations</span></span>
+<span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Pipeline audit: </span><span style="color: #0000BB; font-weight: bold;">"orders.R"</span> <span style="color: #00BBBB;">──────────────────────────────────────────────────</span></span></span>
+<span><span class="co">#&gt; 6 statements · 4 tables · 7 steps · 2 files read · 1 written</span></span>
+<span><span class="co">#&gt; Ran in 82 ms (audit overhead 65 ms)</span></span>
 <span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt;   Value      Freq  Percent    Cum.</span></span>
-<span><span class="co">#&gt;   ─────────  ────  ───────  ──────</span></span>
-<span><span class="co">#&gt;   cancelled     4    20.0%   20.0%</span></span>
-<span><span class="co">#&gt;   complete     12    60.0%   80.0%</span></span>
-<span><span class="co">#&gt;   pending       4    20.0%  100.0%</span></span>
-<span><span class="co">#&gt;   ─────────  ────  ───────  ──────</span></span>
-<span><span class="co">#&gt;   Total        20   100.0%</span></span>
-<span><span class="fu"><a href="../reference/tab.html">tab</a></span><span class="op">(</span><span class="va">orders</span>, <span class="va">status</span>, <span class="va">customer</span><span class="op">)</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Crosstabulation: status × customer</span> <span style="color: #00BBBB;">──────────────────────────────────────────</span></span></span>
-<span><span class="co">#&gt; 20 observations | Cell contents: count</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt;   status     Alice  Bob  Carol  Dan  Eve  Total</span></span>
-<span><span class="co">#&gt;   ─────────  ─────  ───  ─────  ───  ───  ─────</span></span>
-<span><span class="co">#&gt;   cancelled      0    0      0    4    0      4</span></span>
-<span><span class="co">#&gt;   complete       4    0      4    0    4     12</span></span>
-<span><span class="co">#&gt;   pending        0    4      0    0    0      4</span></span>
-<span><span class="co">#&gt;   ─────────  ─────  ───  ─────  ───  ───  ─────</span></span>
-<span><span class="co">#&gt;   Total          4    4      4    4    4     20</span></span></code></pre></div>
-<p><code><a href="../reference/tab_tap.html">tab_tap()</a></code> embeds a tabulation inside a pipeline as a
-custom diagnostic annotation. It runs <code><a href="../reference/tab.html">tab()</a></code> on the data,
-stores the result in the snapshot, and returns the data unchanged —
-useful for tracking how categorical distributions shift across pipeline
-steps:</p>
-<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">trail_tab</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/audit_trail.html">audit_trail</a></span><span class="op">(</span><span class="st">"tab_pipeline"</span><span class="op">)</span></span>
-<span></span>
-<span><span class="va">result_tab</span> <span class="op">&lt;-</span> <span class="va">orders</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu"><a href="../reference/tab_tap.html">tab_tap</a></span><span class="op">(</span><span class="va">status</span>, .trail <span class="op">=</span> <span class="va">trail_tab</span>, .label <span class="op">=</span> <span class="st">"status_dist"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu"><a href="https://dplyr.tidyverse.org/reference/filter.html" class="external-link">filter</a></span><span class="op">(</span><span class="va">status</span> <span class="op">==</span> <span class="st">"complete"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu"><a href="../reference/tab_tap.html">tab_tap</a></span><span class="op">(</span><span class="va">customer</span>, .trail <span class="op">=</span> <span class="va">trail_tab</span>, .label <span class="op">=</span> <span class="st">"customer_dist"</span>,</span>
-<span>          .sort <span class="op">=</span> <span class="st">"freq_desc"</span><span class="op">)</span></span>
-<span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">trail_tab</span><span class="op">)</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Audit Trail: </span><span style="color: #0000BB; font-weight: bold;">"tab_pipeline"</span> <span style="color: #00BBBB;">─────────────────────────────────────────────────</span></span></span>
-<span><span class="co">#&gt; Created: 2027-01-01 22:29:13</span></span>
-<span><span class="co">#&gt; Snapshots: 2</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt;   #  Label          Rows  Cols  NAs  Type</span></span>
-<span><span class="co">#&gt;   ─  ─────────────  ────  ────  ───  ────</span></span>
-<span><span class="co">#&gt;   1  status_dist      20     4    0  tap </span></span>
-<span><span class="co">#&gt;      ↳ tab(status): [complex — see audit_report()]</span></span>
-<span><span class="co">#&gt;   2  customer_dist    12     4    0  tap </span></span>
-<span><span class="co">#&gt;      ↳ tab(customer): [complex — see audit_report()]</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="font-weight: bold;">Changes:</span></span></span>
-<span><span class="co">#&gt;   From         To             Rows  Cols  NAs</span></span>
-<span><span class="co">#&gt;   ───────────  ─────────────  ────  ────  ───</span></span>
-<span><span class="co">#&gt;   status_dist  customer_dist    -8     =    =</span></span></code></pre></div>
-<p>Use <code>audit_report(trail_tab)</code> to print the stored tables.
-Click a step in the HTML report to inspect its tabulation and the
-upstream pipeline.</p>
+<span><span class="co">#&gt; <span style="font-weight: bold;">Findings:</span> 3 high · 2 medium · 12 info</span></span>
+<span><span class="co">#&gt; <span style="color: #BB0000;">✖</span> <span style="font-style: italic;">orders.R:4 </span>`zip` was read as a number and lost its leading zeros</span></span>
+<span><span class="co">#&gt; <span style="color: #BB0000;">✖</span> <span style="font-style: italic;">orders.R:8 </span>left_join added 1 row through repeated matches on `customer_id` (3</span></span>
+<span><span class="co">#&gt; in, 4 out)</span></span>
+<span><span class="co">#&gt; <span style="color: #BB0000;">✖</span> <span style="font-style: italic;">orders.R:3 </span>`orders` changed type: `amount` character to integer</span></span>
+<span><span class="co">#&gt; <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">orders.R:3 </span>`orders` went from 6 to 3 rows since the earlier run (-50.0%)</span></span>
+<span><span class="co">#&gt; <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">orders.R:3 </span>`status` has 1 value not seen in the earlier run: "returned"</span></span>
+<span><span class="co">#&gt; <span style="font-style: italic;">… and 12 more in the report.</span></span></span></code></pre></div>
+<p>The new file has a status that the script does not expect, so the
+returned order is counted as revenue.</p>
 </div>
 <div class="section level2">
-<h2 id="standalone-mode">Standalone mode<a class="anchor" aria-label="anchor" href="#standalone-mode"></a>
+<h2 id="good-to-know">Good to know<a class="anchor" aria-label="anchor" href="#good-to-know"></a>
 </h2>
-<p>Join and filter taps support standalone use with
-<code>.trail = NULL</code>.</p>
 <ul>
+<li>The report quotes values from your data. Use
+<code>values = FALSE</code> to leave them out.</li>
+<li>If a script stops with an error, <code><a href="../reference/audit_last.html">audit_last()</a></code> returns
+the audit up to that point.</li>
 <li>
-<strong>No diagnostic args</strong>: behaves like the plain dplyr
-function</li>
-<li>
-<strong>With <code>.stat</code> or
-<code>.warn_threshold</code></strong>: runs diagnostics and prints
-results without recording to a trail</li>
+<a href="checks.html">What the pipeline audit checks</a> lists every
+check, and what the audit cannot see.</li>
+<li>The <a href="diagnostics.html">guide to the diagnostic functions</a>
+shows how to check joins, keys, filters and columns yourself.</li>
 </ul>
-<p>This makes it easy to add quick diagnostics to any pipeline without
-setting up a full trail:</p>
-<div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="co"># Plain filter -- no diagnostics</span></span>
-<span><span class="va">orders</span> <span class="op">|&gt;</span> <span class="fu"><a href="../reference/filter_tap.html">filter_tap</a></span><span class="op">(</span><span class="va">amount</span> <span class="op">&gt;</span> <span class="fl">100</span><span class="op">)</span> <span class="op">|&gt;</span> <span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">nrow</a></span><span class="op">(</span><span class="op">)</span></span>
-<span><span class="co">#&gt; [1] 12</span></span>
-<span></span>
-<span><span class="co"># Diagnostics without a trail</span></span>
-<span><span class="va">orders</span> <span class="op">|&gt;</span> <span class="fu"><a href="../reference/filter_tap.html">filter_tap</a></span><span class="op">(</span><span class="va">amount</span> <span class="op">&gt;</span> <span class="fl">100</span>, .stat <span class="op">=</span> <span class="va">amount</span><span class="op">)</span> <span class="op">|&gt;</span> <span class="fu"><a href="https://rdrr.io/r/base/invisible.html" class="external-link">invisible</a></span><span class="op">(</span><span class="op">)</span></span>
-<span><span class="co">#&gt; filter_keep(.data, amount &gt; 100)</span></span>
-<span><span class="co">#&gt; Dropped 8 of 20 rows (40.00%).</span></span>
-<span><span class="co">#&gt; Dropped 555 of 3,465 for amount (16.02%).</span></span></code></pre></div>
-</div>
-<div class="section level2">
-<h2 id="exporting-and-sharing-trails">Exporting and sharing trails<a class="anchor" aria-label="anchor" href="#exporting-and-sharing-trails"></a>
-</h2>
-<p>Trails live in-memory as environment-based S3 objects. To share them
-with colleagues, CI systems, or documentation, convert them to portable
-formats.</p>
-<div class="section level3">
-<h3 id="converting-to-r-objects">Converting to R objects<a class="anchor" aria-label="anchor" href="#converting-to-r-objects"></a>
-</h3>
-<div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="co"># As a plain R list (suitable for jsonlite::toJSON())</span></span>
-<span><span class="va">trail_list</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/trail_to_list.html">trail_to_list</a></span><span class="op">(</span><span class="va">trail3</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/utils/str.html" class="external-link">str</a></span><span class="op">(</span><span class="va">trail_list</span>, max.level <span class="op">=</span> <span class="fl">2</span><span class="op">)</span></span>
-<span><span class="co">#&gt; List of 4</span></span>
-<span><span class="co">#&gt;  $ name       : chr "filter_pipeline"</span></span>
-<span><span class="co">#&gt;  $ created_at : chr "2027-01-01T22:29:12Z"</span></span>
-<span><span class="co">#&gt;  $ n_snapshots: int 3</span></span>
-<span><span class="co">#&gt;  $ snapshots  :List of 3</span></span>
-<span><span class="co">#&gt;   ..$ raw          :List of 15</span></span>
-<span><span class="co">#&gt;   ..$ complete_only:List of 15</span></span>
-<span><span class="co">#&gt;   ..$ high_value   :List of 15</span></span>
-<span></span>
-<span><span class="co"># As a data.frame (one row per snapshot)</span></span>
-<span><span class="va">trail_df</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/trail_to_df.html">trail_to_df</a></span><span class="op">(</span><span class="va">trail3</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">trail_df</span><span class="op">)</span></span>
-<span><span class="co">#&gt;   index         label   type           timestamp nrow ncol total_nas</span></span>
-<span><span class="co">#&gt; 1     1           raw    tap 2027-01-01 22:29:12   20    4         0</span></span>
-<span><span class="co">#&gt; 2     2 complete_only filter 2027-01-01 22:29:12   12    4         0</span></span>
-<span><span class="co">#&gt; 3     3    high_value filter 2027-01-01 22:29:12    4    4         0</span></span>
-<span><span class="co">#&gt;    all_columns       schema numeric_summary      changes  diagnostics custom</span></span>
-<span><span class="co">#&gt; 1 id, cust.... c("id", ....    c("id", ....                                 </span></span>
-<span><span class="co">#&gt; 2 id, cust.... c("id", ....    c("id", .... -8, 0, 0.... keep, st....       </span></span>
-<span><span class="co">#&gt; 3 id, cust.... c("id", ....    c("id", .... -8, 0, 0.... keep, am....       </span></span>
-<span><span class="co">#&gt;       pipeline controls</span></span>
-<span><span class="co">#&gt; 1       orders         </span></span>
-<span><span class="co">#&gt; 2 orders, ....         </span></span>
-<span><span class="co">#&gt; 3 orders, ....</span></span></code></pre></div>
-</div>
-<div class="section level3">
-<h3 id="saving-and-loading-trails">Saving and loading trails<a class="anchor" aria-label="anchor" href="#saving-and-loading-trails"></a>
-</h3>
-<p>RDS format preserves all R types and round-trips perfectly:</p>
-<div class="sourceCode" id="cb16"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">tmp_rds</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempfile</a></span><span class="op">(</span>fileext <span class="op">=</span> <span class="st">".rds"</span><span class="op">)</span></span>
-<span><span class="fu"><a href="../reference/write_trail.html">write_trail</a></span><span class="op">(</span><span class="va">trail3</span>, <span class="va">tmp_rds</span><span class="op">)</span></span>
-<span><span class="va">restored</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/read_trail.html">read_trail</a></span><span class="op">(</span><span class="va">tmp_rds</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">restored</span><span class="op">)</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Audit Trail: </span><span style="color: #0000BB; font-weight: bold;">"filter_pipeline"</span> <span style="color: #00BBBB;">──────────────────────────────────────────────</span></span></span>
-<span><span class="co">#&gt; Created: 2027-01-01 22:29:12</span></span>
-<span><span class="co">#&gt; Snapshots: 3</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt;   #  Label          Rows  Cols  NAs  Type                          </span></span>
-<span><span class="co">#&gt;   ─  ─────────────  ────  ────  ───  ──────────────────────────────</span></span>
-<span><span class="co">#&gt;   1  raw              20     4    0  tap                           </span></span>
-<span><span class="co">#&gt;   2  complete_only    12     4    0  filter (dropped 8 rows, 40%)  </span></span>
-<span><span class="co">#&gt;   3  high_value        4     4    0  filter (dropped 8 rows, 66.7%)</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; <span style="font-weight: bold;">Changes:</span></span></span>
-<span><span class="co">#&gt;   From           To             Rows  Cols  NAs</span></span>
-<span><span class="co">#&gt;   ─────────────  ─────────────  ────  ────  ───</span></span>
-<span><span class="co">#&gt;   raw            complete_only    -8     =    =</span></span>
-<span><span class="co">#&gt;   complete_only  high_value       -8     =    =</span></span></code></pre></div>
-<p>Use JSON to exchange data with other tools. The JSON file and the
-HTML report use the same numeric precision. Missing numbers are written
-as <code>null</code>. Infinite values and NaN are written as
-<code>"Inf"</code>, <code>"-Inf"</code> and <code>"NaN"</code> so
-<code><a href="../reference/read_trail.html">read_trail()</a></code> can restore them. The jsonlite package is
-required.</p>
-<div class="sourceCode" id="cb17"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">tmp_json</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempfile</a></span><span class="op">(</span>fileext <span class="op">=</span> <span class="st">".json"</span><span class="op">)</span></span>
-<span><span class="fu"><a href="../reference/write_trail.html">write_trail</a></span><span class="op">(</span><span class="va">trail3</span>, <span class="va">tmp_json</span>, format <span class="op">=</span> <span class="st">"json"</span><span class="op">)</span></span>
-<span><span class="va">restored_json</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/read_trail.html">read_trail</a></span><span class="op">(</span><span class="va">tmp_json</span><span class="op">)</span></span></code></pre></div>
-<p>JSON also preserves the counts and labels needed to work with a saved
-tabulation. Use RDS for custom functions that return other R
-classes.</p>
-<div class="sourceCode" id="cb18"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">tab_file</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempfile</a></span><span class="op">(</span>fileext <span class="op">=</span> <span class="st">".json"</span><span class="op">)</span></span>
-<span><span class="fu"><a href="../reference/write_trail.html">write_trail</a></span><span class="op">(</span><span class="va">trail_tab</span>, <span class="va">tab_file</span>, format <span class="op">=</span> <span class="st">"json"</span><span class="op">)</span></span>
-<span><span class="va">saved_tabs</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/read_trail.html">read_trail</a></span><span class="op">(</span><span class="va">tab_file</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/as.data.frame.html" class="external-link">as.data.frame</a></span><span class="op">(</span><span class="va">saved_tabs</span><span class="op">$</span><span class="va">snapshots</span><span class="op">[[</span><span class="fl">1</span><span class="op">]</span><span class="op">]</span><span class="op">$</span><span class="va">custom</span><span class="op">[[</span><span class="st">"tab(status)"</span><span class="op">]</span><span class="op">]</span><span class="op">)</span></span>
-<span><span class="co">#&gt;       Value Freq Percent Cum_Percent</span></span>
-<span><span class="co">#&gt; 1 cancelled    4      20          20</span></span>
-<span><span class="co">#&gt; 2  complete   12      60          80</span></span>
-<span><span class="co">#&gt; 3   pending    4      20         100</span></span></code></pre></div>
-</div>
-<div class="section level3">
-<h3 id="html-visualization">HTML visualization<a class="anchor" aria-label="anchor" href="#html-visualization"></a>
-</h3>
-<p><code><a href="../reference/audit_export.html">audit_export()</a></code> produces a self-contained HTML file — one
-file you can email, embed in documentation, or drop into a compliance
-folder:</p>
-<div class="sourceCode" id="cb19"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="../reference/audit_export.html">audit_export</a></span><span class="op">(</span><span class="va">trail3</span>, <span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempfile</a></span><span class="op">(</span>fileext <span class="op">=</span> <span class="st">".html"</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
-<p>The HTML page renders an interactive pipeline flow diagram with
-light/dark theme toggle. Nodes are clickable and expand to show column
-schema and diagnostics. Edges show the full diff between adjacent
-snapshots. No server or internet connection required.</p>
-</div>
 </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>
     </nav></aside>

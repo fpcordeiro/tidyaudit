@@ -172,6 +172,9 @@ or changed may only be something it did not get to.
 
 ## See also
 
+[`vignette("checks", package = "tidyaudit")`](https://fpcordeiro.github.io/tidyaudit/articles/checks.md)
+lists every check.
+
 Other pipeline audit:
 [`audit_last()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_last.md),
 [`audit_on()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_on.md)
@@ -189,16 +192,16 @@ writeLines(c(
 ), script)
 audit <- audit_pipeline(script, open = FALSE)
 #> 
-#> ── Pipeline audit: "file18952390c4e6.R" ────────────────────────────────────────
+#> ── Pipeline audit: "file1b8e352120ff.R" ────────────────────────────────────────
 #> 4 statements · 4 tables · 4 steps
-#> Ran in 32 ms (audit overhead 26 ms)
+#> Ran in 44 ms (audit overhead 35 ms)
 #> 
 #> Findings: 1 high · 2 medium · 0 info
-#> ✖ file18952390c4e6.R:5 left_join added 1 row through repeated matches on
+#> ✖ file1b8e352120ff.R:5 left_join added 1 row through repeated matches on
 #> `customer` (3 in, 4 out)
-#> ! file18952390c4e6.R:4 filter dropped 1 row because the condition was NA
+#> ! file1b8e352120ff.R:4 filter dropped 1 row because the condition was NA
 #> (amount > 15)
-#> ! file18952390c4e6.R:5 left_join: 2 of 3 rows (66.7%) found no match
+#> ! file1b8e352120ff.R:5 left_join: 2 of 3 rows (66.7%) found no match
 
 # A block of code, with the column that should identify each row
 audit_pipeline({
@@ -208,7 +211,7 @@ audit_pipeline({
 #> 
 #> ── Pipeline audit: "code block" ────────────────────────────────────────────────
 #> 2 statements · 2 tables · 2 steps
-#> Ran in 13 ms (audit overhead 8 ms)
+#> Ran in 16 ms (audit overhead 10 ms)
 #> 
 #> Findings: 1 high · 0 medium · 0 info
 #> ✖ `sku` does not identify the rows of `items`

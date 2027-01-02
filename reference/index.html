@@ -17,7 +17,11 @@
     <div id="navbar" class="collapse navbar-collapse ms-3">
       <ul class="navbar-nav me-auto"><li class="nav-item"><a class="nav-link" href="../articles/tidyaudit.html">Get started</a></li>
 <li class="active nav-item"><a class="nav-link" href="../reference/index.html">Reference</a></li>
-<li class="nav-item"><a class="nav-link" href="../articles/index.html">Articles</a></li>
+<li class="nav-item dropdown">
+  <button class="nav-link dropdown-toggle" type="button" id="dropdown-articles" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Articles</button>
+  <ul class="dropdown-menu" aria-labelledby="dropdown-articles"><li><a class="dropdown-item" href="../articles/checks.html">What the pipeline audit checks</a></li>
+    <li><a class="dropdown-item" href="../articles/diagnostics.html">Guide to the diagnostic functions</a></li>
+  </ul></li>
 <li class="nav-item"><a class="nav-link" href="../news/index.html">Changelog</a></li>
       </ul><ul class="navbar-nav"><li class="nav-item"><form class="form-inline" role="search">
  <input class="form-control" type="search" name="search-input" id="search-input" autocomplete="off" aria-label="Search site" placeholder="Search for" data-search-index="../search.json"></form></li>
@@ -34,46 +38,9 @@
     </div>
 
     <div class="section level2">
-      <h2 id="audit-trail">Audit Trail<a class="anchor" aria-label="anchor" href="#audit-trail"></a></h2>
+      <h2 id="pipeline-audit">Pipeline audit<a class="anchor" aria-label="anchor" href="#pipeline-audit"></a></h2>
 
-      <div class="section-desc"><p>Create and inspect pipeline audit trails</p></div>
-
-      <dl></dl></div><div class="section level2">
-
-
-
-
-      <dl><dt>
-
-          <code><a href="audit_trail.html">audit_trail()</a></code> <code><a href="audit_trail.html">print(<i>&lt;audit_trail&gt;</i>)</a></code> <code><a href="audit_trail.html">print(<i>&lt;audit_snap&gt;</i>)</a></code>
-
-        </dt>
-        <dd>Create an Audit Trail</dd>
-
-        <dt>
-
-          <code><a href="audit_tap.html">audit_tap()</a></code>
-
-        </dt>
-        <dd>Record a Pipeline Snapshot</dd>
-
-        <dt>
-
-          <code><a href="audit_diff.html">audit_diff()</a></code> <code><a href="audit_diff.html">print(<i>&lt;audit_diff&gt;</i>)</a></code>
-
-        </dt>
-        <dd>Compare Two Audit Trail Snapshots</dd>
-
-        <dt>
-
-          <code><a href="audit_report.html">audit_report()</a></code>
-
-        </dt>
-        <dd>Generate an Audit Report</dd>
-      </dl></div><div class="section level2">
-      <h2 id="pipeline-audit">Pipeline Audit<a class="anchor" aria-label="anchor" href="#pipeline-audit"></a></h2>
-
-      <div class="section-desc"><p>Audit scripts without changing them</p></div>
+      <div class="section-desc"><p>Run scripts as they are and report what happened to the data</p></div>
 
       <dl></dl></div><div class="section level2">
 
@@ -100,84 +67,17 @@
 
         </dt>
         <dd>Retrieve the Most Recent Pipeline Audit</dd>
-      </dl></div><div class="section level2">
-      <h2 id="operation-aware-taps">Operation-Aware Taps<a class="anchor" aria-label="anchor" href="#operation-aware-taps"></a></h2>
-
-      <div class="section-desc"><p>Pipeline taps with enriched diagnostics</p></div>
-
-      <dl></dl></div><div class="section level2">
-
-
-
-
-      <dl><dt>
-
-          <code><a href="join_tap.html">left_join_tap()</a></code> <code><a href="join_tap.html">right_join_tap()</a></code> <code><a href="join_tap.html">inner_join_tap()</a></code> <code><a href="join_tap.html">full_join_tap()</a></code> <code><a href="join_tap.html">anti_join_tap()</a></code> <code><a href="join_tap.html">semi_join_tap()</a></code>
-
-        </dt>
-        <dd>Operation-Aware Join Taps</dd>
 
         <dt>
-
-          <code><a href="filter_tap.html">filter_tap()</a></code> <code><a href="filter_tap.html">filter_out_tap()</a></code>
-
-        </dt>
-        <dd>Operation-Aware Filter Taps</dd>
-
-        <dt>
-
-          <code><a href="tab_tap.html">tab_tap()</a></code>
-
-        </dt>
-        <dd>Record a Tabulation Snapshot in a Pipeline</dd>
-      </dl></div><div class="section level2">
-      <h2 id="export-serialization">Export &amp; Serialization<a class="anchor" aria-label="anchor" href="#export-serialization"></a></h2>
-
-      <div class="section-desc"><p>Save, load, and visualize trails</p></div>
-
-      <dl></dl></div><div class="section level2">
-
-
-
-
-      <dl><dt>
 
           <code><a href="audit_export.html">audit_export()</a></code>
 
         </dt>
         <dd>Export an Audit as an HTML File</dd>
-
-        <dt>
-
-          <code><a href="trail_to_list.html">trail_to_list()</a></code>
-
-        </dt>
-        <dd>Convert an Audit Trail to a Plain List</dd>
-
-        <dt>
-
-          <code><a href="trail_to_df.html">trail_to_df()</a></code>
-
-        </dt>
-        <dd>Convert an Audit Trail to a Data Frame</dd>
-
-        <dt>
-
-          <code><a href="write_trail.html">write_trail()</a></code>
-
-        </dt>
-        <dd>Write an Audit Trail to a File</dd>
-
-        <dt>
-
-          <code><a href="read_trail.html">read_trail()</a></code>
-
-        </dt>
-        <dd>Read an Audit Trail from a File</dd>
       </dl></div><div class="section level2">
-      <h2 id="diagnostic-functions">Diagnostic Functions<a class="anchor" aria-label="anchor" href="#diagnostic-functions"></a></h2>
+      <h2 id="joins-keys-and-comparisons">Joins, keys and comparisons<a class="anchor" aria-label="anchor" href="#joins-keys-and-comparisons"></a></h2>
 
-      <div class="section-desc"><p>Analyze joins, keys, and table differences</p></div>
+      <div class="section-desc"><p>Check a join before making it, test keys, and compare two tables</p></div>
 
       <dl></dl></div><div class="section level2">
 
@@ -212,9 +112,9 @@
         </dt>
         <dd>Compare Two Tables</dd>
       </dl></div><div class="section level2">
-      <h2 id="data-quality">Data Quality<a class="anchor" aria-label="anchor" href="#data-quality"></a></h2>
+      <h2 id="filters">Filters<a class="anchor" aria-label="anchor" href="#filters"></a></h2>
 
-      <div class="section-desc"><p>Filter diagnostics, missing values, string cleaning, and tabulation</p></div>
+      <div class="section-desc"><p>Filter rows and see what was dropped</p></div>
 
       <dl></dl></div><div class="section level2">
 
@@ -234,8 +134,17 @@
 
         </dt>
         <dd>Filter Data with Diagnostic Statistics (Drop)</dd>
+      </dl></div><div class="section level2">
+      <h2 id="columns-and-values">Columns and values<a class="anchor" aria-label="anchor" href="#columns-and-values"></a></h2>
 
-        <dt>
+      <div class="section-desc"><p>Missing values, summaries, text and frequency tables</p></div>
+
+      <dl></dl></div><div class="section level2">
+
+
+
+
+      <dl><dt>
 
           <code><a href="diagnose_nas.html">diagnose_nas()</a></code> <code><a href="diagnose_nas.html">print(<i>&lt;diagnose_na&gt;</i>)</a></code>
 
@@ -276,6 +185,92 @@
 
         </dt>
         <dd>Tabulate Variables</dd>
+      </dl></div><div class="section level2">
+      <h2 id="deprecated">Deprecated<a class="anchor" aria-label="anchor" href="#deprecated"></a></h2>
+
+      <div class="section-desc"><p>The audit trail. Use audit_pipeline() instead.</p></div>
+
+      <dl></dl></div><div class="section level2">
+
+
+
+
+      <dl><dt>
+
+          <code><a href="audit_trail.html">audit_trail()</a></code> <code><a href="audit_trail.html">print(<i>&lt;audit_trail&gt;</i>)</a></code> <code><a href="audit_trail.html">print(<i>&lt;audit_snap&gt;</i>)</a></code>
+
+        </dt>
+        <dd>Create an Audit Trail</dd>
+
+        <dt>
+
+          <code><a href="audit_tap.html">audit_tap()</a></code>
+
+        </dt>
+        <dd>Record a Pipeline Snapshot</dd>
+
+        <dt>
+
+          <code><a href="audit_diff.html">audit_diff()</a></code> <code><a href="audit_diff.html">print(<i>&lt;audit_diff&gt;</i>)</a></code>
+
+        </dt>
+        <dd>Compare Two Audit Trail Snapshots</dd>
+
+        <dt>
+
+          <code><a href="audit_report.html">audit_report()</a></code>
+
+        </dt>
+        <dd>Generate an Audit Report</dd>
+
+        <dt>
+
+          <code><a href="join_tap.html">left_join_tap()</a></code> <code><a href="join_tap.html">right_join_tap()</a></code> <code><a href="join_tap.html">inner_join_tap()</a></code> <code><a href="join_tap.html">full_join_tap()</a></code> <code><a href="join_tap.html">anti_join_tap()</a></code> <code><a href="join_tap.html">semi_join_tap()</a></code>
+
+        </dt>
+        <dd>Operation-Aware Join Taps</dd>
+
+        <dt>
+
+          <code><a href="filter_tap.html">filter_tap()</a></code> <code><a href="filter_tap.html">filter_out_tap()</a></code>
+
+        </dt>
+        <dd>Operation-Aware Filter Taps</dd>
+
+        <dt>
+
+          <code><a href="tab_tap.html">tab_tap()</a></code>
+
+        </dt>
+        <dd>Record a Tabulation Snapshot in a Pipeline</dd>
+
+        <dt>
+
+          <code><a href="trail_to_list.html">trail_to_list()</a></code>
+
+        </dt>
+        <dd>Convert an Audit Trail to a Plain List</dd>
+
+        <dt>
+
+          <code><a href="trail_to_df.html">trail_to_df()</a></code>
+
+        </dt>
+        <dd>Convert an Audit Trail to a Data Frame</dd>
+
+        <dt>
+
+          <code><a href="write_trail.html">write_trail()</a></code>
+
+        </dt>
+        <dd>Write an Audit Trail to a File</dd>
+
+        <dt>
+
+          <code><a href="read_trail.html">read_trail()</a></code>
+
+        </dt>
+        <dd>Read an Audit Trail from a File</dd>
       </dl></div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>
     </nav></aside></div>

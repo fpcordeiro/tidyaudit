@@ -1,643 +1,233 @@
-# Audit Trail Walkthrough
+# Get started with tidyaudit
+
+tidyaudit runs your scripts as they are and reports what happened to the
+data along the way. This page follows one small example.
 
 ``` r
 
 library(tidyaudit)
+```
+
+## The example
+
+There are two files. `orders.csv` has six orders:
+
+    order_id,customer_id,status,amount
+    1,C1,paid,120.50
+    2,C2,paid,80
+    3,C2,cancelled,35
+    4,C3,NA,60
+    5,C4,paid,n/a
+    6,C9,paid,45
+
+`customers.csv` says where the customers live:
+
+    customer_id,state,zip
+    C1,MA,02139
+    C2,NY,10001
+    C2,NY,10003
+    C3,CA,94110
+    C4,MA,01002
+
+The script `orders.R` joins them and adds up the revenue of each state:
+
+``` r
+
 library(dplyr)
+
+orders <- read.csv("orders.csv")
+customers <- read.csv("customers.csv")
+
+sales <- orders |>
+  filter(status != "cancelled") |>
+  left_join(customers, by = "customer_id") |>
+  mutate(amount = as.numeric(amount))
+
+by_state <- sales |>
+  group_by(state) |>
+  summarise(revenue = sum(amount))
+
+write.csv(by_state, "revenue.csv", row.names = FALSE)
 ```
 
-## Tracking what happens in your pipeline
+It runs without an error. But one order is lost, one is counted twice,
+and the amount of one has become `NA`.
 
-Every filter, join, and transformation in a data pipeline encodes an
-assumption about the data. How many rows did that filter actually drop?
-Did the join introduce NAs or duplicates? Which records did not match?
-How much revenue was lost at each step?
-
-These questions matter. Even when these answers are clear in the moment,
-they become hard to recall during code review, debugging, or when
-someone inherits your pipeline months later. An audit trail keeps that
-record for you.
-
-tidyaudit captures **metadata-only snapshots** at each step of a pipe —
-row counts, column counts, NA totals, numeric summaries — without
-storing the data itself. The trail is a lightweight, structured record
-of your pipeline’s behavior that you can print, diff, export, and share.
-
-## Your first trail
-
-Create a trail object and insert
-[`audit_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_tap.md)
-calls into your pipeline. Each tap records a snapshot and passes the
-data through unchanged — three taps, three snapshots, one timeline.
+## Audit it
 
 ``` r
 
-# Sample data
-orders <- data.frame(
-  id       = 1:20,
-  customer = rep(c("Alice", "Bob", "Carol", "Dan", "Eve"), 4),
-  amount   = c(150, 200, 50, 300, 75, 120, 400, 90, 250, 60,
-               180, 210, 45, 320, 85, 130, 380, 95, 270, 55),
-  status   = rep(c("complete", "pending", "complete", "cancelled", "complete"), 4)
-)
-
-trail <- audit_trail("order_pipeline")
-#> Warning: Audit trails and the `*_tap()` functions were deprecated in tidyaudit 0.3.0.
-#> ℹ Please use `audit_pipeline()` instead.
-#> This warning is displayed once per session.
-
-result <- orders |>
-  audit_tap(trail, "raw") |>
-  filter(status == "complete") |>
-  audit_tap(trail, "complete_only") |>
-  mutate(tax = amount * 0.1) |>
-  audit_tap(trail, "with_tax")
+audit <- audit_pipeline("orders.R")
+#> 
+#> ── Pipeline audit: "orders.R" ──────────────────────────────────────────────────
+#> 6 statements · 4 tables · 7 steps · 2 files read · 1 written
+#> Ran in 192 ms (audit overhead 99 ms)
+#> 
+#> Findings: 3 high · 4 medium · 4 info
+#> ✖ orders.R:4 `zip` was read as a number and lost its leading zeros
+#> ✖ orders.R:8 left_join added 1 row through repeated matches on `customer_id` (4
+#> in, 5 out)
+#> ✖ orders.R:9 1 value of `amount` became NA when it changed from character to
+#> numeric
+#> ! orders.R:3 `amount` spells out missing values as text in 1 row: "n/a" (1)
+#> ! orders.R:7 filter dropped 1 row because the condition was NA (status !=
+#> "cancelled")
+#> ! orders.R:8 left_join: 1 of 4 rows (25.0%) found no match
+#> ! orders.R:13 `revenue` is NA for 1 of 3 groups
+#> ℹ orders.R:3 read.csv("orders.csv"): column types were guessed
+#> ℹ orders.R:4 read.csv("customers.csv"): column types were guessed
+#> ℹ orders.R:13 Grouping column `state` has a missing-value group
+#> ℹ orders.R:6 1 warning: There was 1 warning in `mutate()`. ℹ In argument:
+#> `amount = as.numeric(amount)`. Caused by warning: ! NAs introduced by c…
 ```
 
-Print the trail to see the full timeline:
+The script runs as usual and writes the same `revenue.csv`. The summary
+then lists what deserves a look, with the file and the line of each
+step. `✖` marks a high finding, `!` a medium one, and `ℹ` is for
+information. A finding is not always a mistake.
+
+Three of the findings explain what went wrong. The filter on line 7
+dropped order 4, because its status is missing. The join on line 8
+doubled order 2, because customer C2 is listed twice. On line 9 the
+amount “n/a” became `NA`, and with it the revenue of a whole state.
+
+## The report
+
+In an interactive session the full report opens in your browser (this
+needs the jsonlite package). It has the evidence for each finding, a
+diagram of the pipeline, every table with its columns, and a list of
+things that could not be checked.
+
+![The diagram of the pipeline, from orders.csv and customers.csv to
+revenue.csv. Each step has its number of rows and a mark for its
+findings.](report.png)
+
+The diagram of the pipeline, from orders.csv and customers.csv to
+revenue.csv. Each step has its number of rows and a mark for its
+findings.
+
+The report is a single HTML file. To keep it, say where it should go:
 
 ``` r
 
-print(trail)
-#> 
-#> ── Audit Trail: "order_pipeline" ───────────────────────────────────────────────
-#> Created: 2027-01-01 22:29:12
-#> Snapshots: 3
-#> 
-#>   #  Label          Rows  Cols  NAs  Type
-#>   ─  ─────────────  ────  ────  ───  ────
-#>   1  raw              20     4    0  tap 
-#>   2  complete_only    12     4    0  tap 
-#>   3  with_tax         12     5    0  tap
-#> 
-#> Changes:
-#>   From           To             Rows  Cols  NAs
-#>   ─────────────  ─────────────  ────  ────  ───
-#>   raw            complete_only    -8     =    =
-#>   complete_only  with_tax          =    +1    =
+audit_pipeline("orders.R", report = "orders-audit.html")
 ```
 
-The timeline shows row counts, column counts, NA totals, and change
-summaries between consecutive steps. Notice how the filter reduced 20
-rows to 12, and the mutate added a column — all captured automatically.
+## Say what identifies a row
 
-## Operation-aware taps
-
-Plain
-[`audit_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_tap.md)
-records what the data looks like at a given point, but it can’t tell you
-*why* it changed. Operation-aware taps solve this — they perform the
-dplyr operation AND record enriched diagnostics in a single step.
-
-### Join taps
-
-Joins are where data quality problems hide. A left join can silently
-introduce NAs, inflate row counts, or produce unexpected many-to-many
-relationships. Replace
-[`dplyr::left_join()`](https://dplyr.tidyverse.org/reference/mutate-joins.html)
-with
-[`left_join_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/join_tap.md)
-to capture match rates, relationship type, and duplicate key information
-automatically:
+The audit does not know that each customer should be listed once. Tell
+it with `keys`, and it checks the column whenever `customers` is
+assigned:
 
 ``` r
 
-customers <- data.frame(
-  customer = c("Alice", "Bob", "Carol", "Dan"),
-  region   = c("East", "West", "East", "North")
-)
-
-trail2 <- audit_trail("join_pipeline")
-
-result2 <- orders |>
-  audit_tap(trail2, "raw") |>
-  left_join_tap(customers, by = "customer",
-                .trail = trail2, .label = "with_region")
-
-print(trail2)
+audit <- audit_pipeline("orders.R", keys = list(customers = "customer_id"), quiet = TRUE)
+print(audit, n = 2)
 #> 
-#> ── Audit Trail: "join_pipeline" ────────────────────────────────────────────────
-#> Created: 2027-01-01 22:29:12
-#> Snapshots: 2
+#> ── Pipeline audit: "orders.R" ──────────────────────────────────────────────────
+#> 6 statements · 4 tables · 7 steps · 2 files read · 1 written
+#> Ran in 126 ms (audit overhead 67 ms)
 #> 
-#>   #  Label        Rows  Cols  NAs  Type                                
-#>   ─  ───────────  ────  ────  ───  ────────────────────────────────────
-#>   1  raw            20     4    0  tap                                 
-#>   2  with_region    20     5    4  left_join (many-to-one, 80% matched)
-#> 
-#> Changes:
-#>   From  To           Rows  Cols  NAs
-#>   ────  ───────────  ────  ────  ───
-#>   raw   with_region     =    +1   +4
+#> Findings: 4 high · 4 medium · 4 info
+#> ✖ orders.R:4 `zip` was read as a number and lost its leading zeros
+#> ✖ orders.R:4 `customer_id` does not identify the rows of `customers`
+#> … and 10 more in the report.
 ```
 
-The `Type` column now shows the join type, relationship, and match rate
-— all without leaving the pipe. All six dplyr join types are supported:
-[`left_join_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/join_tap.md),
-[`right_join_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/join_tap.md),
-[`inner_join_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/join_tap.md),
-[`full_join_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/join_tap.md),
-[`anti_join_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/join_tap.md),
-[`semi_join_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/join_tap.md).
+## Follow the run
 
-### Filter taps
-
-Filters are invisible by default — you remove rows and never know what
-you lost.
-[`filter_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/filter_tap.md)
-keeps matching rows (like
-[`dplyr::filter()`](https://dplyr.tidyverse.org/reference/filter.html))
-while recording exactly how many rows were dropped:
+With `messages = TRUE` there is a line for each join and each filter
+while the script runs, and for any other step with a high or medium
+finding:
 
 ``` r
 
-trail3 <- audit_trail("filter_pipeline")
-
-result3 <- orders |>
-  audit_tap(trail3, "raw") |>
-  filter_tap(status == "complete",
-             .trail = trail3, .label = "complete_only") |>
-  filter_tap(amount > 100,
-             .trail = trail3, .label = "high_value",
-             .stat = amount)
-#> ℹ filter_tap: status == "complete"
-#> Dropped 8 of 20 rows (40.0%)
-#> ℹ filter_tap: amount > 100
-#> Dropped 8 of 12 rows (66.7%)
-#> Stat amount: dropped 555 of 1,135
-
-print(trail3)
-#> 
-#> ── Audit Trail: "filter_pipeline" ──────────────────────────────────────────────
-#> Created: 2027-01-01 22:29:12
-#> Snapshots: 3
-#> 
-#>   #  Label          Rows  Cols  NAs  Type                          
-#>   ─  ─────────────  ────  ────  ───  ──────────────────────────────
-#>   1  raw              20     4    0  tap                           
-#>   2  complete_only    12     4    0  filter (dropped 8 rows, 40%)  
-#>   3  high_value        4     4    0  filter (dropped 8 rows, 66.7%)
-#> 
-#> Changes:
-#>   From           To             Rows  Cols  NAs
-#>   ─────────────  ─────────────  ────  ────  ───
-#>   raw            complete_only    -8     =    =
-#>   complete_only  high_value       -8     =    =
+audit_pipeline("orders.R", messages = TRUE, quiet = TRUE)
+#> ! orders.R:3 orders: `amount` spells out missing values as text in 1 row: "n/a"
+#>   (1)
+#> ✖ orders.R:4 customers: `zip` was read as a number and lost its leading zeros
+#> ! orders.R:7 filter: dropped 2 of 6 rows (33.3%), 1 because the condition was
+#>   NA (missing values in `status`).
+#> ✖ orders.R:8 left_join: 4 rows in, 5 out. 1 row added because `customers`
+#>   repeats 1 key value; 1 row (25.0%) found no match in `customers`.
+#> ✖ orders.R:9 sales: 1 value of `amount` became NA when it changed from
+#>   character to numeric
+#> ! orders.R:13 by_state: `revenue` is NA for 1 of 3 groups
 ```
 
-The `.stat` argument tracks the amount associated with the rows removed
-at each step. The expression is evaluated once on the input to that
-step, once per group for grouped data or `.by`. A scalar contributes the
-same amount to every row in its group. Missing contributions are omitted
-from the sum.
+## Start from inside the script
 
-[`filter_out_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/filter_tap.md)
-works the same way but drops matching rows (the inverse).
-
-## Comparing snapshots
-
-[`audit_diff()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_diff.md)
-gives you a detailed before/after comparison between any two snapshots
-in the trail — not just adjacent ones:
+Instead of calling
+[`audit_pipeline()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_pipeline.md),
+you can put one line at the top of a script:
 
 ``` r
 
-audit_diff(trail3, "raw", "high_value")
-#> 
-#> ── Audit Diff: "raw" → "high_value" ──
-#> 
-#>   Metric  Before  After  Delta
-#>   ──────  ──────  ─────  ─────
-#>   Rows        20      4    -16
-#>   Cols         4      4      =
-#>   NAs          0      0      =
-#> 
-#> ℹ No columns added or removed
-#> 
-#> Numeric shifts (common columns):
-#>     Column  Mean before  Mean after   Shift
-#>     ──────  ───────────  ──────────  ──────
-#>     id            10.50         8.5      -2
-#>     amount       173.25       145.0  -28.25
+tidyaudit::audit_on()
 ```
 
-This shows row/column/NA deltas, columns added or removed, and numeric
-distribution shifts across the common columns.
+Then run the script the way you always do, with
+[`source()`](https://rdrr.io/r/base/source.html), `Rscript` or the
+Source button of your editor. The audit ends with the script. With
+`Rscript`, write `audit_on(report = "orders-audit.html")` to get a
+report.
 
-## Full audit report
+At the console,
+[`audit_on()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_on.md)
+reports as you go, and
+[`audit_off()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_on.md)
+ends the audit.
 
-[`audit_report()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_report.md)
-prints the complete trail summary plus all consecutive diffs in one call
-— the full story of what your pipeline did:
+To audit only a part of a script, wrap it in `audit_pipeline({ ... })`.
+
+## Compare with an earlier run
+
+Save an audit, and you can compare the next run with it:
 
 ``` r
 
-audit_report(trail3)
-#> ── Audit Report: "filter_pipeline" ─────────────────────────────────────────────
-#> Created: 2027-01-01 22:29:12
-#> Total snapshots: 3
-#> 
-#> ── Audit Trail: "filter_pipeline" ──────────────────────────────────────────────
-#> Created: 2027-01-01 22:29:12
-#> Snapshots: 3
-#> 
-#>   #  Label          Rows  Cols  NAs  Type                          
-#>   ─  ─────────────  ────  ────  ───  ──────────────────────────────
-#>   1  raw              20     4    0  tap                           
-#>   2  complete_only    12     4    0  filter (dropped 8 rows, 40%)  
-#>   3  high_value        4     4    0  filter (dropped 8 rows, 66.7%)
-#> 
-#> Changes:
-#>   From           To             Rows  Cols  NAs
-#>   ─────────────  ─────────────  ────  ────  ───
-#>   raw            complete_only    -8     =    =
-#>   complete_only  high_value       -8     =    =
-#> 
-#> ── Detailed Diffs ──────────────────────────────────────────────────────────────
-#> 
-#> ── Audit Diff: "raw" → "complete_only" ──
-#> 
-#>   Metric  Before  After  Delta
-#>   ──────  ──────  ─────  ─────
-#>   Rows        20     12     -8
-#>   Cols         4      4      =
-#>   NAs          0      0      =
-#> 
-#> ℹ No columns added or removed
-#> 
-#> Numeric shifts (common columns):
-#>     Column  Mean before  Mean after   Shift
-#>     ──────  ───────────  ──────────  ──────
-#>     id            10.50       10.50       0
-#>     amount       173.25       94.58  -78.67
-#> 
-#> ── Audit Diff: "complete_only" → "high_value" ──
-#> 
-#>   Metric  Before  After  Delta
-#>   ──────  ──────  ─────  ─────
-#>   Rows        12      4     -8
-#>   Cols         4      4      =
-#>   NAs          0      0      =
-#> 
-#> ℹ No columns added or removed
-#> 
-#> Numeric shifts (common columns):
-#>     Column  Mean before  Mean after   Shift
-#>     ──────  ───────────  ──────────  ──────
-#>     id            10.50         8.5      -2
-#>     amount        94.58       145.0  +50.42
-#> 
-#> ── Final Snapshot Profile ──────────────────────────────────────────────────────
-#> 
-#> high_value (4 rows x 4 cols)
-#> Column types: 2 character, 1 integer, 1 numeric
-#> ✔ No missing values
-#> 
-#> Numeric summary:
-#>     Column  Min   Mean  Median  Max
-#>     ──────  ───  ─────  ──────  ───
-#>     id        1    8.5     8.5   16
-#>     amount  120  145.0   140.0  180
-#> 
-#> ────────────────────────────────────────────────────────────────────────────────
+saveRDS(audit, "last-run.rds")
 ```
 
-## Domain-specific diagnostics
+Say a new `orders.csv` arrives a month later:
 
-The built-in metrics cover structure and shape (rows, columns, NAs,
-numeric summaries). But your domain has its own questions: how many
-valid records remain? What’s the total revenue at this stage? Is a
-business rule still satisfied?
-
-Pass a named list of functions via `.fns` to compute anything
-domain-specific at any tap. Each function receives the data and its
-return value is stored in the snapshot:
+    order_id,customer_id,status,amount
+    7,C1,paid,75
+    8,C2,paid,30
+    9,C4,returned,90
 
 ``` r
 
-trail4 <- audit_trail("custom_example")
-
-result4 <- orders |>
-  audit_tap(trail4, "raw", .fns = list(
-    n_complete   = ~sum(.$status == "complete"),          # scalar
-    amount_stats = ~c(mean = mean(.$amount),              # named vector
-                      max  = max(.$amount))
-  )) |>
-  filter(status == "complete") |>
-  audit_tap(trail4, "complete_only", .fns = list(
-    n_complete   = ~sum(.$status == "complete"),
-    amount_stats = ~c(mean = mean(.$amount),
-                      max  = max(.$amount))
-  ))
+audit <- audit_pipeline("orders.R", baseline = "last-run.rds", quiet = TRUE)
+print(audit, n = 5)
+#> 
+#> ── Pipeline audit: "orders.R" ──────────────────────────────────────────────────
+#> 6 statements · 4 tables · 7 steps · 2 files read · 1 written
+#> Ran in 82 ms (audit overhead 65 ms)
+#> 
+#> Findings: 3 high · 2 medium · 12 info
+#> ✖ orders.R:4 `zip` was read as a number and lost its leading zeros
+#> ✖ orders.R:8 left_join added 1 row through repeated matches on `customer_id` (3
+#> in, 4 out)
+#> ✖ orders.R:3 `orders` changed type: `amount` character to integer
+#> ! orders.R:3 `orders` went from 6 to 3 rows since the earlier run (-50.0%)
+#> ! orders.R:3 `status` has 1 value not seen in the earlier run: "returned"
+#> … and 12 more in the report.
 ```
 
-Custom results appear as inline annotations directly below each snapshot
-row:
+The new file has a status that the script does not expect, so the
+returned order is counted as revenue.
 
-``` r
+## Good to know
 
-print(trail4)
-#> 
-#> ── Audit Trail: "custom_example" ───────────────────────────────────────────────
-#> Created: 2027-01-01 22:29:12
-#> Snapshots: 2
-#> 
-#>   #  Label          Rows  Cols  NAs  Type
-#>   ─  ─────────────  ────  ────  ───  ────
-#>   1  raw              20     4    0  tap 
-#>      ↳ n_complete: 12
-#>      ↳ amount_stats: mean=173.25, max=400
-#>   2  complete_only    12     4    0  tap 
-#>      ↳ n_complete: 12
-#>      ↳ amount_stats: mean=94.58333, max=180
-#> 
-#> Changes:
-#>   From  To             Rows  Cols  NAs
-#>   ────  ─────────────  ────  ────  ───
-#>   raw   complete_only    -8     =    =
-```
-
-The rendering rules are:
-
-- **Scalar** return value: `fn_name: value`
-- **Named vector or named list of scalars**: `fn_name: key=val, key=val`
-  (truncated at 60 characters)
-- **Complex object** (data frame, unnamed vector, nested list):
-  `fn_name: [complex -- see audit_report()]`
-
-To suppress annotations and display only the main table:
-
-``` r
-
-print(trail4, show_custom = FALSE)
-#> 
-#> ── Audit Trail: "custom_example" ───────────────────────────────────────────────
-#> Created: 2027-01-01 22:29:12
-#> Snapshots: 2
-#> 
-#>   #  Label          Rows  Cols  NAs  Type
-#>   ─  ─────────────  ────  ────  ───  ────
-#>   1  raw              20     4    0  tap 
-#>   2  complete_only    12     4    0  tap
-#> 
-#> Changes:
-#>   From  To             Rows  Cols  NAs
-#>   ────  ─────────────  ────  ────  ───
-#>   raw   complete_only    -8     =    =
-```
-
-## Snapshot controls
-
-On wide datasets, computing numeric summaries for every column is
-unnecessary and slows the pipeline down. Three parameters on all tap
-functions let you control what gets captured:
-
-- `.numeric_summary = FALSE` — skip quantile computation entirely
-- `.cols_include` — character vector of column names to include in the
-  snapshot’s schema (mutually exclusive with `.cols_exclude`)
-- `.cols_exclude` — character vector of column names to exclude
-
-Core invariants — `nrow`, `ncol`, and `total_nas` — are always recorded
-regardless of these settings.
-
-``` r
-
-wide_data <- cbind(orders, matrix(rnorm(20 * 50), nrow = 20))
-
-trail_ctrl <- audit_trail("snapshot_controls")
-
-wide_data |>
-  audit_tap(trail_ctrl, "full_snapshot") |>
-  audit_tap(trail_ctrl, "minimal",
-            .numeric_summary = FALSE,
-            .cols_include = c("id", "amount", "status"))
-
-print(trail_ctrl)
-#> 
-#> ── Audit Trail: "snapshot_controls" ────────────────────────────────────────────
-#> Created: 2027-01-01 22:29:13
-#> Snapshots: 2
-#> 
-#>   #  Label          Rows  Cols  NAs  Type
-#>   ─  ─────────────  ────  ────  ───  ────
-#>   1  full_snapshot    20    54    0  tap 
-#>   2  minimal          20    54    0  tap
-#> 
-#> Changes:
-#>   From           To       Rows  Cols  NAs
-#>   ─────────────  ───────  ────  ────  ───
-#>   full_snapshot  minimal     =     =    =
-```
-
-The “minimal” snapshot still knows the data has 54 columns and 20 rows,
-but its schema only describes the three columns you asked for and
-contains no numeric summaries.
-
-## Tabulation in pipelines
-
-[`tab()`](https://fpcordeiro.github.io/tidyaudit/reference/tab.md)
-produces one-way frequency tables or two-way crosstabulations:
-
-``` r
-
-tab(orders, status)
-#> 
-#> ── Tabulation: status ──────────────────────────────────────────────────────────
-#> 20 observations
-#> 
-#>   Value      Freq  Percent    Cum.
-#>   ─────────  ────  ───────  ──────
-#>   cancelled     4    20.0%   20.0%
-#>   complete     12    60.0%   80.0%
-#>   pending       4    20.0%  100.0%
-#>   ─────────  ────  ───────  ──────
-#>   Total        20   100.0%
-tab(orders, status, customer)
-#> 
-#> ── Crosstabulation: status × customer ──────────────────────────────────────────
-#> 20 observations | Cell contents: count
-#> 
-#>   status     Alice  Bob  Carol  Dan  Eve  Total
-#>   ─────────  ─────  ───  ─────  ───  ───  ─────
-#>   cancelled      0    0      0    4    0      4
-#>   complete       4    0      4    0    4     12
-#>   pending        0    4      0    0    0      4
-#>   ─────────  ─────  ───  ─────  ───  ───  ─────
-#>   Total          4    4      4    4    4     20
-```
-
-[`tab_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/tab_tap.md)
-embeds a tabulation inside a pipeline as a custom diagnostic annotation.
-It runs
-[`tab()`](https://fpcordeiro.github.io/tidyaudit/reference/tab.md) on
-the data, stores the result in the snapshot, and returns the data
-unchanged — useful for tracking how categorical distributions shift
-across pipeline steps:
-
-``` r
-
-trail_tab <- audit_trail("tab_pipeline")
-
-result_tab <- orders |>
-  tab_tap(status, .trail = trail_tab, .label = "status_dist") |>
-  filter(status == "complete") |>
-  tab_tap(customer, .trail = trail_tab, .label = "customer_dist",
-          .sort = "freq_desc")
-
-print(trail_tab)
-#> 
-#> ── Audit Trail: "tab_pipeline" ─────────────────────────────────────────────────
-#> Created: 2027-01-01 22:29:13
-#> Snapshots: 2
-#> 
-#>   #  Label          Rows  Cols  NAs  Type
-#>   ─  ─────────────  ────  ────  ───  ────
-#>   1  status_dist      20     4    0  tap 
-#>      ↳ tab(status): [complex — see audit_report()]
-#>   2  customer_dist    12     4    0  tap 
-#>      ↳ tab(customer): [complex — see audit_report()]
-#> 
-#> Changes:
-#>   From         To             Rows  Cols  NAs
-#>   ───────────  ─────────────  ────  ────  ───
-#>   status_dist  customer_dist    -8     =    =
-```
-
-Use `audit_report(trail_tab)` to print the stored tables. Click a step
-in the HTML report to inspect its tabulation and the upstream pipeline.
-
-## Standalone mode
-
-Join and filter taps support standalone use with `.trail = NULL`.
-
-- **No diagnostic args**: behaves like the plain dplyr function
-- **With `.stat` or `.warn_threshold`**: runs diagnostics and prints
-  results without recording to a trail
-
-This makes it easy to add quick diagnostics to any pipeline without
-setting up a full trail:
-
-``` r
-
-# Plain filter -- no diagnostics
-orders |> filter_tap(amount > 100) |> nrow()
-#> [1] 12
-
-# Diagnostics without a trail
-orders |> filter_tap(amount > 100, .stat = amount) |> invisible()
-#> filter_keep(.data, amount > 100)
-#> Dropped 8 of 20 rows (40.00%).
-#> Dropped 555 of 3,465 for amount (16.02%).
-```
-
-## Exporting and sharing trails
-
-Trails live in-memory as environment-based S3 objects. To share them
-with colleagues, CI systems, or documentation, convert them to portable
-formats.
-
-### Converting to R objects
-
-``` r
-
-# As a plain R list (suitable for jsonlite::toJSON())
-trail_list <- trail_to_list(trail3)
-str(trail_list, max.level = 2)
-#> List of 4
-#>  $ name       : chr "filter_pipeline"
-#>  $ created_at : chr "2027-01-01T22:29:12Z"
-#>  $ n_snapshots: int 3
-#>  $ snapshots  :List of 3
-#>   ..$ raw          :List of 15
-#>   ..$ complete_only:List of 15
-#>   ..$ high_value   :List of 15
-
-# As a data.frame (one row per snapshot)
-trail_df <- trail_to_df(trail3)
-print(trail_df)
-#>   index         label   type           timestamp nrow ncol total_nas
-#> 1     1           raw    tap 2027-01-01 22:29:12   20    4         0
-#> 2     2 complete_only filter 2027-01-01 22:29:12   12    4         0
-#> 3     3    high_value filter 2027-01-01 22:29:12    4    4         0
-#>    all_columns       schema numeric_summary      changes  diagnostics custom
-#> 1 id, cust.... c("id", ....    c("id", ....                                 
-#> 2 id, cust.... c("id", ....    c("id", .... -8, 0, 0.... keep, st....       
-#> 3 id, cust.... c("id", ....    c("id", .... -8, 0, 0.... keep, am....       
-#>       pipeline controls
-#> 1       orders         
-#> 2 orders, ....         
-#> 3 orders, ....
-```
-
-### Saving and loading trails
-
-RDS format preserves all R types and round-trips perfectly:
-
-``` r
-
-tmp_rds <- tempfile(fileext = ".rds")
-write_trail(trail3, tmp_rds)
-restored <- read_trail(tmp_rds)
-print(restored)
-#> 
-#> ── Audit Trail: "filter_pipeline" ──────────────────────────────────────────────
-#> Created: 2027-01-01 22:29:12
-#> Snapshots: 3
-#> 
-#>   #  Label          Rows  Cols  NAs  Type                          
-#>   ─  ─────────────  ────  ────  ───  ──────────────────────────────
-#>   1  raw              20     4    0  tap                           
-#>   2  complete_only    12     4    0  filter (dropped 8 rows, 40%)  
-#>   3  high_value        4     4    0  filter (dropped 8 rows, 66.7%)
-#> 
-#> Changes:
-#>   From           To             Rows  Cols  NAs
-#>   ─────────────  ─────────────  ────  ────  ───
-#>   raw            complete_only    -8     =    =
-#>   complete_only  high_value       -8     =    =
-```
-
-Use JSON to exchange data with other tools. The JSON file and the HTML
-report use the same numeric precision. Missing numbers are written as
-`null`. Infinite values and NaN are written as `"Inf"`, `"-Inf"` and
-`"NaN"` so
-[`read_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/read_trail.md)
-can restore them. The jsonlite package is required.
-
-``` r
-
-tmp_json <- tempfile(fileext = ".json")
-write_trail(trail3, tmp_json, format = "json")
-restored_json <- read_trail(tmp_json)
-```
-
-JSON also preserves the counts and labels needed to work with a saved
-tabulation. Use RDS for custom functions that return other R classes.
-
-``` r
-
-tab_file <- tempfile(fileext = ".json")
-write_trail(trail_tab, tab_file, format = "json")
-saved_tabs <- read_trail(tab_file)
-as.data.frame(saved_tabs$snapshots[[1]]$custom[["tab(status)"]])
-#>       Value Freq Percent Cum_Percent
-#> 1 cancelled    4      20          20
-#> 2  complete   12      60          80
-#> 3   pending    4      20         100
-```
-
-### HTML visualization
-
-[`audit_export()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_export.md)
-produces a self-contained HTML file — one file you can email, embed in
-documentation, or drop into a compliance folder:
-
-``` r
-
-audit_export(trail3, tempfile(fileext = ".html"))
-```
-
-The HTML page renders an interactive pipeline flow diagram with
-light/dark theme toggle. Nodes are clickable and expand to show column
-schema and diagnostics. Edges show the full diff between adjacent
-snapshots. No server or internet connection required.
+- The report quotes values from your data. Use `values = FALSE` to leave
+  them out.
+- If a script stops with an error,
+  [`audit_last()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_last.md)
+  returns the audit up to that point.
+- [What the pipeline audit
+  checks](https://fpcordeiro.github.io/tidyaudit/articles/checks.md)
+  lists every check, and what the audit cannot see.
+- The [guide to the diagnostic
+  functions](https://fpcordeiro.github.io/tidyaudit/articles/diagnostics.md)
+  shows how to check joins, keys, filters and columns yourself.

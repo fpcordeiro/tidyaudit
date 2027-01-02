@@ -2,30 +2,27 @@
 
 ## tidyaudit 0.3.0
 
-#### New features
+#### Pipeline audit
 
-- `compare_tables(x, y, file = "comparison.txt")` prints and saves a
-  plain UTF-8 report. Assign the result to save quietly. Use
-  `print(comparison, file = "comparison.txt")` to export an existing
-  result. Both calls accept `append = TRUE` and `show_n = Inf`.
-- [`compare_tables()`](https://fpcordeiro.github.io/tidyaudit/reference/compare_tables.md)
-  accepts `max_pairs` to stop before expanding a large set of matches.
-  It defaults to `Inf`. Comparisons now process one column at a time and
-  build details only for changes retained by `top_n`.
-- Two-way
-  [`tab()`](https://fpcordeiro.github.io/tidyaudit/reference/tab.md)
-  formats cells in batches. It reports the cell count in size warnings
-  and warns about more than 50 columns even with a row cutoff.
-- [`validate_join()`](https://fpcordeiro.github.io/tidyaudit/reference/validate_join.md)
-  accepts `na_matches`. Join taps honor that setting when computing
-  match rates and statistics.
-- Filter diagnostics and taps support `.by` and `.preserve`.
-- [`validate_join()`](https://fpcordeiro.github.io/tidyaudit/reference/validate_join.md),
-  [`validate_primary_keys()`](https://fpcordeiro.github.io/tidyaudit/reference/validate_primary_keys.md),
-  [`compare_tables()`](https://fpcordeiro.github.io/tidyaudit/reference/compare_tables.md)
-  and the join taps count repeated keys from the grouping itself. Tables
-  with many distinct keys are checked several times faster, with the
-  same results.
+tidyaudit can now audit a whole pipeline, without changes to your
+scripts.
+
+- [`audit_pipeline()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_pipeline.md)
+  runs your scripts as usual and records what happens to every data
+  frame. It reports problems such as joins that add rows, rows dropped
+  because of missing values, and values lost when a column changes type.
+  The full report is an HTML file with a diagram of the pipeline.
+- [`audit_on()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_on.md)
+  starts the same audit from inside a script or at the console, and
+  [`audit_off()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_on.md)
+  ends it.
+  [`audit_last()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_last.md)
+  returns the last audit.
+- `baseline` compares a run with an earlier one. `keys` says which
+  columns should identify the rows of a table. `values = FALSE` keeps
+  the values of your data out of the report.
+- [`vignette("checks")`](https://fpcordeiro.github.io/tidyaudit/articles/checks.md)
+  lists every check, and what the audit cannot see.
 
 #### Deprecated
 
@@ -43,52 +40,60 @@
   [`audit_pipeline()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_pipeline.md)
   instead.
   [`audit_export()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_export.md)
-  stays for its reports.
+  stays, and also writes the report of a pipeline audit.
+
+#### Changes to other functions
+
+- [`compare_tables()`](https://fpcordeiro.github.io/tidyaudit/reference/compare_tables.md)
+  can save its report as a text file (`file`, `append`), print more or
+  fewer rows (`show_n`), and stop before a comparison gets too large
+  (`max_pairs`).
+- [`compare_tables()`](https://fpcordeiro.github.io/tidyaudit/reference/compare_tables.md)
+  now also warns when keys are missing, or repeated in only one of the
+  tables. With `on_non_unique = "stop"` it stops instead. It always
+  stops when a key column has different types in the two tables, such as
+  integer and double.
+- [`audit_transform()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_transform.md)
+  stops when the result has another type than the input, as with
+  [`as.numeric()`](https://rdrr.io/r/base/numeric.html) on text.
+- [`validate_join()`](https://fpcordeiro.github.io/tidyaudit/reference/validate_join.md)
+  has an argument `na_matches`, as the joins of dplyr do.
+- [`filter_keep()`](https://fpcordeiro.github.io/tidyaudit/reference/filter_keep.md)
+  and
+  [`filter_drop()`](https://fpcordeiro.github.io/tidyaudit/reference/filter_drop.md)
+  have `.by` and `.preserve`, as
+  [`dplyr::filter()`](https://dplyr.tidyverse.org/reference/filter.html)
+  does.
+- Two-way
+  [`tab()`](https://fpcordeiro.github.io/tidyaudit/reference/tab.md) now
+  warns about more than 50 columns even with a `.cutoff`, which limits
+  only the rows.
+- Checks of keys and joins are many times faster on tables with many
+  different keys.
 
 #### Bug fixes
 
 - Two-way
   [`tab()`](https://fpcordeiro.github.io/tidyaudit/reference/tab.md)
-  results retain counts and weights when either variable is missing,
-  including after a cutoff. Literal categories that collide with
-  generated labels remain distinct in printed and extracted tables.
-  Scientific notation for cell indices no longer causes lost weights.
-- Key and relationship checks cover the entire input regardless of
-  grouping. Keys named `n`, `N` or like a suffixed count column retain
-  their values. Relationship checks accept ordered factors.
+  could leave out rows in which one of the two variables was missing.
 - [`compare_tables()`](https://fpcordeiro.github.io/tidyaudit/reference/compare_tables.md)
-  aligns the right values even with existing `.x` and `.y` column names.
-  It compares timestamps by instant and preserves typed keys in empty
-  results. Reports display missing, factor and date keys correctly and
-  identify storage limits.
-- [`compare_tables()`](https://fpcordeiro.github.io/tidyaudit/reference/compare_tables.md)
+  compared the wrong columns when a table had names that end in `.x` or
+  `.y`. It reported differences between equal times in different time
+  zones, and missed very large differences between integers.
+- Checks of keys and joins gave wrong results for grouped tables, and
+  for keys named `n`.
+- `.stat` in
+  [`filter_keep()`](https://fpcordeiro.github.io/tidyaudit/reference/filter_keep.md)
   and
-  [`audit_transform()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_transform.md)
-  handle integer differences larger than the signed integer range.
-- Filter taps evaluate conditions once and account for grouping and
-  scalar recycling in missing counts. All filter helpers keep the input
-  unchanged when called without conditions.
-- Filter statistics now use contributions from the original input rows.
-  Filter and join diagnostics sum dropped and unmatched values directly,
-  preserving small amounts alongside large totals.
-- [`tab_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/tab_tap.md)
-  retains the upstream pipeline.
-  [`audit_report()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_report.md)
-  and the HTML viewer display the stored tables. JSON restores their
-  counts and labels.
-- JSON and HTML preserve small numeric shifts, missing rates and
-  non-finite diagnostics.
-  [`read_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/read_trail.md)
-  also handles earlier JSON encodings.
-- [`audit_transform()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_transform.md)
-  validates vector types, dimensions and tolerance. Factor diagnostics
-  distinguish missing codes from explicit NA levels.
-- Summaries and snapshots count missing observations by row for
-  structured columns. Empty summaries keep their schema.
-  [`compare_tables()`](https://fpcordeiro.github.io/tidyaudit/reference/compare_tables.md)
-  rejects unsupported dimensions before matching values.
-- Column and string labels such as `deparse.level` no longer interfere
-  with summaries or case-variant grouping.
+  [`filter_drop()`](https://fpcordeiro.github.io/tidyaudit/reference/filter_drop.md)
+  is now computed on the rows as they were before the filter.
+- [`validate_var_relationship()`](https://fpcordeiro.github.io/tidyaudit/reference/validate_var_relationship.md)
+  accepts ordered factors.
+- [`summarize_column()`](https://fpcordeiro.github.io/tidyaudit/reference/summarize_column.md)
+  and
+  [`get_summary_table()`](https://fpcordeiro.github.io/tidyaudit/reference/get_summary_table.md)
+  handle list columns, matrix columns and empty tables.
+- Several fixes to the audit trail and the files it writes.
 
 ## tidyaudit 0.2.1
 

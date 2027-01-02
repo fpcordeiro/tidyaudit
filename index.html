@@ -4,14 +4,14 @@
 <meta charset="UTF-8">
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
-<title>Pipeline Audit Trails and Data Diagnostics for tidyverse Workflows • tidyaudit</title>
+<title>Automatic Audits and Data Diagnostics for tidyverse Pipelines • tidyaudit</title>
 <script src="deps/jquery-3.6.0/jquery-3.6.0.min.js"></script><meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
 <link href="deps/bootstrap-5.3.8/bootstrap.min.css" rel="stylesheet">
 <script src="deps/bootstrap-5.3.8/bootstrap.bundle.min.js"></script><link href="deps/font-awesome-6.5.2/css/all.min.css" rel="stylesheet">
 <link href="deps/font-awesome-6.5.2/css/v4-shims.min.css" rel="stylesheet">
-<script src="deps/headroom-0.11.0/headroom.min.js"></script><script src="deps/headroom-0.11.0/jQuery.headroom.min.js"></script><script src="deps/bootstrap-toc-1.0.1/bootstrap-toc.min.js"></script><script src="deps/clipboard.js-2.0.11/clipboard.min.js"></script><script src="deps/search-1.0.0/autocomplete.jquery.min.js"></script><script src="deps/search-1.0.0/fuse.min.js"></script><script src="deps/search-1.0.0/mark.min.js"></script><!-- pkgdown --><script src="pkgdown.js"></script><meta property="og:title" content="Pipeline Audit Trails and Data Diagnostics for tidyverse Workflows">
-<meta name="description" content="Provides pipeline audit trails and data diagnostics for tidyverse workflows. The audit trail system captures lightweight metadata snapshots at each step of a pipeline, building a structured record without storing the data itself. Operation-aware taps enrich snapshots with join match rates and filter drop statistics. Trails can be serialized to JSON or RDS and exported as self-contained HTML visualizations. Also includes diagnostic functions for interactive data analysis including frequency tables, string quality auditing, and data comparison.">
-<meta property="og:description" content="Provides pipeline audit trails and data diagnostics for tidyverse workflows. The audit trail system captures lightweight metadata snapshots at each step of a pipeline, building a structured record without storing the data itself. Operation-aware taps enrich snapshots with join match rates and filter drop statistics. Trails can be serialized to JSON or RDS and exported as self-contained HTML visualizations. Also includes diagnostic functions for interactive data analysis including frequency tables, string quality auditing, and data comparison.">
+<script src="deps/headroom-0.11.0/headroom.min.js"></script><script src="deps/headroom-0.11.0/jQuery.headroom.min.js"></script><script src="deps/bootstrap-toc-1.0.1/bootstrap-toc.min.js"></script><script src="deps/clipboard.js-2.0.11/clipboard.min.js"></script><script src="deps/search-1.0.0/autocomplete.jquery.min.js"></script><script src="deps/search-1.0.0/fuse.min.js"></script><script src="deps/search-1.0.0/mark.min.js"></script><!-- pkgdown --><script src="pkgdown.js"></script><meta property="og:title" content="Automatic Audits and Data Diagnostics for tidyverse Pipelines">
+<meta name="description" content="Audits data pipelines without changing their code. Scripts run as usual while the package records what happens to every data frame, then reports the steps that deserve a look: joins that add or lose rows, keys that do not match, rows dropped because of missing values, values lost when a column changes type, and changes since an earlier run. The result is a self-contained HTML report. Also includes functions to check joins, keys, filters and missing values by hand, compare tables, clean strings and build frequency tables.">
+<meta property="og:description" content="Audits data pipelines without changing their code. Scripts run as usual while the package records what happens to every data frame, then reports the steps that deserve a look: joins that add or lose rows, keys that do not match, rows dropped because of missing values, values lost when a column changes type, and changes since an earlier run. The result is a self-contained HTML report. Also includes functions to check joins, keys, filters and missing values by hand, compare tables, clean strings and build frequency tables.">
 </head>
 <body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
@@ -32,7 +32,13 @@
       <ul class="navbar-nav me-auto">
 <li class="nav-item"><a class="nav-link" href="articles/tidyaudit.html">Get started</a></li>
 <li class="nav-item"><a class="nav-link" href="reference/index.html">Reference</a></li>
-<li class="nav-item"><a class="nav-link" href="articles/index.html">Articles</a></li>
+<li class="nav-item dropdown">
+  <button class="nav-link dropdown-toggle" type="button" id="dropdown-articles" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Articles</button>
+  <ul class="dropdown-menu" aria-labelledby="dropdown-articles">
+<li><a class="dropdown-item" href="articles/checks.html">What the pipeline audit checks</a></li>
+    <li><a class="dropdown-item" href="articles/diagnostics.html">Guide to the diagnostic functions</a></li>
+  </ul>
+</li>
 <li class="nav-item"><a class="nav-link" href="news/index.html">Changelog</a></li>
       </ul>
 <ul class="navbar-nav">
@@ -52,153 +58,111 @@
 </h1></div>
 <!-- badges: start -->
 
-<div class="section level2">
-<h2 id="pipeline-audit-trails-and-data-diagnostics-for-tidyverse-workflows">Pipeline audit trails and data diagnostics for tidyverse workflows<a class="anchor" aria-label="anchor" href="#pipeline-audit-trails-and-data-diagnostics-for-tidyverse-workflows"></a>
-</h2>
-<p><strong>Audit trails</strong> track what happens at every step of a dplyr pipeline by recording metadata-only snapshots: row counts, column changes, NA totals, numeric shifts, and custom functions. Build a trail by dropping <strong>taps</strong> into your pipe — transparent pass-throughs that record a snapshot and let the data flow on unchanged. Operation-aware taps, such as <code><a href="reference/join_tap.html">left_join_tap()</a></code> and <code><a href="reference/filter_tap.html">filter_tap()</a></code> go further, capturing match rates and drop counts. The result is a structured trail you can print, diff, export as HTML, or serialize to JSON. You can learn more in <code><a href="articles/tidyaudit.html">vignette("tidyaudit")</a></code>.</p>
-<p>tidyaudit also includes a <strong>diagnostic toolkit</strong> for interactive data exploration — join validation, key checks, table comparison, and more — described in <code><a href="articles/diagnostics.html">vignette("diagnostics")</a></code>.</p>
-</div>
-<div class="section level2">
-<h2 id="quick-start">Quick start<a class="anchor" aria-label="anchor" href="#quick-start"></a>
-</h2>
+<p><code>tidyaudit</code> automatically audits data pipelines without any changes to the code. Feed your existing scripts to <code><a href="reference/audit_pipeline.html">audit_pipeline()</a></code> and it follows every data frame from the input files you read to the output files you write. It creates an HTML report that shows each step and points out what deserves a closer look: joins that add or lose rows, keys that do not match, rows dropped because of missing values, values lost when a column changes type. It can also compare a run with an earlier one.</p>
+<p>For interactive sessions at the console, <code><a href="reference/audit_on.html">audit_on()</a></code> audits each line as you run it and prints what it finds. The package also has a diagnostic toolkit for checking joins, keys, filters and missing values yourself.</p>
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://fpcordeiro.github.io/tidyaudit/">tidyaudit</a></span><span class="op">)</span></span>
-<span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://dplyr.tidyverse.org" class="external-link">dplyr</a></span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">123</span><span class="op">)</span></span>
-<span></span>
-<span><span class="va">orders</span>  <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>id <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">100</span>, amount <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/stats/Uniform.html" class="external-link">runif</a></span><span class="op">(</span><span class="fl">100</span>, <span class="fl">10</span>, <span class="fl">500</span><span class="op">)</span>, region_id <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sample.html" class="external-link">sample</a></span><span class="op">(</span><span class="fl">1</span><span class="op">:</span><span class="fl">5</span>, <span class="fl">100</span>, <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="va">regions</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>region_id <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">4</span>, name <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"North"</span>, <span class="st">"South"</span>, <span class="st">"East"</span>, <span class="st">"West"</span><span class="op">)</span><span class="op">)</span></span>
-<span></span>
-<span><span class="va">trail</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/audit_trail.html">audit_trail</a></span><span class="op">(</span><span class="st">"order_pipeline"</span><span class="op">)</span></span>
-<span></span>
-<span><span class="va">result</span> <span class="op">&lt;-</span> <span class="va">orders</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu"><a href="reference/audit_tap.html">audit_tap</a></span><span class="op">(</span><span class="va">trail</span>, <span class="st">"raw"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu"><a href="reference/join_tap.html">left_join_tap</a></span><span class="op">(</span><span class="va">regions</span>, by <span class="op">=</span> <span class="st">"region_id"</span>, .trail <span class="op">=</span> <span class="va">trail</span>, .label <span class="op">=</span> <span class="st">"with_region"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu"><a href="reference/filter_tap.html">filter_tap</a></span><span class="op">(</span><span class="va">amount</span> <span class="op">&gt;</span> <span class="fl">100</span>, .trail <span class="op">=</span> <span class="va">trail</span>, .label <span class="op">=</span> <span class="st">"high_value"</span>, .stat <span class="op">=</span> <span class="va">amount</span><span class="op">)</span></span>
-<span><span class="co">#&gt; i filter_tap: amount &gt; 100</span></span>
-<span><span class="co">#&gt; Dropped 18 of 100 rows (18.0%)</span></span>
-<span><span class="co">#&gt; Stat amount: dropped 1,062.191 of 25,429.39</span></span>
-<span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">trail</span><span class="op">)</span></span>
-<span><span class="co">#&gt; -- Audit Trail: "order_pipeline" -----------------------------------------------</span></span>
-<span><span class="co">#&gt; Created: 2026-02-21 14:36:35</span></span>
-<span><span class="co">#&gt; Snapshots: 3</span></span>
+<span><span class="fu"><a href="reference/audit_pipeline.html">audit_pipeline</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"01_import.R"</span>, <span class="st">"02_enrich.R"</span>, <span class="st">"03_report.R"</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="co">#&gt; 3 scripts · 28 statements · 15 tables · 21 steps · 8 files read · 7 written</span></span>
+<span><span class="co">#&gt; Ran in 563 ms (audit overhead 167 ms)</span></span>
 <span><span class="co">#&gt;</span></span>
-<span><span class="co">#&gt;   #  Label        Rows  Cols  NAs  Type</span></span>
-<span><span class="co">#&gt;   -  -----------  ----  ----  ---  ------------------------------------</span></span>
-<span><span class="co">#&gt;   1  raw           100     3    0  tap</span></span>
-<span><span class="co">#&gt;   2  with_region   100     4   23  left_join (many-to-one, 77% matched)</span></span>
-<span><span class="co">#&gt;   3  high_value     82     4   20  filter (dropped 18 rows, 18%)</span></span>
-<span><span class="co">#&gt;</span></span>
-<span><span class="co">#&gt; Changes:</span></span>
-<span><span class="co">#&gt;   raw -&gt; with_region: = rows, +1 cols, +23 NAs</span></span>
-<span><span class="co">#&gt;   with_region -&gt; high_value: -18 rows, = cols, -3 NAs</span></span>
-<span></span>
-<span><span class="fu"><a href="reference/audit_diff.html">audit_diff</a></span><span class="op">(</span><span class="va">trail</span>, <span class="st">"raw"</span>, <span class="st">"high_value"</span><span class="op">)</span></span>
-<span><span class="co">#&gt; -- Audit Diff: "raw" -&gt; "high_value" --</span></span>
-<span><span class="co">#&gt;</span></span>
-<span><span class="co">#&gt;   Metric  Before  After  Delta</span></span>
-<span><span class="co">#&gt;   ------  ------  -----  -----</span></span>
-<span><span class="co">#&gt;   Rows       100     82    -18</span></span>
-<span><span class="co">#&gt;   Cols         3      4     +1</span></span>
-<span><span class="co">#&gt;   NAs          0     20    +20</span></span>
-<span><span class="co">#&gt;</span></span>
-<span><span class="co">#&gt; Columns added: name</span></span>
-<span><span class="co">#&gt;</span></span>
-<span><span class="co">#&gt; Numeric shifts (common columns):</span></span>
-<span><span class="co">#&gt;     Column     Mean before  Mean after   Shift</span></span>
-<span><span class="co">#&gt;     ---------  -----------  ----------  ------</span></span>
-<span><span class="co">#&gt;     id               50.50       49.66   -0.84</span></span>
-<span><span class="co">#&gt;     amount          254.29      297.16  +42.87</span></span>
-<span><span class="co">#&gt;     region_id         3.08        3.05   -0.03</span></span></code></pre></div>
-<p>Three taps. Three snapshots. A complete record of what the pipeline did to your data — and what it cost.</p>
-<div class="section level3">
-<h3 id="export-as-html">Export as HTML<a class="anchor" aria-label="anchor" href="#export-as-html"></a>
-</h3>
-<p>Share a trail as a self-contained HTML file — one file you can email, attach to a report, or drop into a compliance folder:</p>
+<span><span class="co">#&gt; Findings: 6 high · 16 medium · 12 info</span></span>
+<span><span class="co">#&gt; ✖ 01_import.R:6 `zip` was read as a number and lost its leading zeros</span></span>
+<span><span class="co">#&gt; ✖ 01_import.R:16 55 values of `amount` became NA when it changed from character</span></span>
+<span><span class="co">#&gt; to numeric</span></span>
+<span><span class="co">#&gt; ✖ 02_enrich.R:11 left_join added 108 rows through repeated matches on `state`</span></span>
+<span><span class="co">#&gt; (600 in, 708 out)</span></span>
+<span><span class="co">#&gt; ...</span></span></code></pre></div>
+<p>The full report opens in your browser. Its diagram has every step, and you can select one to see what it did:</p>
+<p><img src="reference/figures/README-report.png" alt="The diagram of a report with one join selected. A panel next to it says that the join added 108 rows and that 106 rows found no match." width="100%"></p>
+<p>The report is one HTML file. To keep it or send it to others, save it with <code>report = "audit.html"</code>. It quotes values from your data, unless you set <code>values = FALSE</code>.</p>
+<p>These three scripts come with the package. To try them:</p>
 <div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="reference/audit_export.html">audit_export</a></span><span class="op">(</span><span class="va">trail</span>, <span class="st">"order_pipeline.html"</span><span class="op">)</span></span></code></pre></div>
-<p>The output is an interactive flow diagram with clickable nodes and edges, light/dark theme toggle, and embedded JSON export. No server or internet required.</p>
-<p>Click a <code><a href="reference/tab_tap.html">tab_tap()</a></code> step to inspect its frequency table or crosstab. Use <code>write_trail(trail, "orders.json", format = "json")</code> to save the same numeric diagnostics and tabulations for use in another tool. Choose RDS when custom results need to retain their exact R classes.</p>
-</div>
-</div>
-<div class="section level2">
-<h2 id="features">Features<a class="anchor" aria-label="anchor" href="#features"></a>
-</h2>
-<div class="section level3">
-<h3 id="audit-trail-system">Audit trail system<a class="anchor" aria-label="anchor" href="#audit-trail-system"></a>
-</h3>
-<p>Build a structured timeline of your pipeline’s behavior. Drop taps into any dplyr pipe and get a traceable, diffable, exportable record of every step.</p>
-<ul>
-<li>
-<code><a href="reference/audit_trail.html">audit_trail()</a></code> / <code><a href="reference/audit_tap.html">audit_tap()</a></code> — create a trail and record snapshots inside pipes</li>
-<li>
-<code><a href="reference/join_tap.html">left_join_tap()</a></code>, <code><a href="reference/filter_tap.html">filter_tap()</a></code>, and friends — <strong>operation-aware taps</strong> that capture match rates, drop counts, stat impact, and relationship types</li>
-<li>
-<code><a href="reference/tab_tap.html">tab_tap()</a></code> — track frequency distributions across pipeline steps</li>
-<li>
-<code><a href="reference/audit_diff.html">audit_diff()</a></code> — before/after comparison of any two snapshots</li>
-<li>
-<code><a href="reference/audit_report.html">audit_report()</a></code> — full pipeline report in one call</li>
-<li>
-<code><a href="reference/audit_export.html">audit_export()</a></code> — self-contained HTML visualization</li>
-<li>
-<code><a href="reference/write_trail.html">write_trail()</a></code> / <code><a href="reference/read_trail.html">read_trail()</a></code> — serialize to RDS or JSON for CI pipelines and dashboards</li>
-<li>Snapshot controls (<code>.numeric_summary</code>, <code>.cols_include</code>, <code>.cols_exclude</code>) — fine-tune what each tap captures</li>
-</ul>
-</div>
-<div class="section level3">
-<h3 id="diagnostic-toolkit">Diagnostic toolkit<a class="anchor" aria-label="anchor" href="#diagnostic-toolkit"></a>
-</h3>
-<p>Standalone functions for interactive data exploration — the questions you ask in the console before, during, and after building a pipeline.</p>
-<ul>
-<li>
-<code><a href="reference/validate_join.html">validate_join()</a></code> — analyze a join before performing it (match rates, duplicates, unmatched keys)</li>
-<li>
-<code><a href="reference/validate_primary_keys.html">validate_primary_keys()</a></code> / <code><a href="reference/validate_var_relationship.html">validate_var_relationship()</a></code> — key and relationship validation</li>
-<li>
-<code><a href="reference/compare_tables.html">compare_tables()</a></code> — column, row, numeric, and categorical comparison between two data frames</li>
-<li>
-<code><a href="reference/filter_keep.html">filter_keep()</a></code> / <code><a href="reference/filter_drop.html">filter_drop()</a></code> — filter with diagnostic output and configurable warning thresholds</li>
-<li>
-<code><a href="reference/diagnose_nas.html">diagnose_nas()</a></code> / <code><a href="reference/summarize_column.html">summarize_column()</a></code> / <code><a href="reference/get_summary_table.html">get_summary_table()</a></code> — data quality diagnostics</li>
-<li>
-<code><a href="reference/diagnose_strings.html">diagnose_strings()</a></code> / <code><a href="reference/audit_transform.html">audit_transform()</a></code> — string quality auditing and type-aware transformation diagnostics</li>
-<li>
-<code><a href="reference/tab.html">tab()</a></code> — frequency tables and crosstabulations with sorting, cutoffs, and weighting</li>
-</ul>
-<p>To display a comparison and save the same report as plain text, supply <code>file</code>. Assign the result to save quietly and inspect it later.</p>
-<div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="reference/compare_tables.html">compare_tables</a></span><span class="op">(</span><span class="va">before</span>, <span class="va">after</span>, key_cols <span class="op">=</span> <span class="st">"id"</span>, file <span class="op">=</span> <span class="st">"comparison.txt"</span><span class="op">)</span></span>
-<span><span class="va">result</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/compare_tables.html">compare_tables</a></span><span class="op">(</span><span class="va">before</span>, <span class="va">after</span>, key_cols <span class="op">=</span> <span class="st">"id"</span>,</span>
-<span>                         file <span class="op">=</span> <span class="st">"comparison-full.txt"</span>, show_n <span class="op">=</span> <span class="cn">Inf</span><span class="op">)</span></span></code></pre></div>
-<p>For large comparisons, <code>top_n = 5</code> keeps five changes per column while preserving the full counts. Set <code>max_pairs = 1e6</code> to stop before duplicate keys expand the comparison beyond one million matched row pairs.</p>
-</div>
-</div>
+<code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/source.html" class="external-link">source</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"examples"</span>, <span class="st">"pipeline"</span>, <span class="st">"run_demo.R"</span>, package <span class="op">=</span> <span class="st">"tidyaudit"</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
 <div class="section level2">
 <h2 id="installation">Installation<a class="anchor" aria-label="anchor" href="#installation"></a>
 </h2>
-<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="co"># Install from CRAN</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/utils/install.packages.html" class="external-link">install.packages</a></span><span class="op">(</span><span class="st">"tidyaudit"</span><span class="op">)</span></span>
+<div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/utils/install.packages.html" class="external-link">install.packages</a></span><span class="op">(</span><span class="st">"tidyaudit"</span><span class="op">)</span></span>
 <span></span>
-<span><span class="co"># Install development version</span></span>
+<span><span class="co"># The development version</span></span>
 <span><span class="fu">pak</span><span class="fu">::</span><span class="fu"><a href="https://pak.r-lib.org/reference/pak.html" class="external-link">pak</a></span><span class="op">(</span><span class="st">"fpcordeiro/tidyaudit"</span><span class="op">)</span></span></code></pre></div>
+<p>The report needs the jsonlite package, and the example scripts need readr.</p>
+</div>
+<div class="section level2">
+<h2 id="audit-from-inside-a-script">Audit from inside a script<a class="anchor" aria-label="anchor" href="#audit-from-inside-a-script"></a>
+</h2>
+<p>Put this line at the top of a script, and run the script as you always do:</p>
+<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu">tidyaudit</span><span class="fu">::</span><span class="fu"><a href="reference/audit_on.html">audit_on</a></span><span class="op">(</span><span class="op">)</span></span></code></pre></div>
+<p>With <code>Rscript</code>, write <code>audit_on(report = "audit.html")</code> to get the report.</p>
+<p><code><a href="reference/audit_on.html">audit_on()</a></code> also works at the console, where it reports as you go:</p>
+<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://dplyr.tidyverse.org" class="external-link">dplyr</a></span><span class="op">)</span></span>
+<span><span class="fu"><a href="reference/audit_on.html">audit_on</a></span><span class="op">(</span><span class="op">)</span></span>
+<span><span class="va">orders</span> <span class="op">&lt;-</span> <span class="fu">readr</span><span class="fu">::</span><span class="fu"><a href="https://readr.tidyverse.org/reference/read_delim.html" class="external-link">read_csv</a></span><span class="op">(</span><span class="st">"data/raw/orders.csv"</span>, show_col_types <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
+<span><span class="co">#&gt; ! orders: `customer_id` has 202 values written more than one way</span></span>
+<span><span class="co">#&gt; ! orders: `amount` spells out missing values as text in 55 rows: "N/A" (55)</span></span>
+<span><span class="co">#&gt; ...</span></span>
+<span><span class="va">paid</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://dplyr.tidyverse.org/reference/filter.html" class="external-link">filter</a></span><span class="op">(</span><span class="va">orders</span>, <span class="va">status</span> <span class="op">==</span> <span class="st">"paid"</span><span class="op">)</span></span>
+<span><span class="co">#&gt; ! filter: dropped 701 of 4,000 rows (17.5%), 192 because the condition was NA</span></span>
+<span><span class="co">#&gt;   (missing values in `status`).</span></span>
+<span><span class="fu"><a href="reference/audit_on.html">audit_off</a></span><span class="op">(</span><span class="op">)</span></span></code></pre></div>
+</div>
+<div class="section level2">
+<h2 id="compare-with-an-earlier-run">Compare with an earlier run<a class="anchor" aria-label="anchor" href="#compare-with-an-earlier-run"></a>
+</h2>
+<p>Save an audit and pass it to the next one:</p>
+<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">scripts</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"01_import.R"</span>, <span class="st">"02_enrich.R"</span>, <span class="st">"03_report.R"</span><span class="op">)</span></span>
+<span><span class="va">audit</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/audit_pipeline.html">audit_pipeline</a></span><span class="op">(</span><span class="va">scripts</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS</a></span><span class="op">(</span><span class="va">audit</span>, <span class="st">"last-run.rds"</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># A month later, with new files</span></span>
+<span><span class="fu"><a href="reference/audit_pipeline.html">audit_pipeline</a></span><span class="op">(</span><span class="va">scripts</span>, baseline <span class="op">=</span> <span class="st">"last-run.rds"</span><span class="op">)</span></span></code></pre></div>
+<p>The report then also shows what changed since the earlier run:</p>
+<pre><code>! 01_import.R:7 `orders_raw` went from 4,000 to 2,900 rows since the earlier
+run (-27.5%)
+! 01_import.R:7 `status` has 1 value not seen in the earlier run: "on hold"</code></pre>
+</div>
+<div class="section level2">
+<h2 id="interactive-diagnostics-toolkit">Interactive diagnostics toolkit<a class="anchor" aria-label="anchor" href="#interactive-diagnostics-toolkit"></a>
+</h2>
+<p><code>tidyaudit</code> offers a suite of functions to assist with diagnostics in interactive sessions at the console:</p>
+<ul>
+<li>
+<code><a href="reference/validate_join.html">validate_join()</a></code>: match rates, repeated keys and unmatched rows, before you join</li>
+<li>
+<code><a href="reference/validate_primary_keys.html">validate_primary_keys()</a></code>: whether some columns identify each row</li>
+<li>
+<code><a href="reference/validate_var_relationship.html">validate_var_relationship()</a></code>: whether two columns are one-to-one, one-to-many or many-to-many</li>
+<li>
+<code><a href="reference/compare_tables.html">compare_tables()</a></code>: what differs between two versions of a table</li>
+<li>
+<code><a href="reference/filter_keep.html">filter_keep()</a></code> and <code><a href="reference/filter_drop.html">filter_drop()</a></code>: filter, and see what was dropped</li>
+<li>
+<code><a href="reference/diagnose_nas.html">diagnose_nas()</a></code>, <code><a href="reference/summarize_column.html">summarize_column()</a></code> and <code><a href="reference/get_summary_table.html">get_summary_table()</a></code>: missing values and summaries of columns</li>
+<li>
+<code><a href="reference/diagnose_strings.html">diagnose_strings()</a></code>: blanks, stray spaces and case variants in text</li>
+<li>
+<code><a href="reference/audit_transform.html">audit_transform()</a></code>: what a function changes in a column</li>
+<li>
+<code><a href="reference/tab.html">tab()</a></code>: frequency tables and crosstabs</li>
+</ul>
+<p><a href="https://github.com/fpcordeiro/dtaudit" class="external-link">dtaudit</a> has similar functions for data.table.</p>
 </div>
 <div class="section level2">
 <h2 id="learn-more">Learn more<a class="anchor" aria-label="anchor" href="#learn-more"></a>
 </h2>
 <ul>
 <li>
-<a href="https://fpcordeiro.github.io/tidyaudit/articles/tidyaudit.html">Audit trail walkthrough</a> — build your first trail, use operation-aware taps, export and share results</li>
+<a href="https://fpcordeiro.github.io/tidyaudit/articles/tidyaudit.html">Get started</a> goes through one small example.</li>
 <li>
-<a href="https://fpcordeiro.github.io/tidyaudit/articles/diagnostics.html">Diagnostic functions guide</a> — validate joins, compare tables, diagnose data quality, and more</li>
+<a href="https://fpcordeiro.github.io/tidyaudit/articles/checks.html">What the pipeline audit checks</a> lists every check, and what the audit cannot see.</li>
+<li>
+<a href="https://fpcordeiro.github.io/tidyaudit/articles/diagnostics.html">Guide to the diagnostic functions</a> shows how to check data by hand.</li>
 </ul>
-</div>
-<div class="section level2">
-<h2 id="relationship-to-dtaudit">Relationship to dtaudit<a class="anchor" aria-label="anchor" href="#relationship-to-dtaudit"></a>
-</h2>
-<p>tidyaudit is the tidyverse-native counterpart to <a href="https://github.com/fpcordeiro/dtaudit" class="external-link">dtaudit</a>, a data.table-based package on CRAN. Same design vocabulary, independent implementations — choose the one that matches your stack.</p>
+<p>The audit trail of earlier versions (<code><a href="reference/audit_trail.html">audit_trail()</a></code> and the <code>*_tap()</code> functions) is deprecated. It still works, but use <code><a href="reference/audit_pipeline.html">audit_pipeline()</a></code> instead.</p>
 </div>
 <div class="section level2">
 <h2 id="license">License<a class="anchor" aria-label="anchor" href="#license"></a>

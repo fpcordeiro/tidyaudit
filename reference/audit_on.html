@@ -23,7 +23,11 @@ line at the console. tidyaudit::audit_off() ends the audit."></head><body>
     <div id="navbar" class="collapse navbar-collapse ms-3">
       <ul class="navbar-nav me-auto"><li class="nav-item"><a class="nav-link" href="../articles/tidyaudit.html">Get started</a></li>
 <li class="active nav-item"><a class="nav-link" href="../reference/index.html">Reference</a></li>
-<li class="nav-item"><a class="nav-link" href="../articles/index.html">Articles</a></li>
+<li class="nav-item dropdown">
+  <button class="nav-link dropdown-toggle" type="button" id="dropdown-articles" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Articles</button>
+  <ul class="dropdown-menu" aria-labelledby="dropdown-articles"><li><a class="dropdown-item" href="../articles/checks.html">What the pipeline audit checks</a></li>
+    <li><a class="dropdown-item" href="../articles/diagnostics.html">Guide to the diagnostic functions</a></li>
+  </ul></li>
 <li class="nav-item"><a class="nav-link" href="../news/index.html">Changelog</a></li>
       </ul><ul class="navbar-nav"><li class="nav-item"><form class="form-inline" role="search">
  <input class="form-control" type="search" name="search-input" id="search-input" autocomplete="off" aria-label="Search site" placeholder="Search for" data-search-index="../search.json"></form></li>
@@ -158,14 +162,14 @@ stays, and does nothing.</p>
 <span class="r-in"><span><span class="op">)</span>, <span class="va">script</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="kw"><a href="https://rdrr.io/r/base/source.html" class="external-link">source</a></span><span class="op">(</span><span class="va">script</span><span class="op">)</span></span></span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> </span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Pipeline audit: </span><span style="color: #0000BB; font-weight: bold;">"file1895247b7567.R"</span> <span style="color: #00BBBB;">────────────────────────────────────────</span></span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Pipeline audit: </span><span style="color: #0000BB; font-weight: bold;">"file1b8ea623aa7.R"</span> <span style="color: #00BBBB;">─────────────────────────────────────────</span></span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> 3 statements · 2 tables · 2 steps</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> Ran in 24 ms (audit overhead 20 ms)</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> Ran in 40 ms (audit overhead 33 ms)</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="font-weight: bold;">Findings:</span> 0 high · 1 medium · 1 info</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">file1895247b7567.R:3 </span>filter dropped 1 row because the condition was NA</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> (amount &gt; 15)</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #0000BB;">ℹ</span> <span style="font-style: italic;">file1895247b7567.R:3 </span>filter dropped 50.0% of rows (amount &gt; 15): 4 to 2</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #BBBB00;">!</span> <span style="font-style: italic;">file1b8ea623aa7.R:3 </span>filter dropped 1 row because the condition was NA (amount</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> &gt; 15)</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #0000BB;">ℹ</span> <span style="font-style: italic;">file1b8ea623aa7.R:3 </span>filter dropped 50.0% of rows (amount &gt; 15): 4 to 2</span>
 <span class="r-in"><span></span></span>
 </code></pre></div>
     </div>

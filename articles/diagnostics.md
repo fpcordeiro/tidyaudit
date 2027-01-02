@@ -1,4 +1,4 @@
-# Diagnostic Functions Guide
+# Guide to the diagnostic functions
 
 ``` r
 
@@ -6,26 +6,17 @@ library(tidyaudit)
 library(dplyr)
 ```
 
-Before you build a pipeline, you need to understand your data. Before
-you trust a join, you need to verify the keys. Before you filter, you
-want to know what you’ll lose. tidyaudit’s diagnostic functions help
-with the detective work that comes before, during, and after every
-analysis.
-
-These functions are designed for **interactive use** — the questions you
-ask in the console while exploring a dataset or debugging a
-transformation. They complement the [audit trail
-system](https://fpcordeiro.github.io/tidyaudit/articles/tidyaudit.md),
-which instruments production pipelines.
+These functions are for the console, when you explore a data set or look
+for the cause of a problem. Each one answers a question about one table,
+one column or one join. To check a whole script at once, use the
+[pipeline
+audit](https://fpcordeiro.github.io/tidyaudit/articles/tidyaudit.md).
 
 ## Before you join
 
-You’re about to left-join orders to customers. Will every order match?
-Will the join create duplicates? How many rows will end up with NAs?
-
 [`validate_join()`](https://fpcordeiro.github.io/tidyaudit/reference/validate_join.md)
-analyzes a potential join **without performing it**, reporting match
-rates, relationship type, duplicate keys, and unmatched rows:
+shows what a join would do, without running it. It reports match rates,
+the type of relationship, repeated keys and unmatched rows:
 
 ``` r
 
@@ -65,9 +56,7 @@ validate_join(orders, customers, by = "id")
 
 By default, two missing keys match, as they do in dplyr. Set
 `na_matches = "never"` when a missing value in any key column should
-prevent a match. The join taps use the same setting for the join, match
-rates and matched statistics. Key checks and join diagnostics consider
-the whole table, even when the input is grouped.
+prevent a match. The whole table is checked, even when it is grouped.
 
 ### Different key names
 
@@ -103,10 +92,10 @@ validate_join(products, sales, by = c("prod_id" = "item_id"))
 #> Duplicates: products=no sales=yes
 ```
 
-### Tracking the impact on a metric
+### Totals with and without a match
 
-Want to know the revenue at risk from unmatched keys? Use `stat` (same
-column name in both tables) or `stat_x`/`stat_y` (different column
+To see how much revenue belongs to unmatched keys, use `stat` (same
+column name in both tables) or `stat_x` and `stat_y` (different column
 names):
 
 ``` r
@@ -151,12 +140,10 @@ validate_join(x, y, by = "id", stat_x = "revenue", stat_y = "cost")
 #> Duplicates: x=no y=no
 ```
 
-## Are your keys unique?
-
-You assume `id` uniquely identifies every row. Does it?
+## Check your keys
 
 [`validate_primary_keys()`](https://fpcordeiro.github.io/tidyaudit/reference/validate_primary_keys.md)
-tests whether a set of columns forms a valid primary key:
+tests whether one or more columns identify every row:
 
 ``` r
 
@@ -201,11 +188,11 @@ validate_primary_keys(df, c("id", "group"))
 #> ✔ YES - Keys uniquely identify all rows.
 ```
 
-### Beyond uniqueness: what’s the relationship?
+### How two columns relate
 
 [`validate_var_relationship()`](https://fpcordeiro.github.io/tidyaudit/reference/validate_var_relationship.md)
-determines the functional relationship between two columns — one-to-one,
-one-to-many, many-to-one, or many-to-many:
+says whether two columns are one-to-one, one-to-many, many-to-one or
+many-to-many:
 
 ``` r
 
@@ -231,14 +218,13 @@ validate_var_relationship(df2, "dept", "manager")
 #> Relationship: ONE-TO-ONE
 ```
 
-## What changed between versions?
+## Compare two versions of a table
 
-You have yesterday’s extract and today’s extract. Or the data before
-your transformation and after. What’s different?
-
+Use
 [`compare_tables()`](https://fpcordeiro.github.io/tidyaudit/reference/compare_tables.md)
-checks columns, row counts, key overlap and changes in values. Pass a
-path to `file` to save a plain UTF-8 copy of the report displayed in the
+on yesterday’s extract and today’s, or on a table before and after a
+change. It compares columns, row counts, keys and values. Pass a path to
+`file` to save a plain UTF-8 copy of the report displayed in the
 console.
 
 ``` r
@@ -293,9 +279,8 @@ compare_tables(before, after, key_cols = "id", file = report)
 #> No categorical discrepancies found.
 ```
 
-Assigning the result writes the file quietly. The default replaces the
-file. Use `append = TRUE` to add a report to the end of an existing
-file.
+When you assign the result, the file is written and nothing is printed.
+An existing file is replaced, unless you use `append = TRUE`.
 
 ``` r
 
@@ -303,9 +288,8 @@ comparison <- compare_tables(before, after, key_cols = "id",
                              file = report, append = TRUE, show_n = Inf)
 ```
 
-The result remembers the display limit. Printing it again leaves the
-original file untouched. You can override the limit or export the same
-comparison to another path without rerunning the comparison.
+Printing the result again does not change the file. You can print it
+with another limit, or save it to another file:
 
 ``` r
 
@@ -356,37 +340,30 @@ print(comparison, show_n = 1L)
 print(comparison, file = tempfile(fileext = ".txt"))
 ```
 
-`show_n` controls the number of rows printed in each section. `Inf`
-shows everything retained by
-[`compare_tables()`](https://fpcordeiro.github.io/tidyaudit/reference/compare_tables.md).
-Its `top_n` argument limits the number of discrepancies stored per
-column and unmatched keys per side. Missing keys appear as `<NA>`. Use
-`as.data.frame(comparison)` for the stored discrepancies with typed key
-columns, even when there are zero rows. Keys that share a name with a
-result field receive a numeric suffix.
+`show_n` limits the rows printed in each section, and `top_n` limits the
+differences that are kept. All differences are counted either way.
+`as.data.frame(comparison)` returns the differences as a table.
 
-To control the size of a comparison, set `max_pairs`. For example, a key
-that occurs 300 times in each table produces 90,000 matched row pairs.
-Setting `max_pairs = 50000` stops that comparison before expanding the
-matches or writing a report. The default is unlimited. A small `top_n`
-still lets you count all changes while keeping just a few details.
+Repeated keys can make a comparison very large: a key that occurs 300
+times in each table gives 90,000 pairs of rows. With `max_pairs`,
+[`compare_tables()`](https://fpcordeiro.github.io/tidyaudit/reference/compare_tables.md)
+stops before that happens.
 
-## Filter with visibility
+## See what a filter drops
 
 [`dplyr::filter()`](https://dplyr.tidyverse.org/reference/filter.html)
-silently removes rows. You apply the condition, the rows vanish, and you
-move on.
+does not say how many rows it drops.
 [`filter_keep()`](https://fpcordeiro.github.io/tidyaudit/reference/filter_keep.md)
 and
 [`filter_drop()`](https://fpcordeiro.github.io/tidyaudit/reference/filter_drop.md)
-do the same filtering but tell you exactly what was removed — and
-optionally warn you when too much is gone.
+do, and they can warn you when it is too many.
 
 ### filter_keep
 
-Keeps rows where the condition is `TRUE` (same as
-[`dplyr::filter()`](https://dplyr.tidyverse.org/reference/filter.html)),
-with diagnostic output:
+[`filter_keep()`](https://fpcordeiro.github.io/tidyaudit/reference/filter_keep.md)
+keeps the rows where the condition is `TRUE`, as
+[`dplyr::filter()`](https://dplyr.tidyverse.org/reference/filter.html)
+does. With `.stat` you also see how much of a total was dropped:
 
 ``` r
 
@@ -402,10 +379,8 @@ result <- filter_keep(sales, amount > 100, .stat = amount)
 #> Dropped 220 of 7,670 for amount (2.87%).
 ```
 
-Each row contributes the value of `.stat` on the original input. For
-example, the cumulative costs below are 10, 30 and 85. Removing the
-first row drops 10 out of a total of 125. The remaining rows keep their
-original contributions.
+`.stat` is computed before the filter. The cumulative costs below are
+10, 30 and 85, so the filter drops 10 of 125:
 
 ``` r
 
@@ -421,7 +396,9 @@ filter_keep(costs, cost > 10, .stat = cumsum(cost))
 
 ### filter_drop
 
-Drops rows where the condition is `TRUE` (the inverse):
+[`filter_drop()`](https://fpcordeiro.github.io/tidyaudit/reference/filter_drop.md)
+drops the rows where the condition is `TRUE`. Rows where it is `NA`
+stay.
 
 ``` r
 
@@ -431,12 +408,8 @@ result2 <- filter_drop(sales, status == "suspect", .stat = amount)
 #> Dropped 220 of 7,670 for amount (2.87%).
 ```
 
-Use `.by` for a single grouped filter or `.preserve = TRUE` to retain
-empty groups on an already grouped input. The filter taps accept the
-same controls. With no conditions, all four functions keep every row.
-This differs from calling
-[`dplyr::filter_out()`](https://dplyr.tidyverse.org/reference/filter.html)
-without conditions, which removes every row.
+In both functions, `.by` and `.preserve` work as in
+[`dplyr::filter()`](https://dplyr.tidyverse.org/reference/filter.html):
 
 ``` r
 
@@ -452,8 +425,7 @@ filter_keep(sales, amount > mean(amount), .by = status)
 
 ### Warning thresholds
 
-Set `.warn_threshold` to get a warning when too many rows are dropped —
-a safety net for production pipelines:
+Set `.warn_threshold` to get a warning when too many rows are dropped:
 
 ``` r
 
@@ -468,9 +440,7 @@ filter_keep(sales, amount > 1000, .stat = amount, .warn_threshold = 0.5)
 #> 3  9   2000  valid
 ```
 
-## Diagnose data quality
-
-You just received a dataset. Where are the gaps?
+## Look at the columns
 
 ### Missing values
 
@@ -501,8 +471,8 @@ diagnose_nas(messy)
 ### Column summaries
 
 [`summarize_column()`](https://fpcordeiro.github.io/tidyaudit/reference/summarize_column.md)
-gives type-appropriate statistics for a single vector — quantiles for
-numeric, value counts for character, balance for logical:
+summarizes one vector. Numbers get a mean and quantiles, text gets its
+most frequent value:
 
 ``` r
 
@@ -547,20 +517,15 @@ get_summary_table(messy)
 #> 4        C
 ```
 
-For a matrix, array or nested data frame column, one missing component
-makes that row missing. A list column counts `NULL` and scalar `NA` or
-`NaN` elements as missing. Structured columns report their type, number
-of distinct nonmissing observations, missing count and share.
-Scalar-only metrics are left unavailable. An empty column has a missing
-share of zero.
+List and matrix columns get their type, the number of distinct values
+and the missing count.
 
 ## Frequency tables
 
-Base R’s [`table()`](https://rdrr.io/r/base/table.html) gives you raw
-counts.
-[`tab()`](https://fpcordeiro.github.io/tidyaudit/reference/tab.md) gives
-you percentages, cumulative totals, sorting, cutoffs, weighting, and
-two-way crosstabulations.
+[`tab()`](https://fpcordeiro.github.io/tidyaudit/reference/tab.md)
+counts the values of a column and adds percentages and cumulative
+percentages. It can also sort, group the rare values, use weights and
+cross two columns.
 
 ### One-way tables
 
@@ -650,16 +615,9 @@ tab(mtcars, cyl, gear, .display = "row_pct")
 #>   Total     15     12      5     32
 ```
 
-With `.na = "include"`, a row still contributes to the table if either
-variable is missing. Use `.na = "only"` to inspect just those rows. A
-two-way cutoff ranks the nonmissing row categories using all retained
-observations and keeps the missing row separate. If a literal category
-such as `"Total"` collides with a generated label, the result’s
-`label_map` identifies the original values and the generated labels.
-
-The cutoff limits rows only. A crosstab with more than 50 column
-categories still warns and reports the number of cells it will allocate.
-Group the column categories first if you need a smaller table.
+Missing values get a category of their own. Use `.na = "exclude"` to
+leave those rows out, or `.na = "only"` to see nothing else. In a
+two-way table, `.cutoff` applies to the rows.
 
 ### Weighted tabulation
 
@@ -679,14 +637,13 @@ tab(mtcars, cyl, .wt = mpg)
 #>   Total  642.9   100.0%
 ```
 
-## String quality
+## Problems in text
 
-Duplicates hiding behind case differences, leading spaces, and encoding
-issues are among the most common causes of failed joins and inflated
-group counts.
-
+Names that differ only by case or by a space do not match in a join, and
+they count as separate groups.
 [`diagnose_strings()`](https://fpcordeiro.github.io/tidyaudit/reference/diagnose_strings.md)
-audits a character vector for these problems:
+looks for such problems in a character vector. It needs the stringi
+package.
 
 ``` r
 
@@ -717,32 +674,15 @@ diagnose_strings(firms)
 #>  apple          3 Apple, APPLE, apple
 ```
 
-Case groups use the current stringi locale. Leading and trailing spaces
-remain significant when comparing nonblank strings.
-
-## Audit your transformations
-
-You’re about to apply [`trimws()`](https://rdrr.io/r/base/trimws.html)
-to a column, or [`round()`](https://rdrr.io/r/base/Round.html) to a
-price vector. How many values will actually change? What will they look
-like afterward?
+## See what a function changes
 
 [`audit_transform()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_transform.md)
-shows exactly what a transformation does. It automatically detects the
-vector type and computes type-appropriate diagnostics:
+applies a function to a vector and shows how many values it changes,
+with a few examples. For numbers, dates, factors and logical values it
+also shows a summary before and after.
 
-- **Numeric**: mean/min/max shift, proportion changed
-- **Date/POSIXct**: range change, proportion shifted
-- **Factor**: level remapping (gained/lost levels)
-- **Logical**: TRUE/FALSE/NA balance shift
-- **Character**: string-level before/after comparison
-
-The output vector must have the same length and a compatible type.
-Integer and double vectors may be compared with each other, as may
-factors and character vectors. An explicit NA factor level is distinct
-from a missing code. Numeric tolerances must be finite and nonnegative.
-If all changes are transitions to or from missing values, the mean
-absolute change is unavailable.
+The result must have the same length and the same type. A change between
+integer and double, or between factor and text, is fine.
 
 ### Character vectors
 

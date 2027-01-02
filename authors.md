@@ -9,12 +9,12 @@
 Source:
 [`DESCRIPTION`](https://github.com/fpcordeiro/tidyaudit/blob/main/DESCRIPTION)
 
-Cordeiro F (2027). *tidyaudit: Pipeline Audit Trails and Data
-Diagnostics for 'tidyverse' Workflows*. R package version 0.3.0,
+Cordeiro F (2027). *tidyaudit: Automatic Audits and Data Diagnostics for
+'tidyverse' Pipelines*. R package version 0.3.0,
 <https://fpcordeiro.github.io/tidyaudit/>.
 
     @Manual{,
-      title = {tidyaudit: Pipeline Audit Trails and Data Diagnostics for 'tidyverse' Workflows},
+      title = {tidyaudit: Automatic Audits and Data Diagnostics for 'tidyverse' Pipelines},
       author = {Fernando Cordeiro},
       year = {2027},
       note = {R package version 0.3.0},

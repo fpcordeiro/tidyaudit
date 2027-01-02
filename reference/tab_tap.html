@@ -21,7 +21,11 @@ Works like audit_tap(), and the snapshot also keeps the result of tab()."></head
     <div id="navbar" class="collapse navbar-collapse ms-3">
       <ul class="navbar-nav me-auto"><li class="nav-item"><a class="nav-link" href="../articles/tidyaudit.html">Get started</a></li>
 <li class="active nav-item"><a class="nav-link" href="../reference/index.html">Reference</a></li>
-<li class="nav-item"><a class="nav-link" href="../articles/index.html">Articles</a></li>
+<li class="nav-item dropdown">
+  <button class="nav-link dropdown-toggle" type="button" id="dropdown-articles" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Articles</button>
+  <ul class="dropdown-menu" aria-labelledby="dropdown-articles"><li><a class="dropdown-item" href="../articles/checks.html">What the pipeline audit checks</a></li>
+    <li><a class="dropdown-item" href="../articles/diagnostics.html">Guide to the diagnostic functions</a></li>
+  </ul></li>
 <li class="nav-item"><a class="nav-link" href="../news/index.html">Changelog</a></li>
       </ul><ul class="navbar-nav"><li class="nav-item"><form class="form-inline" role="search">
  <input class="form-control" type="search" name="search-input" id="search-input" autocomplete="off" aria-label="Search site" placeholder="Search for" data-search-index="../search.json"></form></li>
@@ -116,12 +120,12 @@ described.</p></dd>
 <span class="r-in"><span>  <span class="fu">tab_tap</span><span class="op">(</span><span class="va">cyl</span>, .trail <span class="op">=</span> <span class="va">trail</span>, .label <span class="op">=</span> <span class="st">"filtered"</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu"><a href="audit_report.html">audit_report</a></span><span class="op">(</span><span class="va">trail</span><span class="op">)</span></span></span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> ── Audit Report: <span style="color: #0000BB;">"example"</span> ─────────────────────────────────────────────────────</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> Created: 2027-01-01 22:29:06</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> Created: 2027-01-02 13:10:39</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> Total snapshots: 2</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Audit Trail: </span><span style="color: #0000BB; font-weight: bold;">"example"</span> <span style="color: #00BBBB;">──────────────────────────────────────────────────────</span></span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> Created: 2027-01-01 22:29:06</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> Created: 2027-01-02 13:10:39</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> Snapshots: 2</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span>   #  Label     Rows  Cols  NAs  Type</span>

@@ -4,12 +4,12 @@
 <meta charset="UTF-8">
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
-<title>Diagnostic Functions Guide • tidyaudit</title>
+<title>Guide to the diagnostic functions • tidyaudit</title>
 <script src="../deps/jquery-3.6.0/jquery-3.6.0.min.js"></script><meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
 <link href="../deps/bootstrap-5.3.8/bootstrap.min.css" rel="stylesheet">
 <script src="../deps/bootstrap-5.3.8/bootstrap.bundle.min.js"></script><link href="../deps/font-awesome-6.5.2/css/all.min.css" rel="stylesheet">
 <link href="../deps/font-awesome-6.5.2/css/v4-shims.min.css" rel="stylesheet">
-<script src="../deps/headroom-0.11.0/headroom.min.js"></script><script src="../deps/headroom-0.11.0/jQuery.headroom.min.js"></script><script src="../deps/bootstrap-toc-1.0.1/bootstrap-toc.min.js"></script><script src="../deps/clipboard.js-2.0.11/clipboard.min.js"></script><script src="../deps/search-1.0.0/autocomplete.jquery.min.js"></script><script src="../deps/search-1.0.0/fuse.min.js"></script><script src="../deps/search-1.0.0/mark.min.js"></script><!-- pkgdown --><script src="../pkgdown.js"></script><meta property="og:title" content="Diagnostic Functions Guide">
+<script src="../deps/headroom-0.11.0/headroom.min.js"></script><script src="../deps/headroom-0.11.0/jQuery.headroom.min.js"></script><script src="../deps/bootstrap-toc-1.0.1/bootstrap-toc.min.js"></script><script src="../deps/clipboard.js-2.0.11/clipboard.min.js"></script><script src="../deps/search-1.0.0/autocomplete.jquery.min.js"></script><script src="../deps/search-1.0.0/fuse.min.js"></script><script src="../deps/search-1.0.0/mark.min.js"></script><!-- pkgdown --><script src="../pkgdown.js"></script><meta property="og:title" content="Guide to the diagnostic functions">
 </head>
 <body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
@@ -30,7 +30,13 @@
       <ul class="navbar-nav me-auto">
 <li class="nav-item"><a class="nav-link" href="../articles/tidyaudit.html">Get started</a></li>
 <li class="nav-item"><a class="nav-link" href="../reference/index.html">Reference</a></li>
-<li class="active nav-item"><a class="nav-link" href="../articles/index.html">Articles</a></li>
+<li class="active nav-item dropdown">
+  <button class="nav-link dropdown-toggle" type="button" id="dropdown-articles" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Articles</button>
+  <ul class="dropdown-menu" aria-labelledby="dropdown-articles">
+<li><a class="dropdown-item" href="../articles/checks.html">What the pipeline audit checks</a></li>
+    <li><a class="dropdown-item" href="../articles/diagnostics.html">Guide to the diagnostic functions</a></li>
+  </ul>
+</li>
 <li class="nav-item"><a class="nav-link" href="../news/index.html">Changelog</a></li>
       </ul>
 <ul class="navbar-nav">
@@ -51,7 +57,7 @@
 <div class="row">
   <main id="main" class="col-md-9"><div class="page-header">
 
-      <h1>Diagnostic Functions Guide</h1>
+      <h1>Guide to the diagnostic functions</h1>
             
       
       <small class="dont-index">Source: <a href="https://github.com/fpcordeiro/tidyaudit/blob/main/vignettes/diagnostics.Rmd" class="external-link"><code>vignettes/diagnostics.Rmd</code></a></small>
@@ -63,24 +69,16 @@
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://fpcordeiro.github.io/tidyaudit/">tidyaudit</a></span><span class="op">)</span></span>
 <span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://dplyr.tidyverse.org" class="external-link">dplyr</a></span><span class="op">)</span></span></code></pre></div>
-<p>Before you build a pipeline, you need to understand your data. Before
-you trust a join, you need to verify the keys. Before you filter, you
-want to know what you’ll lose. tidyaudit’s diagnostic functions help
-with the detective work that comes before, during, and after every
-analysis.</p>
-<p>These functions are designed for <strong>interactive use</strong> —
-the questions you ask in the console while exploring a dataset or
-debugging a transformation. They complement the <a href="tidyaudit.html">audit trail system</a>, which instruments
-production pipelines.</p>
+<p>These functions are for the console, when you explore a data set or
+look for the cause of a problem. Each one answers a question about one
+table, one column or one join. To check a whole script at once, use the
+<a href="tidyaudit.html">pipeline audit</a>.</p>
 <div class="section level2">
 <h2 id="before-you-join">Before you join<a class="anchor" aria-label="anchor" href="#before-you-join"></a>
 </h2>
-<p>You’re about to left-join orders to customers. Will every order
-match? Will the join create duplicates? How many rows will end up with
-NAs?</p>
-<p><code><a href="../reference/validate_join.html">validate_join()</a></code> analyzes a potential join
-<strong>without performing it</strong>, reporting match rates,
-relationship type, duplicate keys, and unmatched rows:</p>
+<p><code><a href="../reference/validate_join.html">validate_join()</a></code> shows what a join would do, without
+running it. It reports match rates, the type of relationship, repeated
+keys and unmatched rows:</p>
 <div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">orders</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span></span>
 <span>  id     <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1L</span>, <span class="fl">2L</span>, <span class="fl">3L</span>, <span class="fl">3L</span>, <span class="fl">4L</span>, <span class="fl">5L</span><span class="op">)</span>,</span>
@@ -116,9 +114,8 @@ relationship type, duplicate keys, and unmatched rows:</p>
 <span><span class="co">#&gt; Duplicates: orders=yes customers=no</span></span></code></pre></div>
 <p>By default, two missing keys match, as they do in dplyr. Set
 <code>na_matches = "never"</code> when a missing value in any key column
-should prevent a match. The join taps use the same setting for the join,
-match rates and matched statistics. Key checks and join diagnostics
-consider the whole table, even when the input is grouped.</p>
+should prevent a match. The whole table is checked, even when it is
+grouped.</p>
 <div class="section level3">
 <h3 id="different-key-names">Different key names<a class="anchor" aria-label="anchor" href="#different-key-names"></a>
 </h3>
@@ -152,11 +149,12 @@ consider the whole table, even when the input is grouped.</p>
 <span><span class="co">#&gt; Duplicates: products=no sales=yes</span></span></code></pre></div>
 </div>
 <div class="section level3">
-<h3 id="tracking-the-impact-on-a-metric">Tracking the impact on a metric<a class="anchor" aria-label="anchor" href="#tracking-the-impact-on-a-metric"></a>
+<h3 id="totals-with-and-without-a-match">Totals with and without a match<a class="anchor" aria-label="anchor" href="#totals-with-and-without-a-match"></a>
 </h3>
-<p>Want to know the revenue at risk from unmatched keys? Use
+<p>To see how much revenue belongs to unmatched keys, use
 <code>stat</code> (same column name in both tables) or
-<code>stat_x</code>/<code>stat_y</code> (different column names):</p>
+<code>stat_x</code> and <code>stat_y</code> (different column
+names):</p>
 <div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">x</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>id <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">4</span>, revenue <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">100</span>, <span class="fl">200</span>, <span class="fl">300</span>, <span class="fl">400</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="va">y</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>id <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">2L</span>, <span class="fl">3L</span>, <span class="fl">5L</span><span class="op">)</span>, cost <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">10</span>, <span class="fl">20</span>, <span class="fl">30</span><span class="op">)</span><span class="op">)</span></span>
@@ -199,12 +197,10 @@ consider the whole table, even when the input is grouped.</p>
 </div>
 </div>
 <div class="section level2">
-<h2 id="are-your-keys-unique">Are your keys unique?<a class="anchor" aria-label="anchor" href="#are-your-keys-unique"></a>
+<h2 id="check-your-keys">Check your keys<a class="anchor" aria-label="anchor" href="#check-your-keys"></a>
 </h2>
-<p>You assume <code>id</code> uniquely identifies every row. Does
-it?</p>
-<p><code><a href="../reference/validate_primary_keys.html">validate_primary_keys()</a></code> tests whether a set of columns
-forms a valid primary key:</p>
+<p><code><a href="../reference/validate_primary_keys.html">validate_primary_keys()</a></code> tests whether one or more
+columns identify every row:</p>
 <div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">df</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span></span>
 <span>  id    <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1L</span>, <span class="fl">2L</span>, <span class="fl">3L</span>, <span class="fl">3L</span>, <span class="fl">4L</span><span class="op">)</span>,</span>
@@ -246,11 +242,10 @@ forms a valid primary key:</p>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; <span style="color: #00BB00;">✔</span> YES - Keys uniquely identify all rows.</span></span></code></pre></div>
 <div class="section level3">
-<h3 id="beyond-uniqueness-whats-the-relationship">Beyond uniqueness: what’s the relationship?<a class="anchor" aria-label="anchor" href="#beyond-uniqueness-whats-the-relationship"></a>
+<h3 id="how-two-columns-relate">How two columns relate<a class="anchor" aria-label="anchor" href="#how-two-columns-relate"></a>
 </h3>
-<p><code><a href="../reference/validate_var_relationship.html">validate_var_relationship()</a></code> determines the functional
-relationship between two columns — one-to-one, one-to-many, many-to-one,
-or many-to-many:</p>
+<p><code><a href="../reference/validate_var_relationship.html">validate_var_relationship()</a></code> says whether two columns are
+one-to-one, one-to-many, many-to-one or many-to-many:</p>
 <div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">df2</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span></span>
 <span>  dept    <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"Sales"</span>, <span class="st">"Sales"</span>, <span class="st">"Engineering"</span>, <span class="st">"Engineering"</span><span class="op">)</span>,</span>
@@ -275,13 +270,12 @@ or many-to-many:</p>
 </div>
 </div>
 <div class="section level2">
-<h2 id="what-changed-between-versions">What changed between versions?<a class="anchor" aria-label="anchor" href="#what-changed-between-versions"></a>
+<h2 id="compare-two-versions-of-a-table">Compare two versions of a table<a class="anchor" aria-label="anchor" href="#compare-two-versions-of-a-table"></a>
 </h2>
-<p>You have yesterday’s extract and today’s extract. Or the data before
-your transformation and after. What’s different?</p>
-<p><code><a href="../reference/compare_tables.html">compare_tables()</a></code> checks columns, row counts, key overlap
-and changes in values. Pass a path to <code>file</code> to save a plain
-UTF-8 copy of the report displayed in the console.</p>
+<p>Use <code><a href="../reference/compare_tables.html">compare_tables()</a></code> on yesterday’s extract and today’s,
+or on a table before and after a change. It compares columns, row
+counts, keys and values. Pass a path to <code>file</code> to save a
+plain UTF-8 copy of the report displayed in the console.</p>
 <div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">before</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>id <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">5</span>, value <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">10.0</span>, <span class="fl">20.0</span>, <span class="fl">30.0</span>, <span class="fl">40.0</span>, <span class="fl">50.0</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="va">after</span>  <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>id <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">5</span>, value <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">10.0</span>, <span class="fl">22.5</span>, <span class="fl">30.0</span>, <span class="fl">40.0</span>, <span class="fl">55.0</span><span class="op">)</span><span class="op">)</span></span>
@@ -331,15 +325,14 @@ UTF-8 copy of the report displayed in the console.</p>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; <span style="font-weight: bold;">6. Categorical discrepancies</span></span></span>
 <span><span class="co">#&gt; No categorical discrepancies found.</span></span></code></pre></div>
-<p>Assigning the result writes the file quietly. The default replaces
-the file. Use <code>append = TRUE</code> to add a report to the end of
-an existing file.</p>
+<p>When you assign the result, the file is written and nothing is
+printed. An existing file is replaced, unless you use
+<code>append = TRUE</code>.</p>
 <div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">comparison</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/compare_tables.html">compare_tables</a></span><span class="op">(</span><span class="va">before</span>, <span class="va">after</span>, key_cols <span class="op">=</span> <span class="st">"id"</span>,</span>
 <span>                             file <span class="op">=</span> <span class="va">report</span>, append <span class="op">=</span> <span class="cn">TRUE</span>, show_n <span class="op">=</span> <span class="cn">Inf</span><span class="op">)</span></span></code></pre></div>
-<p>The result remembers the display limit. Printing it again leaves the
-original file untouched. You can override the limit or export the same
-comparison to another path without rerunning the comparison.</p>
+<p>Printing the result again does not change the file. You can print it
+with another limit, or save it to another file:</p>
 <div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">comparison</span>, show_n <span class="op">=</span> <span class="fl">1L</span><span class="op">)</span></span>
 <span><span class="co">#&gt; </span></span>
@@ -386,34 +379,27 @@ comparison to another path without rerunning the comparison.</p>
 <span><span class="co">#&gt; <span style="font-weight: bold;">6. Categorical discrepancies</span></span></span>
 <span><span class="co">#&gt; No categorical discrepancies found.</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">comparison</span>, file <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempfile</a></span><span class="op">(</span>fileext <span class="op">=</span> <span class="st">".txt"</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
-<p><code>show_n</code> controls the number of rows printed in each
-section. <code>Inf</code> shows everything retained by
-<code><a href="../reference/compare_tables.html">compare_tables()</a></code>. Its <code>top_n</code> argument limits
-the number of discrepancies stored per column and unmatched keys per
-side. Missing keys appear as <code>&lt;NA&gt;</code>. Use
-<code>as.data.frame(comparison)</code> for the stored discrepancies with
-typed key columns, even when there are zero rows. Keys that share a name
-with a result field receive a numeric suffix.</p>
-<p>To control the size of a comparison, set <code>max_pairs</code>. For
-example, a key that occurs 300 times in each table produces 90,000
-matched row pairs. Setting <code>max_pairs = 50000</code> stops that
-comparison before expanding the matches or writing a report. The default
-is unlimited. A small <code>top_n</code> still lets you count all
-changes while keeping just a few details.</p>
+<p><code>show_n</code> limits the rows printed in each section, and
+<code>top_n</code> limits the differences that are kept. All differences
+are counted either way. <code>as.data.frame(comparison)</code> returns
+the differences as a table.</p>
+<p>Repeated keys can make a comparison very large: a key that occurs 300
+times in each table gives 90,000 pairs of rows. With
+<code>max_pairs</code>, <code><a href="../reference/compare_tables.html">compare_tables()</a></code> stops before that
+happens.</p>
 </div>
 <div class="section level2">
-<h2 id="filter-with-visibility">Filter with visibility<a class="anchor" aria-label="anchor" href="#filter-with-visibility"></a>
+<h2 id="see-what-a-filter-drops">See what a filter drops<a class="anchor" aria-label="anchor" href="#see-what-a-filter-drops"></a>
 </h2>
-<p><code><a href="https://dplyr.tidyverse.org/reference/filter.html" class="external-link">dplyr::filter()</a></code> silently removes rows. You apply the
-condition, the rows vanish, and you move on. <code><a href="../reference/filter_keep.html">filter_keep()</a></code>
-and <code><a href="../reference/filter_drop.html">filter_drop()</a></code> do the same filtering but tell you
-exactly what was removed — and optionally warn you when too much is
-gone.</p>
+<p><code><a href="https://dplyr.tidyverse.org/reference/filter.html" class="external-link">dplyr::filter()</a></code> does not say how many rows it drops.
+<code><a href="../reference/filter_keep.html">filter_keep()</a></code> and <code><a href="../reference/filter_drop.html">filter_drop()</a></code> do, and they
+can warn you when it is too many.</p>
 <div class="section level3">
 <h3 id="filter_keep">filter_keep<a class="anchor" aria-label="anchor" href="#filter_keep"></a>
 </h3>
-<p>Keeps rows where the condition is <code>TRUE</code> (same as
-<code><a href="https://dplyr.tidyverse.org/reference/filter.html" class="external-link">dplyr::filter()</a></code>), with diagnostic output:</p>
+<p><code><a href="../reference/filter_keep.html">filter_keep()</a></code> keeps the rows where the condition is
+<code>TRUE</code>, as <code><a href="https://dplyr.tidyverse.org/reference/filter.html" class="external-link">dplyr::filter()</a></code> does. With
+<code>.stat</code> you also see how much of a total was dropped:</p>
 <div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">sales</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span></span>
 <span>  id     <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">10</span>,</span>
@@ -425,10 +411,8 @@ gone.</p>
 <span><span class="co">#&gt; filter_keep(sales, amount &gt; 100)</span></span>
 <span><span class="co">#&gt; Dropped 5 of 10 rows (50.00%).</span></span>
 <span><span class="co">#&gt; Dropped 220 of 7,670 for amount (2.87%).</span></span></code></pre></div>
-<p>Each row contributes the value of <code>.stat</code> on the original
-input. For example, the cumulative costs below are 10, 30 and 85.
-Removing the first row drops 10 out of a total of 125. The remaining
-rows keep their original contributions.</p>
+<p><code>.stat</code> is computed before the filter. The cumulative
+costs below are 10, 30 and 85, so the filter drops 10 of 125:</p>
 <div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">costs</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>cost <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">10</span>, <span class="fl">20</span>, <span class="fl">55</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="fu"><a href="../reference/filter_keep.html">filter_keep</a></span><span class="op">(</span><span class="va">costs</span>, <span class="va">cost</span> <span class="op">&gt;</span> <span class="fl">10</span>, .stat <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/cumsum.html" class="external-link">cumsum</a></span><span class="op">(</span><span class="va">cost</span><span class="op">)</span><span class="op">)</span></span>
@@ -442,19 +426,15 @@ rows keep their original contributions.</p>
 <div class="section level3">
 <h3 id="filter_drop">filter_drop<a class="anchor" aria-label="anchor" href="#filter_drop"></a>
 </h3>
-<p>Drops rows where the condition is <code>TRUE</code> (the
-inverse):</p>
+<p><code><a href="../reference/filter_drop.html">filter_drop()</a></code> drops the rows where the condition is
+<code>TRUE</code>. Rows where it is <code>NA</code> stay.</p>
 <div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">result2</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/filter_drop.html">filter_drop</a></span><span class="op">(</span><span class="va">sales</span>, <span class="va">status</span> <span class="op">==</span> <span class="st">"suspect"</span>, .stat <span class="op">=</span> <span class="va">amount</span><span class="op">)</span></span>
 <span><span class="co">#&gt; filter_drop(sales, status == "suspect")</span></span>
 <span><span class="co">#&gt; Dropped 5 of 10 rows (50.00%).</span></span>
 <span><span class="co">#&gt; Dropped 220 of 7,670 for amount (2.87%).</span></span></code></pre></div>
-<p>Use <code>.by</code> for a single grouped filter or
-<code>.preserve = TRUE</code> to retain empty groups on an already
-grouped input. The filter taps accept the same controls. With no
-conditions, all four functions keep every row. This differs from calling
-<code><a href="https://dplyr.tidyverse.org/reference/filter.html" class="external-link">dplyr::filter_out()</a></code> without conditions, which removes every
-row.</p>
+<p>In both functions, <code>.by</code> and <code>.preserve</code> work
+as in <code><a href="https://dplyr.tidyverse.org/reference/filter.html" class="external-link">dplyr::filter()</a></code>:</p>
 <div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/filter_keep.html">filter_keep</a></span><span class="op">(</span><span class="va">sales</span>, <span class="va">amount</span> <span class="op">&gt;</span> <span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="va">amount</span><span class="op">)</span>, .by <span class="op">=</span> <span class="va">status</span><span class="op">)</span></span>
 <span><span class="co">#&gt; filter_keep(sales, amount &gt; mean(amount))</span></span>
@@ -469,7 +449,7 @@ row.</p>
 <h3 id="warning-thresholds">Warning thresholds<a class="anchor" aria-label="anchor" href="#warning-thresholds"></a>
 </h3>
 <p>Set <code>.warn_threshold</code> to get a warning when too many rows
-are dropped — a safety net for production pipelines:</p>
+are dropped:</p>
 <div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/filter_keep.html">filter_keep</a></span><span class="op">(</span><span class="va">sales</span>, <span class="va">amount</span> <span class="op">&gt;</span> <span class="fl">1000</span>, .stat <span class="op">=</span> <span class="va">amount</span>, .warn_threshold <span class="op">=</span> <span class="fl">0.5</span><span class="op">)</span></span>
 <span><span class="co">#&gt; filter_keep(sales, amount &gt; 1000)</span></span>
@@ -483,9 +463,8 @@ are dropped — a safety net for production pipelines:</p>
 </div>
 </div>
 <div class="section level2">
-<h2 id="diagnose-data-quality">Diagnose data quality<a class="anchor" aria-label="anchor" href="#diagnose-data-quality"></a>
+<h2 id="look-at-the-columns">Look at the columns<a class="anchor" aria-label="anchor" href="#look-at-the-columns"></a>
 </h2>
-<p>You just received a dataset. Where are the gaps?</p>
 <div class="section level3">
 <h3 id="missing-values">Missing values<a class="anchor" aria-label="anchor" href="#missing-values"></a>
 </h3>
@@ -513,9 +492,8 @@ every column:</p>
 <div class="section level3">
 <h3 id="column-summaries">Column summaries<a class="anchor" aria-label="anchor" href="#column-summaries"></a>
 </h3>
-<p><code><a href="../reference/summarize_column.html">summarize_column()</a></code> gives type-appropriate statistics for
-a single vector — quantiles for numeric, value counts for character,
-balance for logical:</p>
+<p><code><a href="../reference/summarize_column.html">summarize_column()</a></code> summarizes one vector. Numbers get a
+mean and quantiles, text gets its most frequent value:</p>
 <div class="sourceCode" id="cb16"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/summarize_column.html">summarize_column</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span>, <span class="fl">2</span>, <span class="fl">3</span>, <span class="cn">NA</span>, <span class="fl">5</span>, <span class="fl">10</span>, <span class="fl">100</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="co">#&gt;                type            n_unique             missing       missing_share </span></span>
@@ -552,20 +530,16 @@ a selection):</p>
 <span><span class="co">#&gt; 2        D</span></span>
 <span><span class="co">#&gt; 3       50</span></span>
 <span><span class="co">#&gt; 4        C</span></span></code></pre></div>
-<p>For a matrix, array or nested data frame column, one missing
-component makes that row missing. A list column counts <code>NULL</code>
-and scalar <code>NA</code> or <code>NaN</code> elements as missing.
-Structured columns report their type, number of distinct nonmissing
-observations, missing count and share. Scalar-only metrics are left
-unavailable. An empty column has a missing share of zero.</p>
+<p>List and matrix columns get their type, the number of distinct values
+and the missing count.</p>
 </div>
 </div>
 <div class="section level2">
 <h2 id="frequency-tables">Frequency tables<a class="anchor" aria-label="anchor" href="#frequency-tables"></a>
 </h2>
-<p>Base R’s <code><a href="https://rdrr.io/r/base/table.html" class="external-link">table()</a></code> gives you raw counts.
-<code><a href="../reference/tab.html">tab()</a></code> gives you percentages, cumulative totals, sorting,
-cutoffs, weighting, and two-way crosstabulations.</p>
+<p><code><a href="../reference/tab.html">tab()</a></code> counts the values of a column and adds percentages
+and cumulative percentages. It can also sort, group the rare values, use
+weights and cross two columns.</p>
 <div class="section level3">
 <h3 id="one-way-tables">One-way tables<a class="anchor" aria-label="anchor" href="#one-way-tables"></a>
 </h3>
@@ -650,16 +624,10 @@ cutoffs, weighting, and two-way crosstabulations.</p>
 <span><span class="co">#&gt;   8      85.7%   0.0%  14.3%     14</span></span>
 <span><span class="co">#&gt;   ─────  ─────  ─────  ─────  ─────</span></span>
 <span><span class="co">#&gt;   Total     15     12      5     32</span></span></code></pre></div>
-<p>With <code>.na = "include"</code>, a row still contributes to the
-table if either variable is missing. Use <code>.na = "only"</code> to
-inspect just those rows. A two-way cutoff ranks the nonmissing row
-categories using all retained observations and keeps the missing row
-separate. If a literal category such as <code>"Total"</code> collides
-with a generated label, the result’s <code>label_map</code> identifies
-the original values and the generated labels.</p>
-<p>The cutoff limits rows only. A crosstab with more than 50 column
-categories still warns and reports the number of cells it will allocate.
-Group the column categories first if you need a smaller table.</p>
+<p>Missing values get a category of their own. Use
+<code>.na = "exclude"</code> to leave those rows out, or
+<code>.na = "only"</code> to see nothing else. In a two-way table,
+<code>.cutoff</code> applies to the rows.</p>
 </div>
 <div class="section level3">
 <h3 id="weighted-tabulation">Weighted tabulation<a class="anchor" aria-label="anchor" href="#weighted-tabulation"></a>
@@ -680,13 +648,12 @@ Group the column categories first if you need a smaller table.</p>
 </div>
 </div>
 <div class="section level2">
-<h2 id="string-quality">String quality<a class="anchor" aria-label="anchor" href="#string-quality"></a>
+<h2 id="problems-in-text">Problems in text<a class="anchor" aria-label="anchor" href="#problems-in-text"></a>
 </h2>
-<p>Duplicates hiding behind case differences, leading spaces, and
-encoding issues are among the most common causes of failed joins and
-inflated group counts.</p>
-<p><code><a href="../reference/diagnose_strings.html">diagnose_strings()</a></code> audits a character vector for these
-problems:</p>
+<p>Names that differ only by case or by a space do not match in a join,
+and they count as separate groups. <code><a href="../reference/diagnose_strings.html">diagnose_strings()</a></code> looks
+for such problems in a character vector. It needs the stringi
+package.</p>
 <div class="sourceCode" id="cb22"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">firms</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"Apple"</span>, <span class="st">"APPLE"</span>, <span class="st">"apple"</span>, <span class="st">"  Microsoft "</span>, <span class="st">"Google"</span>, <span class="cn">NA</span>, <span class="st">""</span><span class="op">)</span></span>
 <span><span class="fu"><a href="../reference/diagnose_strings.html">diagnose_strings</a></span><span class="op">(</span><span class="va">firms</span><span class="op">)</span></span>
@@ -713,38 +680,16 @@ problems:</p>
 <span><span class="co">#&gt; Case variant examples (up to 5 groups):</span></span>
 <span><span class="co">#&gt;  lower n_variants            examples</span></span>
 <span><span class="co">#&gt;  apple          3 Apple, APPLE, apple</span></span></code></pre></div>
-<p>Case groups use the current stringi locale. Leading and trailing
-spaces remain significant when comparing nonblank strings.</p>
 </div>
 <div class="section level2">
-<h2 id="audit-your-transformations">Audit your transformations<a class="anchor" aria-label="anchor" href="#audit-your-transformations"></a>
+<h2 id="see-what-a-function-changes">See what a function changes<a class="anchor" aria-label="anchor" href="#see-what-a-function-changes"></a>
 </h2>
-<p>You’re about to apply <code><a href="https://rdrr.io/r/base/trimws.html" class="external-link">trimws()</a></code> to a column, or
-<code><a href="https://rdrr.io/r/base/Round.html" class="external-link">round()</a></code> to a price vector. How many values will actually
-change? What will they look like afterward?</p>
-<p><code><a href="../reference/audit_transform.html">audit_transform()</a></code> shows exactly what a transformation
-does. It automatically detects the vector type and computes
-type-appropriate diagnostics:</p>
-<ul>
-<li>
-<strong>Numeric</strong>: mean/min/max shift, proportion
-changed</li>
-<li>
-<strong>Date/POSIXct</strong>: range change, proportion shifted</li>
-<li>
-<strong>Factor</strong>: level remapping (gained/lost levels)</li>
-<li>
-<strong>Logical</strong>: TRUE/FALSE/NA balance shift</li>
-<li>
-<strong>Character</strong>: string-level before/after
-comparison</li>
-</ul>
-<p>The output vector must have the same length and a compatible type.
-Integer and double vectors may be compared with each other, as may
-factors and character vectors. An explicit NA factor level is distinct
-from a missing code. Numeric tolerances must be finite and nonnegative.
-If all changes are transitions to or from missing values, the mean
-absolute change is unavailable.</p>
+<p><code><a href="../reference/audit_transform.html">audit_transform()</a></code> applies a function to a vector and
+shows how many values it changes, with a few examples. For numbers,
+dates, factors and logical values it also shows a summary before and
+after.</p>
+<p>The result must have the same length and the same type. A change
+between integer and double, or between factor and text, is fine.</p>
 <div class="section level3">
 <h3 id="character-vectors">Character vectors<a class="anchor" aria-label="anchor" href="#character-vectors"></a>
 </h3>

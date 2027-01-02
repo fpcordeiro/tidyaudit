@@ -1,24 +1,8 @@
 # Package index
 
-## Audit Trail
+## Pipeline audit
 
-Create and inspect pipeline audit trails
-
-- [`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md)
-  [`print(`*`<audit_trail>`*`)`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md)
-  [`print(`*`<audit_snap>`*`)`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md)
-  : Create an Audit Trail
-- [`audit_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_tap.md)
-  : Record a Pipeline Snapshot
-- [`audit_diff()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_diff.md)
-  [`print(`*`<audit_diff>`*`)`](https://fpcordeiro.github.io/tidyaudit/reference/audit_diff.md)
-  : Compare Two Audit Trail Snapshots
-- [`audit_report()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_report.md)
-  : Generate an Audit Report
-
-## Pipeline Audit
-
-Audit scripts without changing them
+Run scripts as they are and report what happened to the data
 
 - [`audit_pipeline()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_pipeline.md)
   [`print(`*`<pipeline_audit>`*`)`](https://fpcordeiro.github.io/tidyaudit/reference/audit_pipeline.md)
@@ -28,42 +12,12 @@ Audit scripts without changing them
   : Audit a Script From the Inside
 - [`audit_last()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_last.md)
   : Retrieve the Most Recent Pipeline Audit
-
-## Operation-Aware Taps
-
-Pipeline taps with enriched diagnostics
-
-- [`left_join_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/join_tap.md)
-  [`right_join_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/join_tap.md)
-  [`inner_join_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/join_tap.md)
-  [`full_join_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/join_tap.md)
-  [`anti_join_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/join_tap.md)
-  [`semi_join_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/join_tap.md)
-  : Operation-Aware Join Taps
-- [`filter_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/filter_tap.md)
-  [`filter_out_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/filter_tap.md)
-  : Operation-Aware Filter Taps
-- [`tab_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/tab_tap.md)
-  : Record a Tabulation Snapshot in a Pipeline
-
-## Export & Serialization
-
-Save, load, and visualize trails
-
 - [`audit_export()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_export.md)
   : Export an Audit as an HTML File
-- [`trail_to_list()`](https://fpcordeiro.github.io/tidyaudit/reference/trail_to_list.md)
-  : Convert an Audit Trail to a Plain List
-- [`trail_to_df()`](https://fpcordeiro.github.io/tidyaudit/reference/trail_to_df.md)
-  : Convert an Audit Trail to a Data Frame
-- [`write_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/write_trail.md)
-  : Write an Audit Trail to a File
-- [`read_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/read_trail.md)
-  : Read an Audit Trail from a File
 
-## Diagnostic Functions
+## Joins, keys and comparisons
 
-Analyze joins, keys, and table differences
+Check a join before making it, test keys, and compare two tables
 
 - [`validate_join()`](https://fpcordeiro.github.io/tidyaudit/reference/validate_join.md)
   [`print(`*`<validate_join>`*`)`](https://fpcordeiro.github.io/tidyaudit/reference/validate_join.md)
@@ -80,14 +34,19 @@ Analyze joins, keys, and table differences
   [`as.data.frame(`*`<compare_tbl>`*`)`](https://fpcordeiro.github.io/tidyaudit/reference/compare_tables.md)
   : Compare Two Tables
 
-## Data Quality
+## Filters
 
-Filter diagnostics, missing values, string cleaning, and tabulation
+Filter rows and see what was dropped
 
 - [`filter_keep()`](https://fpcordeiro.github.io/tidyaudit/reference/filter_keep.md)
   : Filter Data with Diagnostic Statistics (Keep)
 - [`filter_drop()`](https://fpcordeiro.github.io/tidyaudit/reference/filter_drop.md)
   : Filter Data with Diagnostic Statistics (Drop)
+
+## Columns and values
+
+Missing values, summaries, text and frequency tables
+
 - [`diagnose_nas()`](https://fpcordeiro.github.io/tidyaudit/reference/diagnose_nas.md)
   [`print(`*`<diagnose_na>`*`)`](https://fpcordeiro.github.io/tidyaudit/reference/diagnose_nas.md)
   : Diagnose Missing Values
@@ -105,3 +64,39 @@ Filter diagnostics, missing values, string cleaning, and tabulation
   [`print(`*`<tidyaudit_tab>`*`)`](https://fpcordeiro.github.io/tidyaudit/reference/tab.md)
   [`as.data.frame(`*`<tidyaudit_tab>`*`)`](https://fpcordeiro.github.io/tidyaudit/reference/tab.md)
   : Tabulate Variables
+
+## Deprecated
+
+The audit trail. Use audit_pipeline() instead.
+
+- [`audit_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md)
+  [`print(`*`<audit_trail>`*`)`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md)
+  [`print(`*`<audit_snap>`*`)`](https://fpcordeiro.github.io/tidyaudit/reference/audit_trail.md)
+  : Create an Audit Trail
+- [`audit_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_tap.md)
+  : Record a Pipeline Snapshot
+- [`audit_diff()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_diff.md)
+  [`print(`*`<audit_diff>`*`)`](https://fpcordeiro.github.io/tidyaudit/reference/audit_diff.md)
+  : Compare Two Audit Trail Snapshots
+- [`audit_report()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_report.md)
+  : Generate an Audit Report
+- [`left_join_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/join_tap.md)
+  [`right_join_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/join_tap.md)
+  [`inner_join_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/join_tap.md)
+  [`full_join_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/join_tap.md)
+  [`anti_join_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/join_tap.md)
+  [`semi_join_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/join_tap.md)
+  : Operation-Aware Join Taps
+- [`filter_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/filter_tap.md)
+  [`filter_out_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/filter_tap.md)
+  : Operation-Aware Filter Taps
+- [`tab_tap()`](https://fpcordeiro.github.io/tidyaudit/reference/tab_tap.md)
+  : Record a Tabulation Snapshot in a Pipeline
+- [`trail_to_list()`](https://fpcordeiro.github.io/tidyaudit/reference/trail_to_list.md)
+  : Convert an Audit Trail to a Plain List
+- [`trail_to_df()`](https://fpcordeiro.github.io/tidyaudit/reference/trail_to_df.md)
+  : Convert an Audit Trail to a Data Frame
+- [`write_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/write_trail.md)
+  : Write an Audit Trail to a File
+- [`read_trail()`](https://fpcordeiro.github.io/tidyaudit/reference/read_trail.md)
+  : Read an Audit Trail from a File

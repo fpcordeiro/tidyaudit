@@ -105,7 +105,7 @@ An S3 object of class \code{compare_tbl} containing:
 \item{type_mismatches}{Data.frame of columns with different types, or NULL}
 \item{nrow_x}{Number of rows in x}
 \item{nrow_y}{Number of rows in y}
-\item{key_summary}{List summarising the chosen keys and their overlap, or
+\item{key_summary}{List summarizing the chosen keys and their overlap, or
 \code{NULL} if no keys could be determined. Fields: \code{keys}, \code{auto} (logical),
 \code{x_unique}, \code{y_unique}, \code{matches}, \code{only_x}, \code{only_y}, \code{is_pk_x},
 \code{is_pk_y} (logical: do \code{keys} uniquely identify rows in each table),

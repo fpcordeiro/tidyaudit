@@ -271,7 +271,7 @@
 #'   \item{type_mismatches}{Data.frame of columns with different types, or NULL}
 #'   \item{nrow_x}{Number of rows in x}
 #'   \item{nrow_y}{Number of rows in y}
-#'   \item{key_summary}{List summarising the chosen keys and their overlap, or
+#'   \item{key_summary}{List summarizing the chosen keys and their overlap, or
 #'     `NULL` if no keys could be determined. Fields: `keys`, `auto` (logical),
 #'     `x_unique`, `y_unique`, `matches`, `only_x`, `only_y`, `is_pk_x`,
 #'     `is_pk_y` (logical: do `keys` uniquely identify rows in each table),

@@ -25,7 +25,7 @@
 #'   \item{case_variant_examples}{Data.frame with examples of case variants}
 #' }
 #'
-#' @examples
+#' @examplesIf requireNamespace("stringi", quietly = TRUE)
 #' firms <- c("Apple", "APPLE", "apple", "  Microsoft ", "Google", NA, "")
 #' diagnose_strings(firms)
 #'

@@ -41,9 +41,10 @@ Case comparisons use \code{\link[stringi:stri_trans_tolower]{stringi::stri_trans
 current locale. Whitespace is retained when comparing nonblank strings.
 }
 \examples{
+\dontshow{if (requireNamespace("stringi", quietly = TRUE)) withAutoprint(\{ # examplesIf}
 firms <- c("Apple", "APPLE", "apple", "  Microsoft ", "Google", NA, "")
 diagnose_strings(firms)
-
+\dontshow{\}) # examplesIf}
 }
 \seealso{
 Other data quality:

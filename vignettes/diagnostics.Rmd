@@ -273,7 +273,7 @@ Names that differ only by case or by a space do not match in a join, and they
 count as separate groups. `diagnose_strings()` looks for such problems in a
 character vector. It needs the stringi package.
 
-```{r diagnose-strings}
+```{r diagnose-strings, eval = if (requireNamespace("stringi", quietly = TRUE)) TRUE else 1}
 firms <- c("Apple", "APPLE", "apple", "  Microsoft ", "Google", NA, "")
 diagnose_strings(firms)
 ```

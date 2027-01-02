@@ -39,7 +39,7 @@ mtcars |> audit_tap(trail, "raw")
 str(trail_to_list(trail), max.level = 2)
 #> List of 4
 #>  $ name       : chr "example"
-#>  $ created_at : chr "2027-01-02T13:10:40Z"
+#>  $ created_at : chr "2027-01-02T16:41:49Z"
 #>  $ n_snapshots: int 1
 #>  $ snapshots  :List of 1
 #>   ..$ raw:List of 15

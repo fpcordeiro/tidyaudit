@@ -45,7 +45,7 @@ write_trail(trail, file)
 read_trail(file)
 #> 
 #> ── Audit Trail: "example" ──────────────────────────────────────────────────────
-#> Created: 2027-01-02 13:10:39
+#> Created: 2027-01-02 16:41:48
 #> Snapshots: 1
 #> 
 #>   #  Label  Rows  Cols  NAs  Type

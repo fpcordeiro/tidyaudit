@@ -5,8 +5,7 @@ browser, also without an internet connection.
 [`audit_pipeline()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_pipeline.md)
 and
 [`audit_on()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_on.md)
-write it themselves when they are given a `report`. Needs the jsonlite
-package.
+write it themselves when they are given a `report`.
 
 Exporting an audit trail is deprecated since tidyaudit 0.3.0. It still
 writes the snapshots as a diagram.

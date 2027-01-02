@@ -10,8 +10,8 @@
 <script src="deps/bootstrap-5.3.8/bootstrap.bundle.min.js"></script><link href="deps/font-awesome-6.5.2/css/all.min.css" rel="stylesheet">
 <link href="deps/font-awesome-6.5.2/css/v4-shims.min.css" rel="stylesheet">
 <script src="deps/headroom-0.11.0/headroom.min.js"></script><script src="deps/headroom-0.11.0/jQuery.headroom.min.js"></script><script src="deps/bootstrap-toc-1.0.1/bootstrap-toc.min.js"></script><script src="deps/clipboard.js-2.0.11/clipboard.min.js"></script><script src="deps/search-1.0.0/autocomplete.jquery.min.js"></script><script src="deps/search-1.0.0/fuse.min.js"></script><script src="deps/search-1.0.0/mark.min.js"></script><!-- pkgdown --><script src="pkgdown.js"></script><meta property="og:title" content="Automatic Audits and Data Diagnostics for tidyverse Pipelines">
-<meta name="description" content="Audits data pipelines without changing their code. Scripts run as usual while the package records what happens to every data frame, then reports the steps that deserve a look: joins that add or lose rows, keys that do not match, rows dropped because of missing values, values lost when a column changes type, and changes since an earlier run. The result is a self-contained HTML report. Also includes functions to check joins, keys, filters and missing values by hand, compare tables, clean strings and build frequency tables.">
-<meta property="og:description" content="Audits data pipelines without changing their code. Scripts run as usual while the package records what happens to every data frame, then reports the steps that deserve a look: joins that add or lose rows, keys that do not match, rows dropped because of missing values, values lost when a column changes type, and changes since an earlier run. The result is a self-contained HTML report. Also includes functions to check joins, keys, filters and missing values by hand, compare tables, clean strings and build frequency tables.">
+<meta name="description" content="Audits data pipelines without changing their code. Scripts run as usual while the package records what happens to every data frame, then reports the steps that deserve a look: joins that add or lose rows, keys that do not match, rows dropped because of missing values, values lost when a column changes type, and changes since an earlier run. The result is a self-contained HTML report. Also includes functions to check joins, keys, filters and missing values by hand, compare tables, check text and build frequency tables.">
+<meta property="og:description" content="Audits data pipelines without changing their code. Scripts run as usual while the package records what happens to every data frame, then reports the steps that deserve a look: joins that add or lose rows, keys that do not match, rows dropped because of missing values, values lost when a column changes type, and changes since an earlier run. The result is a self-contained HTML report. Also includes functions to check joins, keys, filters and missing values by hand, compare tables, check text and build frequency tables.">
 </head>
 <body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
@@ -87,7 +87,7 @@
 <span></span>
 <span><span class="co"># The development version</span></span>
 <span><span class="fu">pak</span><span class="fu">::</span><span class="fu"><a href="https://pak.r-lib.org/reference/pak.html" class="external-link">pak</a></span><span class="op">(</span><span class="st">"fpcordeiro/tidyaudit"</span><span class="op">)</span></span></code></pre></div>
-<p>The report needs the jsonlite package, and the example scripts need readr.</p>
+<p>The example scripts need the readr package.</p>
 </div>
 <div class="section level2">
 <h2 id="audit-from-inside-a-script">Audit from inside a script<a class="anchor" aria-label="anchor" href="#audit-from-inside-a-script"></a>

@@ -49,9 +49,10 @@ as.data.frame(x, row.names = NULL, optional = FALSE, ...)
 
   Character vector of column names to use as keys for matching rows. If
   `NULL` (default), automatically detects character, factor, and integer
-  vectors as keys. Matrix columns cannot be keys. Supply `character(0)`
-  to compare by row index. Existing grouping is ignored for the
-  comparison.
+  vectors as keys. Matrix columns cannot be keys. A key must have the
+  same type in both tables, except that integer and double keys are
+  matched by value. Supply `character(0)` to compare by row index.
+  Existing grouping is ignored for the comparison.
 
 - tol:
 
@@ -168,7 +169,7 @@ An S3 object of class `compare_tbl` containing:
 
 - key_summary:
 
-  List summarising the chosen keys and their overlap, or `NULL` if no
+  List summarizing the chosen keys and their overlap, or `NULL` if no
   keys could be determined. Fields: `keys`, `auto` (logical),
   `x_unique`, `y_unique`, `matches`, `only_x`, `only_y`, `is_pk_x`,
   `is_pk_y` (logical: do `keys` uniquely identify rows in each table),

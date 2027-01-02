@@ -95,6 +95,8 @@ validating data processing pipelines.</p>
 <dd><p>Character vector of column names to use as keys for matching
 rows. If <code>NULL</code> (default), automatically detects character, factor, and
 integer vectors as keys. Matrix columns cannot be keys.
+A key must have the same type in both tables, except that integer and
+double keys are matched by value.
 Supply <code>character(0)</code> to compare by row index.
 Existing grouping is ignored for the comparison.</p></dd>
 
@@ -198,7 +200,7 @@ smaller row count. The limit applies only when comparing values.</p></dd>
 <dd><p>Number of rows in y</p></dd>
 
 <dt>key_summary</dt>
-<dd><p>List summarising the chosen keys and their overlap, or
+<dd><p>List summarizing the chosen keys and their overlap, or
 <code>NULL</code> if no keys could be determined. Fields: <code>keys</code>, <code>auto</code> (logical),
 <code>x_unique</code>, <code>y_unique</code>, <code>matches</code>, <code>only_x</code>, <code>only_y</code>, <code>is_pk_x</code>,
 <code>is_pk_y</code> (logical: do <code>keys</code> uniquely identify rows in each table),

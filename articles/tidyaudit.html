@@ -117,7 +117,7 @@ twice, and the amount of one has become <code>NA</code>.</p>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Pipeline audit: </span><span style="color: #0000BB; font-weight: bold;">"orders.R"</span> <span style="color: #00BBBB;">──────────────────────────────────────────────────</span></span></span>
 <span><span class="co">#&gt; 6 statements · 4 tables · 7 steps · 2 files read · 1 written</span></span>
-<span><span class="co">#&gt; Ran in 192 ms (audit overhead 99 ms)</span></span>
+<span><span class="co">#&gt; Ran in 124 ms (audit overhead 64 ms)</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; <span style="font-weight: bold;">Findings:</span> 3 high · 4 medium · 4 info</span></span>
 <span><span class="co">#&gt; <span style="color: #BB0000;">✖</span> <span style="font-style: italic;">orders.R:4 </span>`zip` was read as a number and lost its leading zeros</span></span>
@@ -149,10 +149,10 @@ state.</p>
 <div class="section level2">
 <h2 id="the-report">The report<a class="anchor" aria-label="anchor" href="#the-report"></a>
 </h2>
-<p>In an interactive session the full report opens in your browser (this
-needs the jsonlite package). It has the evidence for each finding, a
-diagram of the pipeline, every table with its columns, and a list of
-things that could not be checked.</p>
+<p>In an interactive session the full report opens in your browser. It
+has the evidence for each finding, a diagram of the pipeline, every
+table with its columns, and a list of things that could not be
+checked.</p>
 <div class="float">
 <img src="report.png" style="width:98.0%" alt="The diagram of the pipeline, from orders.csv and customers.csv to revenue.csv. Each step has its number of rows and a mark for its findings."><div class="figcaption">The diagram of the pipeline, from orders.csv and
 customers.csv to revenue.csv. Each step has its number of rows and a
@@ -175,7 +175,7 @@ Tell it with <code>keys</code>, and it checks the column whenever
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Pipeline audit: </span><span style="color: #0000BB; font-weight: bold;">"orders.R"</span> <span style="color: #00BBBB;">──────────────────────────────────────────────────</span></span></span>
 <span><span class="co">#&gt; 6 statements · 4 tables · 7 steps · 2 files read · 1 written</span></span>
-<span><span class="co">#&gt; Ran in 126 ms (audit overhead 67 ms)</span></span>
+<span><span class="co">#&gt; Ran in 80 ms (audit overhead 44 ms)</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; <span style="font-weight: bold;">Findings:</span> 4 high · 4 medium · 4 info</span></span>
 <span><span class="co">#&gt; <span style="color: #BB0000;">✖</span> <span style="font-style: italic;">orders.R:4 </span>`zip` was read as a number and lost its leading zeros</span></span>
@@ -234,7 +234,7 @@ editor. The audit ends with the script. With <code>Rscript</code>, write
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">──</span> <span style="font-weight: bold;">Pipeline audit: </span><span style="color: #0000BB; font-weight: bold;">"orders.R"</span> <span style="color: #00BBBB;">──────────────────────────────────────────────────</span></span></span>
 <span><span class="co">#&gt; 6 statements · 4 tables · 7 steps · 2 files read · 1 written</span></span>
-<span><span class="co">#&gt; Ran in 82 ms (audit overhead 65 ms)</span></span>
+<span><span class="co">#&gt; Ran in 51 ms (audit overhead 41 ms)</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; <span style="font-weight: bold;">Findings:</span> 3 high · 2 medium · 12 info</span></span>
 <span><span class="co">#&gt; <span style="color: #BB0000;">✖</span> <span style="font-style: italic;">orders.R:4 </span>`zip` was read as a number and lost its leading zeros</span></span>

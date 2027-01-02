@@ -51,6 +51,7 @@
 <code>baseline</code> compares a run with an earlier one. <code>keys</code> says which columns should identify the rows of a table. <code>values = FALSE</code> keeps the values of your data out of the report.</li>
 <li>
 <code><a href="../articles/checks.html">vignette("checks")</a></code> lists every check, and what the audit cannot see.</li>
+<li>jsonlite, which writes the report, is now installed along with tidyaudit.</li>
 </ul></div>
 <div class="section level4">
 <h4 id="deprecated-0-3-0">Deprecated<a class="anchor" aria-label="anchor" href="#deprecated-0-3-0"></a></h4>
@@ -61,7 +62,7 @@
 <ul><li>
 <code><a href="../reference/compare_tables.html">compare_tables()</a></code> can save its report as a text file (<code>file</code>, <code>append</code>), print more or fewer rows (<code>show_n</code>), and stop before a comparison gets too large (<code>max_pairs</code>).</li>
 <li>
-<code><a href="../reference/compare_tables.html">compare_tables()</a></code> now also warns when keys are missing, or repeated in only one of the tables. With <code>on_non_unique = "stop"</code> it stops instead. It always stops when a key column has different types in the two tables, such as integer and double.</li>
+<code><a href="../reference/compare_tables.html">compare_tables()</a></code> now also warns when keys are missing, or repeated in only one of the tables. With <code>on_non_unique = "stop"</code> it stops instead. It always stops when a key column has different types in the two tables, such as text and numbers.</li>
 <li>
 <code><a href="../reference/audit_transform.html">audit_transform()</a></code> stops when the result has another type than the input, as with <code><a href="https://rdrr.io/r/base/numeric.html" class="external-link">as.numeric()</a></code> on text.</li>
 <li>

@@ -138,7 +138,7 @@ orders |>
 trail
 #> 
 #> ── Audit Trail: "example" ──────────────────────────────────────────────────────
-#> Created: 2027-01-02 13:10:38
+#> Created: 2027-01-02 16:41:48
 #> Snapshots: 2
 #> 
 #>   #  Label  Rows  Cols  NAs  Type                        

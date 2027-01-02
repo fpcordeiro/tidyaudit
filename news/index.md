@@ -23,6 +23,8 @@ scripts.
   the values of your data out of the report.
 - [`vignette("checks")`](https://fpcordeiro.github.io/tidyaudit/articles/checks.md)
   lists every check, and what the audit cannot see.
+- jsonlite, which writes the report, is now installed along with
+  tidyaudit.
 
 #### Deprecated
 
@@ -52,7 +54,7 @@ scripts.
   now also warns when keys are missing, or repeated in only one of the
   tables. With `on_non_unique = "stop"` it stops instead. It always
   stops when a key column has different types in the two tables, such as
-  integer and double.
+  text and numbers.
 - [`audit_transform()`](https://fpcordeiro.github.io/tidyaudit/reference/audit_transform.md)
   stops when the result has another type than the input, as with
   [`as.numeric()`](https://rdrr.io/r/base/numeric.html) on text.

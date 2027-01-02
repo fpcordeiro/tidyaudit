@@ -61,7 +61,7 @@ audit <- audit_pipeline("orders.R")
 #> 
 #> ── Pipeline audit: "orders.R" ──────────────────────────────────────────────────
 #> 6 statements · 4 tables · 7 steps · 2 files read · 1 written
-#> Ran in 192 ms (audit overhead 99 ms)
+#> Ran in 124 ms (audit overhead 64 ms)
 #> 
 #> Findings: 3 high · 4 medium · 4 info
 #> ✖ orders.R:4 `zip` was read as a number and lost its leading zeros
@@ -93,10 +93,9 @@ amount “n/a” became `NA`, and with it the revenue of a whole state.
 
 ## The report
 
-In an interactive session the full report opens in your browser (this
-needs the jsonlite package). It has the evidence for each finding, a
-diagram of the pipeline, every table with its columns, and a list of
-things that could not be checked.
+In an interactive session the full report opens in your browser. It has
+the evidence for each finding, a diagram of the pipeline, every table
+with its columns, and a list of things that could not be checked.
 
 ![The diagram of the pipeline, from orders.csv and customers.csv to
 revenue.csv. Each step has its number of rows and a mark for its
@@ -126,7 +125,7 @@ print(audit, n = 2)
 #> 
 #> ── Pipeline audit: "orders.R" ──────────────────────────────────────────────────
 #> 6 statements · 4 tables · 7 steps · 2 files read · 1 written
-#> Ran in 126 ms (audit overhead 67 ms)
+#> Ran in 80 ms (audit overhead 44 ms)
 #> 
 #> Findings: 4 high · 4 medium · 4 info
 #> ✖ orders.R:4 `zip` was read as a number and lost its leading zeros
@@ -203,7 +202,7 @@ print(audit, n = 5)
 #> 
 #> ── Pipeline audit: "orders.R" ──────────────────────────────────────────────────
 #> 6 statements · 4 tables · 7 steps · 2 files read · 1 written
-#> Ran in 82 ms (audit overhead 65 ms)
+#> Ran in 51 ms (audit overhead 41 ms)
 #> 
 #> Findings: 3 high · 2 medium · 12 info
 #> ✖ orders.R:4 `zip` was read as a number and lost its leading zeros

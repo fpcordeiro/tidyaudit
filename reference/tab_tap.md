@@ -82,12 +82,12 @@ mtcars |>
   tab_tap(cyl, .trail = trail, .label = "filtered")
 audit_report(trail)
 #> ── Audit Report: "example" ─────────────────────────────────────────────────────
-#> Created: 2027-01-02 13:10:39
+#> Created: 2027-01-02 16:41:49
 #> Total snapshots: 2
 #> 
 #> 
 #> ── Audit Trail: "example" ──────────────────────────────────────────────────────
-#> Created: 2027-01-02 13:10:39
+#> Created: 2027-01-02 16:41:49
 #> Snapshots: 2
 #> 
 #>   #  Label     Rows  Cols  NAs  Type

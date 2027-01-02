@@ -5,7 +5,7 @@ articles:
   checks: checks.html
   diagnostics: diagnostics.html
   tidyaudit: tidyaudit.html
-last_built: 2027-01-02T13:10Z
+last_built: 2027-01-02T16:41Z
 urls:
   reference: https://fpcordeiro.github.io/tidyaudit/reference
   article: https://fpcordeiro.github.io/tidyaudit/articles

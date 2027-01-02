@@ -28,7 +28,7 @@ write_trail(.trail, file, format = c("rds", "json"))
 
 - format:
 
-  `"rds"` or `"json"`. JSON needs the jsonlite package.
+  `"rds"` or `"json"`.
 
 ## Value
 
@@ -51,7 +51,7 @@ write_trail(trail, file)
 read_trail(file)
 #> 
 #> ── Audit Trail: "example" ──────────────────────────────────────────────────────
-#> Created: 2027-01-02 13:10:40
+#> Created: 2027-01-02 16:41:50
 #> Snapshots: 1
 #> 
 #>   #  Label  Rows  Cols  NAs  Type

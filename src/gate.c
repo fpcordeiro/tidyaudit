@@ -642,7 +642,11 @@ static int pl_same(SEXP x, SEXP y, int depth) {
     }
     return 1;
   }
-  if (!pl_same(getAttrib(x, R_NamesSymbol), getAttrib(y, R_NamesSymbol), depth + 1)) return 0;
+  SEXP names_x = PROTECT(getAttrib(x, R_NamesSymbol));
+  SEXP names_y = PROTECT(getAttrib(y, R_NamesSymbol));
+  int same = pl_same(names_x, names_y, depth + 1);
+  UNPROTECT(2);
+  if (!same) return 0;
   for (R_xlen_t i = 0; i < n; i++) {
     if (!pl_same(VECTOR_ELT(x, i), VECTOR_ELT(y, i), depth + 1)) return 0;
   }
